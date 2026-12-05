@@ -1,0 +1,68 @@
+from datetime import datetime, timezone
+from unittest import TestCase
+from zoneinfo import ZoneInfo
+
+from pathodesk.numbering import (
+    damm_check_digit, format_accession, format_specimen_identifier,
+    registration_year, specimen_suffix, valid_accession,
+)
+
+
+class NumberingTests(TestCase):
+    def test_published_vector_and_leading_zeroes(self):
+        # Published example, also reproduced in python-stdnum's Damm doctest.
+        self.assertEqual(damm_check_digit("572"), "4")
+        self.assertEqual(damm_check_digit("000572"), "4")
+        self.assertEqual(damm_check_digit("5724"), "0")
+        with self.assertRaises(ValueError):
+            damm_check_digit("５７２")
+
+    def test_annual_boundaries_and_exhaustion(self):
+        for year in (2025, 2026):
+            first = format_accession(year, 1)
+            last = format_accession(year, 999999)
+            self.assertTrue(first.startswith(f"{year}-000001-"))
+            self.assertTrue(last.startswith(f"{year}-999999-"))
+            self.assertTrue(valid_accession(first))
+            self.assertTrue(valid_accession(last))
+        with self.assertRaises(ValueError):
+            format_accession(2026, 0)
+        with self.assertRaises(OverflowError):
+            format_accession(2026, 1000000)
+        for value in ("2026-000001", "2026-000000-0", "0000-000001-1", " 2026-000001-0"):
+            self.assertFalse(valid_accession(value))
+
+    def test_registration_year_uses_laboratory_timezone(self):
+        instant = datetime(2025, 12, 31, 23, 30, tzinfo=timezone.utc)
+        self.assertEqual(registration_year(instant, ZoneInfo("UTC")), 2025)
+        self.assertEqual(registration_year(instant, ZoneInfo("Europe/Berlin")), 2026)
+        with self.assertRaises(ValueError):
+            registration_year(instant.replace(tzinfo=None), ZoneInfo("UTC"))
+
+    def test_digit_errors_and_adjacent_transpositions(self):
+        for accession in (format_accession(2026, 1), format_accession(2031, 983721)):
+            digits = accession.replace("-", "")
+
+            def separated(value):
+                return f"{value[:4]}-{value[4:10]}-{value[10:]}"
+
+            for index, original in enumerate(digits):
+                for replacement in "0123456789":
+                    if replacement != original:
+                        self.assertFalse(valid_accession(separated(
+                            digits[:index] + replacement + digits[index + 1:]
+                        )))
+            for index, (left, right) in enumerate(zip(digits, digits[1:])):
+                if left != right:
+                    self.assertFalse(valid_accession(separated(
+                        digits[:index] + right + left + digits[index + 2:]
+                    )))
+
+    def test_alphabetical_specimen_boundaries(self):
+        for number, suffix in {1: "A", 26: "Z", 27: "AA", 29: "AC", 702: "ZZ", 703: "AAA"}.items():
+            self.assertEqual(specimen_suffix(number), suffix)
+        self.assertEqual(format_specimen_identifier("2026-000001-" + damm_check_digit("2026000001"), 27)[-3:], "-AA")
+        with self.assertRaises(ValueError):
+            specimen_suffix(0)
+        with self.assertRaises(ValueError):
+            format_specimen_identifier("2026-000001", 27)

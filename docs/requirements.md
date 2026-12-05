@@ -48,9 +48,10 @@ This is the authoritative requirements reference. Stable identifiers refer to re
 ## 7. Database and persistence requirements
 
 - **DB-01 · Approved.** Keep canonical patients, cases and specimens independently identifiable relational records with structured relationships. Store completed report versions relationally for retrieval and analytics. Separate report-wide Diagnosis, Clinical information and Comments from specimen findings. Each completed specimen findings record has dedicated Gross description, Microscopic description, Immunohistochemistry, Special stains and Molecular studies fields and retains its report-version and specimen association.
-- **DB-02 · Preferred.** Prefer hybrid relational and JSON persistence. Working drafts may use lossless JSON to preserve incomplete clinical fields, confirmed responses, contribution metadata and draft-specific editor state. PostgreSQL is the preferred candidate pending formal technology selection. The final schema and storage representations remain open.
+- **DB-02 · Approved.** Use hybrid relational and JSON persistence with PostgreSQL for the schema foundation. Working drafts use lossless JSON to preserve incomplete clinical fields, confirmed responses, contribution metadata and draft-specific editor state. Historical storage codecs and migration details remain open.
 - **DB-03 · Approved.** Preserve specimen ordering, ownership and traceability. Avoid conflicting sources of truth between canonical records and drafts. Use transactional persistence, appropriate referential integrity, schema migrations and backward-compatible draft restoration. Distinguish report versions, template versions, serialized draft formats and database schema migrations. Support patients, cases, specimens, reports and versions, template definitions and versions, users, audit events and deletion requests.
 - **DB-04 · Implemented.** The backend temporarily stores canonical synthetic patients and multiple working reports. Structurally valid incomplete drafts can be saved and reopened with contributions intact. The browser holds one active working copy, warns before discarding unsaved changes and retains that copy when visiting patient views. Backend restart clears session records. Durable persistence is deferred.
+- **DB-05 · Implemented.** The [database schema foundation](database-schema.md) uses PostgreSQL, SQLAlchemy and psycopg. The schema is separate from the current session backend. Migrations, official identifier allocation and integration with reporting services are deferred.
 
 The [conceptual ERD](database-erd.md) records the approved architecture for durable persistence.
 
@@ -118,7 +119,7 @@ The [logical data dictionary](database-data-dictionary.md) documents proposed st
 
 ## 18. Unresolved architectural decisions
 
-- **OPEN-01.** Select database technology and exact schema, migrations, physical storage representations, uniqueness scopes and accession numbering policy. Design how to enforce approved relationships and ownership, and address temporal and locale needs and physical historical references.
+- **OPEN-01.** Design migrations, durable identifier reservation and allocation, historical codecs, and enforcement of relationship rules requiring more than structural constraints. Address temporal and locale needs and physical historical references.
 - **OPEN-02.** Decide patient matching, required identifiers and primary display policy, referring organization representation, physical handling of legacy specimen metadata, draft compatibility and template version retention. LIFE-04 defines the legacy specimen display mapping at clinical completion.
 - **OPEN-03.** Define lease and demographic conflict behavior, scoped permissions and roles, formal completion, review, authorization and release, and amendment and restoration workflows. Define retention, deletion and hosting controls. ERD-03 sets the clinical completion snapshot boundary, with physical representation and issuance rules deferred.
 

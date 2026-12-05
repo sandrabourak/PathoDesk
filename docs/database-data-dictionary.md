@@ -1,7 +1,7 @@
 # PathoDesk — Logical Database Data Dictionary
 
 **Phase 7, Step 3 — Design tables and columns**
-Status: Documented and reviewed against the prototype. Column definitions are proposed. See the [Step 4 key design](database-keys.md) for logical primary and foreign keys.
+Status: Logical baseline for the [Step 8 PostgreSQL schema foundation](database-schema.md). See the [Step 4 key design](database-keys.md) for logical primary and foreign keys. The physical mapping adds `case_id` to `report_versions` and `specimen_findings` to enforce same-case ownership.
 Basis: [approved conceptual ERD](database-erd.md), [requirements](requirements.md), [prototype inventory](../DATABASE_DESIGN_CONTEXT.md), and the clinical, patient, draft and template models on `codex-dev`.
 
 This document specifies 20 physical table candidates and one embedded logical entity. It does not implement a database or select a database technology. Use synthetic data exclusively until clinical security and privacy safeguards are verified.
@@ -178,6 +178,8 @@ Patient data in payload is a projection; report saves cannot overwrite canonical
 
 Immutable completed clinical content and historical snapshots.
 
+The physical table also carries required UUID `case_id` as part of the foreign key to `reports(case_id, id)`.
+
 | Column | Logical type | Required / key |
 |---|---|---|
 | id | UUID | Yes, PK |
@@ -216,6 +218,8 @@ Do not unnecessarily copy patient contact data or private patient comments into 
 ## 9. specimen_findings
 
 Completed specimen-specific clinical findings and historical specimen metadata.
+
+The physical table also carries required UUID `case_id` as part of both the version and specimen foreign keys.
 
 | Column | Logical type | Required / key |
 |---|---|---|
@@ -499,7 +503,7 @@ This grouping is not a strict migration order. User attribution requires an earl
 
 The five ERD decisions are explicitly approved. The following are logical design selections proposed in Step 3, not previously individually approved requirements: embedded contributions; separate identifier rows including the laboratory identifier; JSON working draft; relational completed content; immutable JSON patient/case snapshots; historical specimen metadata columns; removal timestamp; immutable template definitions with hashes; committed-operation change groups; renewable leases; free-text physician/service; naming conventions; deferred authentication credential design. Additional proposed metadata includes organization contact fields, historical letterhead and review snapshots, lifecycle status placeholder and restoration provenance.
 
-Still deferred: formal keys, numbering formats and uniqueness scopes, constraints and indexes, exact physical types and defaults, database and ORM selection, migration implementation, resource-specific permissions, authorization/signing/release records, retention and deletion enforcement, full FHIR interoperability and production security. PostgreSQL remains a preferred candidate, not an approved technology choice. This baseline does not preclude later tables needed for authorized features.
+Step 8 establishes the PostgreSQL and SQLAlchemy types, defaults, keys, constraints and indexes described in the schema foundation. Persistent identifier allocation, migrations, resource-specific permissions, authorization, signing, release, retention, deletion enforcement, FHIR interoperability and production security remain deferred.
 
 ## Compatibility review against the prototype
 

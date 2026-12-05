@@ -25,6 +25,8 @@ The standard local catalog contains 52 clinically unvalidated G085 templates. Th
 
 Use Python 3.11 or newer. The graphical editor also needs Node.js 20.19+ or 22.12+ and npm. See the [graphical editor guide](docs/gui.md) for the local server commands and browser tests. From the project root in PowerShell, set up Python and run the demos and Python suite.
 
+The optional [PostgreSQL schema foundation](docs/database-schema.md) has separate database dependencies and test configuration. The graphical editor continues to use synthetic session records.
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-test.txt

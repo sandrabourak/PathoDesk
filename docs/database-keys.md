@@ -1,6 +1,6 @@
 # PathoDesk logical primary and foreign keys
 
-Phase 7, Step 4 defines logical keys for the 20 table candidates in the [data dictionary](database-data-dictionary.md). The [conceptual ERD](database-erd.md) and its five approved decisions govern this design. Physical constraints, database technology and implementation remain deferred.
+Phase 7, Step 4 defines logical keys for the 20 tables in the [data dictionary](database-data-dictionary.md). The [conceptual ERD](database-erd.md) and its five approved decisions govern this design. The [Step 8 schema foundation](database-schema.md) records their PostgreSQL implementation.
 
 ## Key inventory
 
@@ -50,4 +50,4 @@ Simple foreign keys establish the target row's existence. The logical rules also
 - `resource_type` and `resource_id` in change history, audit events and deletion requests identify resources across different tables. They are typed logical references. A single foreign key cannot target them all. The optional fixed audit links to a patient or report use the foreign keys listed above. Group and correlation identifiers serve their history and audit purposes without a separate parent table in this design.
 - Working-draft specimen removal keeps the canonical specimen identity available for completed findings. Deactivation and retirement preserve user and template identities. Future referential actions must protect immutable snapshots, report-owned contribution provenance and audit history. Permanent deletion and retention policies are deferred.
 
-Business identifier formats and uniqueness scopes, physical key enforcement, constraint names, indexes, deletion actions and migrations remain later work.
+See the schema foundation for implemented identifier uniqueness, named constraints and indexes. Official allocation, migrations and permanent deletion workflows remain later work.

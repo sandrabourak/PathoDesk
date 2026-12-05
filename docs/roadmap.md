@@ -25,9 +25,13 @@ The phase and step labels below track database design within the project roadmap
 | 2 | Define entities and their relationships | Completed |
 | 3 | Design tables and columns | Completed |
 | 4 | Define primary and foreign keys | Completed |
-| 5 | Define business identifiers and numbering | Next |
+| 5 | Define business identifiers and numbering | Applied to Step 8 foundation |
+| 6 | Define constraints and validation | Applied to Step 8 foundation |
+| 7 | Confirm database architecture and technology | Applied to Step 8 foundation |
+| 8 | Implement database schema foundation | Implemented |
+| 9 | Implement database migrations | Next |
 
-The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the proposed tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys and cross-record relationship rules. Database implementation requires separate approval.
+The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [schema foundation](database-schema.md) records the Step 8 implementation and migration prerequisites.
 
 ## Architecture and tooling
 
@@ -37,13 +41,13 @@ The [approved conceptual ERD](database-erd.md) records entities, relationships a
 - The pre-database specimen integrity work adds a draft-only unresolved findings review indication. Future report authorization should check for unresolved specimen reviews before allowing authorization and keep that check separate from template applicability. Review acknowledgment records that the retained text was reviewed and has no signing or authorization effect. Authorization rules remain future work.
 - The first milestone uses Pydantic to validate the Python domain model independently of HTTP, storage, and the UI. Tests use Python's built-in unittest runner.
 - Represent patient identifiers as a collection separate from the internal ID. Start with a proposed local identifier subset using a namespace URI (`system`) and a string (`value`). This keeps a path open to FHIR identifiers while leaving full resource mapping to the interoperability milestone. [HL7 R4 Identifier](https://hl7.org/fhir/R4/datatypes.html#Identifier)
-- The template engine uses Pydantic to validate definitions and produces plain strings independently of report records. FastAPI exposes the Python services to the local graphical editor. Hybrid relational and JSON storage is preferred, with PostgreSQL the preferred candidate. Formal technology selection, schema, tooling and exact storage representations remain open.
+- The template engine uses Pydantic to validate definitions and produces plain strings independently of report records. FastAPI exposes the Python services to the local graphical editor. The schema foundation uses PostgreSQL with relational records and JSONB. Historical storage codecs and migration tooling remain open.
 - Versioned template management remains future work. Earlier report text must remain intact when a template changes.
 - Keep template validation and rendering independent of React. Persist accepted report text against the relevant case or specimen so its contents remain stable across template updates. Define the signed snapshot before implementing finalization.
 
 ## Open decisions
 
-The [database design context](../DATABASE_DESIGN_CONTEXT.md) records pre-database verification. Logical schema design and persistence technology selection remain open.
+The [database design context](../DATABASE_DESIGN_CONTEXT.md) records pre-database verification. The schema foundation records database enforcement and the remaining service and migration decisions.
 
 | Resolve by | Decision |
 | --- | --- |

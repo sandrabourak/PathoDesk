@@ -1,2 +1,3 @@
 -r requirements-web.txt
+-r requirements-db.txt
 httpx>=0.28,<1
