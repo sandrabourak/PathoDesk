@@ -161,47 +161,144 @@ class PostgreSQLSchemaTests(TestCase):
         self.assertEqual(functions(), expected_functions)
         command.check(self.migration)
 
+    def require_disposable_role(self, role):
+        membership = self.connection.execute(text("""
+            SELECT pg_has_role(current_user, oid, 'SET'), pg_has_role(current_user, oid, 'USAGE')
+            FROM pg_roles WHERE rolname = :role
+        """), {"role": role}).one_or_none()
+        if not membership or not membership[0]:
+            self.skipTest(f"Disposable role {role} or SET membership not provisioned")
+        self.assertFalse(membership[1], f"The test runner must not inherit {role} privileges")
+
+    def check_rejected_sql(self, connection, cases):
+        for expected_state, statement in cases:
+            with self.subTest(sql=statement):
+                with self.assertRaises(DBAPIError) as rejected, connection.begin_nested():
+                    connection.execute(text(statement))
+                self.assertEqual(rejected.exception.orig.sqlstate, expected_state)
+
     def test_non_owner_application_role(self):
         role = "pathodesk_test_app"
+        self.require_disposable_role(role)
+        tables = Base.metadata.tables
+        actor, report, version = uuid4(), uuid4(), uuid4()
+        now = datetime.now(timezone.utc)
+        issuance = now + timedelta(minutes=2)
+        with self.committed_schema() as transaction:
+            with transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                for _ in range(2):
+                    grant_database_access(connection, schema=schema, application_role=role)
+                connection.execute(insert(tables["users"]).values(
+                    id=actor, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
+                ))
+
+            with transaction() as connection:
+                connection.execute(text("SET LOCAL ROLE pathodesk_test_app"))
+                self.assertEqual(connection.scalar(text("SELECT current_user")), role)
+                self.assertNotEqual(connection.scalar(text("""
+                    SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = current_schema()
+                """)), role)
+
+                def add(table, **values):
+                    connection.execute(insert(tables[table]).values(**values))
+
+                patient = self.synthetic_patient(connection)
+                add("patient_identifiers", patient_id=patient, system="urn:lab", value="00012")
+                case = insert_numbered_case(connection, now, ZoneInfo("Europe/Berlin"), patient_id=patient)
+                specimen = insert_numbered_specimen(connection, case, position=0)
+                spare = insert_numbered_specimen(connection, case, position=1)
+                add("reports", id=report, case_id=case, status="draft")
+                add("report_drafts", report_id=report, payload={}, format_version=1, revision=1)
+                connection.execute(update(tables["report_drafts"]).values(payload={"editable": True}, revision=2))
+                self.assertEqual(connection.scalar(select(tables["report_drafts"].c.payload)), {"editable": True})
+                connection.execute(delete(tables["report_drafts"]))
+                self.assertIsNone(connection.scalar(select(tables["report_drafts"].c.report_id)))
+                add("editing_locks", report_id=report, user_id=actor, lease_id=uuid4(),
+                    acquired_at=now, renewed_at=now, expires_at=now + timedelta(minutes=5))
+                renewed = now + timedelta(minutes=1)
+                connection.execute(update(tables["editing_locks"]).values(renewed_at=renewed))
+                self.assertEqual(connection.scalar(select(tables["editing_locks"].c.renewed_at)), renewed)
+                connection.execute(delete(tables["editing_locks"]))
+                self.assertIsNone(connection.scalar(select(tables["editing_locks"].c.report_id)))
+                add("report_versions", id=version, report_id=report, case_id=case, version_number=1,
+                    completed_at=now, completed_by=actor, reporting_pathologist_name="Synthetic Pathologist",
+                    patient_snapshot={}, case_snapshot={}, letterhead_snapshot={},
+                    template_contributions_snapshot=[], review_state_snapshot={})
+                add("specimen_findings", report_version_id=version, specimen_id=specimen, case_id=case,
+                    specimen_identifier="A", specimen_name="Synthetic biopsy", position=0)
+                connection.execute(update(tables["report_versions"]).values(sealed_at=now))
+                add("report_version_authorizations", report_version_id=version,
+                    authorized_by=actor, authorized_at=now)
+                self.assertIsNone(connection.scalar(current_issued_version(report)))
+                connection.execute(update(tables["report_version_authorizations"]).values(
+                    issued_by=actor, issued_at=issuance,
+                ))
+                self.assertEqual(connection.scalar(current_issued_version(report)), version)
+                add("audit_events", actor_type="user", actor_id=actor, action="synthetic.issue",
+                    resource_type="report", outcome="success", report_id=report)
+                self.check_rejected_sql(connection, (
+                    ("42501", "CREATE SCHEMA forbidden"),
+                    ("42501", "CREATE TABLE forbidden (id integer)"),
+                    ("42501", "ALTER TABLE reports ADD COLUMN forbidden integer"),
+                    ("42501", "ALTER TABLE reports DISABLE TRIGGER USER"),
+                    ("42501", "CREATE OR REPLACE TRIGGER pathodesk_protected_fields BEFORE UPDATE ON reports "
+                              "FOR EACH ROW EXECUTE FUNCTION pathodesk_protect_fields()"),
+                    ("42501", "SET LOCAL session_replication_role = replica"),
+                    ("42501", "DROP TABLE reports"),
+                    ("42501", "TRUNCATE audit_events"),
+                    ("42501", "UPDATE audit_events SET action = 'rewrite'"),
+                    ("42501", "DELETE FROM audit_events"),
+                    ("42501", "DELETE FROM patients"),
+                    ("42501", "DELETE FROM cases"),
+                    ("42501", "DELETE FROM specimens"),
+                    ("42501", "SELECT * FROM alembic_version"),
+                    ("42501", "UPDATE alembic_version SET version_num = 'rewrite'"),
+                    ("42501", "UPDATE patient_identifiers SET value = 'rewrite'"),
+                    ("23514", "UPDATE cases SET accession_number = 'rewrite'"),
+                    ("23514", "UPDATE specimens SET identifier = 'rewrite'"),
+                    ("23514", "UPDATE cases SET last_specimen_sequence = 0"),
+                    ("23514", "UPDATE accession_counters SET last_sequence = 0"),
+                    ("42501", "UPDATE report_versions SET diagnosis = 'rewrite'"),
+                    ("23514", "UPDATE report_versions SET sealed_at = NULL"),
+                    ("42501", "UPDATE specimen_findings SET specimen_name = 'rewrite'"),
+                    ("42501", "UPDATE report_version_authorizations SET authorized_at = now()"),
+                    ("23514", "UPDATE report_version_authorizations SET issued_at = now()"),
+                    ("42501", "DELETE FROM report_version_authorizations"),
+                ))
+                with self.assertRaises(IntegrityError) as rejected, connection.begin_nested():
+                    add("specimen_findings", report_version_id=version, specimen_id=spare, case_id=case,
+                        specimen_identifier="B", specimen_name="Synthetic biopsy", position=1)
+                self.assertEqual(rejected.exception.orig.sqlstate, "23514")
+                self.assertFalse(connection.scalar(text("""
+                    SELECT has_table_privilege(current_user, 'reports', 'UPDATE WITH GRANT OPTION')
+                """)))
+
+            with transaction() as connection:
+                self.assertEqual(connection.scalar(select(tables["report_versions"].c.sealed_at)), now)
+                self.assertEqual(connection.scalar(select(tables["report_version_authorizations"].c.issued_at)), issuance)
+                self.assertEqual(connection.scalar(select(tables["specimen_findings"].c.specimen_id)), specimen)
+                self.assertEqual(connection.scalar(select(tables["audit_events"].c.action)), "synthetic.issue")
+
+    def test_non_owner_maintenance_role(self):
+        role = "pathodesk_test_maintenance"
+        self.require_disposable_role(role)
         connection = self.connection
-        if not connection.scalar(text("""
-            SELECT pg_has_role(current_user, oid, 'SET') FROM pg_roles WHERE rolname = :role
-        """), {"role": role}):
-            self.skipTest("Disposable non-owner role or SET membership not provisioned")
-        grant_database_access(connection, schema=self.schema, application_role=role)
-        grant_database_access(connection, schema=self.schema, application_role=role)
-        connection.execute(text("SET LOCAL ROLE pathodesk_test_app"))
-        self.assertEqual(connection.scalar(text("SELECT current_user")), role)
         patient = self.synthetic_patient(connection)
-        self.add("patient_identifiers", patient_id=patient, system="urn:lab", value="00012")
-        case = insert_numbered_case(
-            connection, datetime(2026, 12, 5, tzinfo=timezone.utc), ZoneInfo("Europe/Berlin"), patient_id=patient,
-        )
-        specimen = insert_numbered_specimen(connection, case, position=0)
-        report = uuid4()
-        self.add("reports", id=report, case_id=case, status="draft")
-        self.add("report_drafts", report_id=report, payload={}, format_version=1, revision=1)
-        connection.execute(update(Base.metadata.tables["report_drafts"]).values(revision=2))
-        connection.execute(delete(Base.metadata.tables["report_drafts"]))
-        self.add("audit_events", actor_type="system", action="synthetic", resource_type="report", outcome="success")
-        for statement in (
-            "CREATE TABLE forbidden (id integer)",
-            "ALTER TABLE reports DISABLE TRIGGER USER",
-            "DROP TABLE reports",
-            "TRUNCATE audit_events",
-            "UPDATE audit_events SET action = 'rewrite'",
-            "DELETE FROM cases",
-            "SELECT * FROM alembic_version",
-            "UPDATE specimens SET identifier = 'rewrite'",
-            "UPDATE accession_counters SET last_sequence = 0",
-        ):
-            with self.assertRaises(DBAPIError), connection.begin_nested():
-                connection.execute(text(statement))
-        self.assertFalse(connection.scalar(text("""
-            SELECT has_table_privilege(current_user, 'reports', 'UPDATE WITH GRANT OPTION')
-        """)))
-        self.assertIsNotNone(specimen)
-        connection.execute(text("RESET ROLE"))
+        grant_database_access(connection, schema=self.schema,
+                              application_role="pathodesk_test_app", maintenance_role=role)
+        connection.execute(text("SET LOCAL ROLE pathodesk_test_maintenance"))
+        self.assertEqual(connection.scalar(text("SELECT current_user")), role)
+        self.assertEqual(connection.scalar(select(Base.metadata.tables["patients"].c.id)), patient)
+        self.check_rejected_sql(connection, (
+            ("42501", "INSERT INTO patients (id, first_name, last_name, birth_date, revision) "
+                      "SELECT id, first_name, last_name, birth_date, revision FROM patients"),
+            ("42501", "UPDATE patients SET first_name = 'rewrite'"),
+            ("42501", "DELETE FROM patients"),
+            ("42501", "TRUNCATE patients"),
+            ("42501", "CREATE TABLE forbidden (id integer)"),
+            ("42501", "SELECT * FROM alembic_version"),
+        ))
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]

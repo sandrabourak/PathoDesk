@@ -69,11 +69,20 @@ CREATE ROLE pathodesk_test_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREP
 GRANT pathodesk_test_app TO pathodesk_test_runner WITH INHERIT FALSE, SET TRUE;
 ```
 
-The test runner owns the isolated migration schema. The privilege test temporarily runs SQL under the non-owner identity via `SET ROLE`, applies the same grants as the documented procedure and rolls back the test state. The non-owner check is skipped when that role or membership is unavailable. Use synthetic data for all verification.
+To exercise the separate read-only maintenance role, provision a second disposable role.
+
+```sql
+CREATE ROLE pathodesk_test_maintenance NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+GRANT pathodesk_test_maintenance TO pathodesk_test_runner WITH INHERIT FALSE, SET TRUE;
+```
+
+The test runner owns the isolated migration schema and applies the same grants as the documented procedure. The application test checks that the runner can assume the role without inheriting it, then commits a synthetic clinical record under the non-owner identity. The test removes the entire disposable schema after verification. The maintenance test assumes its separate role and checks that reads succeed while writes and schema changes fail. Each role check is skipped when its disposable role or membership is unavailable. Use synthetic data for all verification.
 
 ### Verification on PostgreSQL 19.0
 
 - The empty-schema upgrade, repeated `upgrade head`, downgrade to base and re-upgrade passed. The migrated schema contained 22 application tables and one Alembic tracking table recording `0001_initial`. Downgrade removed application tables, triggers and functions and left an empty revision table.
 - Alembic reported no model/schema drift on the first upgrade or the re-upgrade. Live tests checked PostgreSQL UUID and JSONB types, scoped foreign keys, indexes, restricted function search paths and integrity behavior on migrated tables.
-- The targeted suite passed 13 tests with one skip. The complete backend suite passed 93 tests with one skip. The optional non-owner role or its `SET ROLE` membership was unavailable. The grants procedure is documented and the test exists, with live non-owner enforcement pending local provisioning.
+- Final live application-role verification passed. `pathodesk_test_runner` could assume `pathodesk_test_app` without inheriting its privileges. Under that role, PostgreSQL allowed patient registration, transactional case and specimen numbering, draft and lease creation, editing and deletion, version and findings insertion before sealing, sealing, authorization, first issuance, and audit insertion. The committed snapshot, issuance and audit event were readable in a fresh transaction.
+- PostgreSQL rejected schema and trigger changes, replication-role override, migration tracking access, registered record deletion, identifier changes, counter reduction, sealed-version changes, late findings insertion, authorization and issuance rewrites, audit changes and truncation. The application role lacked the report update grant option. The test distinguishes permissions errors from integrity-trigger rejections.
+- The final targeted suite passed 14 tests and the complete backend suite passed 94 tests. Each had one skip for the separate maintenance role or its `SET ROLE` membership, which was unavailable. No application-role test was skipped. The existing grant definitions passed without modification.
 - PostgreSQL listened only on `127.0.0.1:5432`. Fresh connections found zero leftover disposable schemas before and after the targeted and full suites. All 100 browser tests and 10 local narrative tests passed. TypeScript checking and the Vite production build succeeded.

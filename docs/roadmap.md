@@ -29,7 +29,7 @@ The phase and step labels below track database design within the project roadmap
 | 6 | Define constraints and validation | Completed |
 | 7 | Confirm database architecture and technology | Completed |
 | 8 | Implement database schema, numbering and integrity foundations | Completed |
-| 9 | Implement database migrations | Completed |
+| 9 | Implement database migrations | Completed, including live non-owner application-role verification |
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records Step 8. The [migration guide](database-migrations.md) records Step 9 commands, privileges and verification.
 
