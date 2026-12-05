@@ -1,0 +1,97 @@
+"""Explicit least-privilege grants, applied by the migration owner after upgrade."""
+
+import os
+
+from sqlalchemy import Connection, inspect, text
+
+from .db_config import create_database_engine
+
+
+_INSERT = (
+    "patients", "patient_identifiers", "accession_counters", "cases", "specimens", "reports",
+    "report_drafts", "report_versions", "specimen_findings", "report_version_authorizations",
+    "draft_changes", "editing_locks", "audit_events", "deletion_requests",
+)
+_UPDATE = ("patients", "cases", "specimens", "reports", "report_drafts", "editing_locks")
+_DELETE = ("report_drafts", "editing_locks")
+_READ_ONLY = ("organizations", "templates", "template_versions", "users", "roles", "permissions", "user_roles", "role_permissions")
+
+
+def grant_database_access(
+    connection: Connection, *, schema: str, application_role: str, maintenance_role: str | None = None,
+) -> None:
+    """Grant declared privileges to separately provisioned roles in a migrated schema."""
+    roles = [application_role, maintenance_role] if maintenance_role else [application_role]
+    if len(set(roles)) != len(roles):
+        raise ValueError("Application and maintenance roles must be distinct")
+    for role in roles:
+        safe_role = connection.scalar(text("""
+            SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+                   AND NOT pg_has_role(r.oid, current_user, 'MEMBER')
+                   AND NOT EXISTS (
+                       SELECT 1 FROM pg_roles privileged
+                       WHERE (privileged.rolsuper OR privileged.rolcreatedb OR privileged.rolcreaterole
+                              OR privileged.rolreplication OR privileged.rolbypassrls
+                              OR privileged.rolname IN ('pg_read_all_data', 'pg_write_all_data',
+                                                      'pg_read_server_files', 'pg_write_server_files',
+                                                      'pg_execute_server_program', 'pg_maintain'))
+                         AND pg_has_role(r.oid, privileged.oid, 'MEMBER')
+                   )
+            FROM pg_roles r WHERE rolname = :role
+        """), {"role": role})
+        if not safe_role:
+            raise ValueError("Database roles must exist and lack migration-owner or administrative privileges")
+
+    tables = set(inspect(connection).get_table_names(schema=schema))
+    expected = {*_INSERT, *_READ_ONLY, "alembic_version"}
+    if not expected <= tables:
+        raise ValueError("Upgrade the PathoDesk schema before applying grants")
+    quote = connection.dialect.identifier_preparer.quote_identifier
+    target = quote(schema)
+
+    def qualified(names):
+        return ", ".join(f"{target}.{quote(name)}" for name in names)
+
+    # Remove direct grants from previous provisioning and remove any ambient
+    # PUBLIC access in this dedicated schema before applying the allowlist.
+    principals = ", ".join(("PUBLIC", *(quote(role) for role in roles)))
+    connection.exec_driver_sql(f"REVOKE ALL ON SCHEMA {target} FROM {principals}")
+    connection.exec_driver_sql(f"REVOKE ALL ON ALL TABLES IN SCHEMA {target} FROM {principals}")
+    connection.exec_driver_sql(f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {target} FROM {principals}")
+    app = quote(application_role)
+    connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {app}")
+    connection.exec_driver_sql(f"GRANT SELECT ON {qualified((*_INSERT, *_READ_ONLY))} TO {app}")
+    connection.exec_driver_sql(f"GRANT INSERT ON {qualified(_INSERT)} TO {app}")
+    connection.exec_driver_sql(f"GRANT UPDATE ON {qualified(_UPDATE)} TO {app}")
+    connection.exec_driver_sql(f"GRANT DELETE ON {qualified(_DELETE)} TO {app}")
+    for table, columns in (
+        ("accession_counters", "last_sequence"),
+        ("report_versions", "sealed_at"),
+        ("report_version_authorizations", "issued_at, issued_by"),
+        ("deletion_requests", "status, processed_by, processed_at, decision_reason"),
+    ):
+        connection.exec_driver_sql(f"GRANT UPDATE ({columns}) ON {qualified((table,))} TO {app}")
+    if maintenance_role:
+        maintenance = quote(maintenance_role)
+        connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {maintenance}")
+        connection.exec_driver_sql(f"GRANT SELECT ON {qualified((*_INSERT, *_READ_ONLY))} TO {maintenance}")
+
+
+def main() -> None:
+    application_role = os.environ.get("PATHODESK_DATABASE_APP_ROLE")
+    if not application_role:
+        raise ValueError("Set PATHODESK_DATABASE_APP_ROLE to the provisioned non-owner role")
+    engine = create_database_engine()
+    try:
+        with engine.begin() as connection:
+            grant_database_access(
+                connection, schema=os.environ.get("PATHODESK_DATABASE_SCHEMA", "pathodesk"),
+                application_role=application_role,
+                maintenance_role=os.environ.get("PATHODESK_DATABASE_MAINTENANCE_ROLE"),
+            )
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()

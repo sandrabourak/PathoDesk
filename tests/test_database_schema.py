@@ -10,16 +10,19 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import create_engine, delete, insert, select, text, update
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, delete, insert, inspect, select, text, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import configure_mappers
-from sqlalchemy.schema import CreateIndex, CreateSchema, CreateTable, DropSchema
+from sqlalchemy.schema import CreateIndex, CreateTable, DropSchema
 
 from pathodesk.db_config import create_database_engine, laboratory_timezone
-from pathodesk.db_integrity import current_issued_version, install_integrity_protections
+from pathodesk.db_grants import grant_database_access
+from pathodesk.db_integrity import current_issued_version
 from pathodesk.db_models import Base
 from pathodesk.db_numbering import insert_numbered_case, insert_numbered_specimen
 from pathodesk.drafts import ReportDraft
@@ -92,12 +95,113 @@ class PostgreSQLSchemaTests(TestCase):
         self.addCleanup(self.connection.close)
         transaction = self.connection.begin()
         self.addCleanup(transaction.rollback)
-        schema = "pathodesk_test_" + uuid4().hex
-        # Only a locally generated ASCII identifier is interpolated.
-        self.connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-        self.connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
-        Base.metadata.create_all(self.connection, checkfirst=False)
-        install_integrity_protections(self.connection)
+        self.schema = "pathodesk_test_" + uuid4().hex
+        self.migration = self.config(self.connection, self.schema)
+        command.upgrade(self.migration, "head")
+
+    @staticmethod
+    def config(connection, schema):
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        config.attributes.update(connection=connection, schema=schema)
+        return config
+
+    def test_migration_round_trip_and_schema_consistency(self):
+        connection = self.connection
+        version_table = f'"{self.schema}".alembic_version'
+        tables = {*Base.metadata.tables, "alembic_version"}
+
+        def schema_state():
+            return set(inspect(connection).get_table_names(schema=self.schema))
+
+        def trigger_definitions():
+            return list(connection.scalars(text("""
+                SELECT pg_get_triggerdef(t.oid)
+                FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = :schema AND NOT t.tgisinternal
+                ORDER BY c.relname, t.tgname
+            """), {"schema": self.schema}))
+
+        def functions():
+            return connection.execute(text("""
+                SELECT proname, proconfig
+                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = :schema ORDER BY proname
+            """), {"schema": self.schema}).all()
+
+        self.assertEqual(schema_state(), tables)
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0001_initial")
+        command.check(self.migration)
+        information = inspect(connection)
+        columns = information.get_columns("report_drafts", schema=self.schema)
+        self.assertIsInstance(next(column["type"] for column in columns if column["name"] == "payload"), JSONB)
+        self.assertIsInstance(next(column["type"] for column in columns if column["name"] == "report_id"), postgresql.UUID)
+        self.assertEqual(len(information.get_foreign_keys("specimen_findings", schema=self.schema)), 2)
+        self.assertTrue(information.get_indexes("cases", schema=self.schema))
+        triggers = trigger_definitions()
+        self.assertGreater(len(triggers), 40)
+        expected_functions = functions()
+        self.assertEqual(len(expected_functions), 6)
+        self.assertTrue(all(
+            config == [f'search_path="{self.schema}", pg_catalog, pg_temp']
+            for _, config in expected_functions
+        ))
+
+        command.upgrade(self.migration, "head")
+        self.assertEqual(trigger_definitions(), triggers)
+        self.assertEqual(schema_state(), tables)
+        command.downgrade(self.migration, "base")
+        self.assertEqual(schema_state(), {"alembic_version"})
+        self.assertIsNone(connection.scalar(text(f"SELECT version_num FROM {version_table}")))
+        self.assertEqual(functions(), [])
+        self.assertEqual(trigger_definitions(), [])
+        command.upgrade(self.migration, "head")
+        self.assertEqual(schema_state(), tables)
+        self.assertEqual(trigger_definitions(), triggers)
+        self.assertEqual(functions(), expected_functions)
+        command.check(self.migration)
+
+    def test_non_owner_application_role(self):
+        role = "pathodesk_test_app"
+        connection = self.connection
+        if not connection.scalar(text("""
+            SELECT pg_has_role(current_user, oid, 'SET') FROM pg_roles WHERE rolname = :role
+        """), {"role": role}):
+            self.skipTest("Disposable non-owner role or SET membership not provisioned")
+        grant_database_access(connection, schema=self.schema, application_role=role)
+        grant_database_access(connection, schema=self.schema, application_role=role)
+        connection.execute(text("SET LOCAL ROLE pathodesk_test_app"))
+        self.assertEqual(connection.scalar(text("SELECT current_user")), role)
+        patient = self.synthetic_patient(connection)
+        self.add("patient_identifiers", patient_id=patient, system="urn:lab", value="00012")
+        case = insert_numbered_case(
+            connection, datetime(2026, 12, 5, tzinfo=timezone.utc), ZoneInfo("Europe/Berlin"), patient_id=patient,
+        )
+        specimen = insert_numbered_specimen(connection, case, position=0)
+        report = uuid4()
+        self.add("reports", id=report, case_id=case, status="draft")
+        self.add("report_drafts", report_id=report, payload={}, format_version=1, revision=1)
+        connection.execute(update(Base.metadata.tables["report_drafts"]).values(revision=2))
+        connection.execute(delete(Base.metadata.tables["report_drafts"]))
+        self.add("audit_events", actor_type="system", action="synthetic", resource_type="report", outcome="success")
+        for statement in (
+            "CREATE TABLE forbidden (id integer)",
+            "ALTER TABLE reports DISABLE TRIGGER USER",
+            "DROP TABLE reports",
+            "TRUNCATE audit_events",
+            "UPDATE audit_events SET action = 'rewrite'",
+            "DELETE FROM cases",
+            "SELECT * FROM alembic_version",
+            "UPDATE specimens SET identifier = 'rewrite'",
+            "UPDATE accession_counters SET last_sequence = 0",
+        ):
+            with self.assertRaises(DBAPIError), connection.begin_nested():
+                connection.execute(text(statement))
+        self.assertFalse(connection.scalar(text("""
+            SELECT has_table_privilege(current_user, 'reports', 'UPDATE WITH GRANT OPTION')
+        """)))
+        self.assertIsNotNone(specimen)
+        connection.execute(text("RESET ROLE"))
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]
@@ -250,10 +354,7 @@ class PostgreSQLSchemaTests(TestCase):
                 yield connection
 
         with engine.begin() as connection:
-            connection.execute(CreateSchema(schema))
-            connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
-            Base.metadata.create_all(connection, checkfirst=False)
-            install_integrity_protections(connection)
+            command.upgrade(self.config(connection, schema), "head")
         try:
             yield transaction
         finally:

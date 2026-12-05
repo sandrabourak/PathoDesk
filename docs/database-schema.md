@@ -1,6 +1,6 @@
 # PathoDesk PostgreSQL schema foundation
 
-Phase 7, Step 8 implements the [data dictionary](database-data-dictionary.md) and [logical keys](database-keys.md) as SQLAlchemy 2 mappings in [db_models.py](../pathodesk/db_models.py). FastAPI still uses the session repository. Importing the mappings establishes no connection or schema. `Base.metadata` is available as Alembic target metadata for Step 9.
+Phase 7, Step 8 implements the [data dictionary](database-data-dictionary.md) and [logical keys](database-keys.md) as SQLAlchemy 2 mappings in [db_models.py](../pathodesk/db_models.py). FastAPI still uses the session repository. Step 9 installs this foundation explicitly through [Alembic migrations](database-migrations.md).
 
 ## Physical mapping
 
