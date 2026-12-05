@@ -1,7 +1,7 @@
 # PathoDesk — Logical Database Data Dictionary
 
 **Phase 7, Step 3 — Design tables and columns**
-Status: Logical baseline for the [Step 8 PostgreSQL schema foundation](database-schema.md). See the [Step 4 key design](database-keys.md) for logical primary and foreign keys. The physical mapping adds `case_id` to `report_versions` and `specimen_findings` to enforce same-case ownership.
+Status: Logical baseline and approved extensions for the [21-table Step 8 PostgreSQL schema](database-schema.md). See the [Step 4 key design](database-keys.md) for logical keys and the [approved design policies](database-policies.md) for numbering and validation. The physical mapping adds `case_id` to `report_versions` and `specimen_findings` to enforce same-case ownership.
 Basis: [approved conceptual ERD](database-erd.md), [requirements](requirements.md), [prototype inventory](../DATABASE_DESIGN_CONTEXT.md), and the clinical, patient, draft and template models on `codex-dev`.
 
 This document specifies 20 physical table candidates and one embedded logical entity. It does not implement a database or select a database technology. Use synthetic data exclusively until clinical security and privacy safeguards are verified.
@@ -100,6 +100,7 @@ One accessioned pathology investigation.
 | patient_id | UUID | Yes, FK patients |
 | organization_id | UUID | No, FK organizations |
 | accession_number | STRING | Yes |
+| last_specimen_sequence | INTEGER | Yes, default 0, nonnegative |
 | requesting_physician | STRING | No |
 | requesting_service | STRING | No |
 | date_received | DATE | No |
@@ -109,6 +110,8 @@ One accessioned pathology investigation.
 | modified_by | UUID | Conditional, FK users |
 
 Independent physician referrals need no organization. Accession identifies the case, not the patient or specimen. Create case and permanent report together.
+
+`last_specimen_sequence` is the current high-water mark for server-issued alphabetical suffixes. It is independent of specimen display order and retained after specimen cancellation or removal.
 
 ## 5. specimens
 
@@ -459,6 +462,17 @@ Many-to-many role permission grants.
 
 Composite key candidate: (role_id, permission_id). Role assignment alone does not solve resource-level access authorization. Define additional scope relationships in the access-control phase.
 
+## 21. accession_counters
+
+The approved physical annual counter for generated case accessions.
+
+| Column | Logical type | Required / key |
+|---|---|---|
+| registration_year | INTEGER | Yes, PK, 1–9999 rendered as a four-digit year |
+| last_sequence | INTEGER | Yes, 0–999999 |
+
+Advance the counter atomically in the case registration transaction. The first generated sequence for a year is 1. Counter rollback is permitted for unpublished accessions. Cancelled registered cases retain their issued numbers.
+
 # F. Principal relationships
 
 ```mermaid
@@ -492,7 +506,7 @@ The diagram shows principal relationships; attribution references and embedded h
 
 | Phase | Table candidates |
 |---|---|
-| Initial persistence (8) | patients, patient_identifiers, organizations, cases, specimens, reports, report_drafts, draft_changes |
+| Initial persistence (9) | patients, patient_identifiers, organizations, cases, specimens, reports, report_drafts, draft_changes, accession_counters |
 | Clinical lifecycle (3) | report_versions, specimen_findings, editing_locks |
 | Template persistence (2) | templates, template_versions |
 | Administration and security (7) | users, roles, permissions, user_roles, role_permissions, audit_events, deletion_requests |
@@ -503,7 +517,7 @@ This grouping is not a strict migration order. User attribution requires an earl
 
 The five ERD decisions are explicitly approved. The following are logical design selections proposed in Step 3, not previously individually approved requirements: embedded contributions; separate identifier rows including the laboratory identifier; JSON working draft; relational completed content; immutable JSON patient/case snapshots; historical specimen metadata columns; removal timestamp; immutable template definitions with hashes; committed-operation change groups; renewable leases; free-text physician/service; naming conventions; deferred authentication credential design. Additional proposed metadata includes organization contact fields, historical letterhead and review snapshots, lifecycle status placeholder and restoration provenance.
 
-Step 8 establishes the PostgreSQL and SQLAlchemy types, defaults, keys, constraints and indexes described in the schema foundation. Persistent identifier allocation, migrations, resource-specific permissions, authorization, signing, release, retention, deletion enforcement, FHIR interoperability and production security remain deferred.
+Step 8 establishes PostgreSQL and SQLAlchemy types, defaults, keys, constraints, indexes and persistent accession and specimen allocation. Registration integration, migrations, resource-specific permissions, authorization, signing, release, retention, deletion enforcement, FHIR interoperability and production security remain deferred.
 
 ## Compatibility review against the prototype
 

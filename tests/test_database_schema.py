@@ -1,21 +1,26 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Barrier
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import create_engine, delete, insert, select, text
+from sqlalchemy import create_engine, delete, insert, select, text, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import configure_mappers
-from sqlalchemy.schema import CreateIndex, CreateTable
+from sqlalchemy.schema import CreateIndex, CreateSchema, CreateTable, DropSchema
 
 from pathodesk.db_config import create_database_engine, laboratory_timezone
 from pathodesk.db_models import Base
+from pathodesk.db_numbering import insert_numbered_case, insert_numbered_specimen
 from pathodesk.drafts import ReportDraft
 from pathodesk.numbering import format_accession
 
@@ -23,7 +28,7 @@ from pathodesk.numbering import format_accession
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 20)
+        self.assertEqual(len(Base.registry.mappers), 21)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -34,6 +39,7 @@ class SchemaMetadataTests(TestCase):
                     self.assertIn("CREATE INDEX", str(CreateIndex(index).compile(dialect=dialect)))
         self.assertIsInstance(Base.metadata.tables["report_drafts"].c.payload.type, JSONB)
         for name, columns in {
+            "accession_counters": ["registration_year"],
             "report_drafts": ["report_id"], "editing_locks": ["report_id"],
             "user_roles": ["user_id", "role_id"], "role_permissions": ["role_id", "permission_id"],
         }.items():
@@ -168,3 +174,134 @@ class PostgreSQLSchemaTests(TestCase):
         self.reject("user_roles", user_id=user, role_id=role)
         self.add("role_permissions", role_id=role, permission_id=permission)
         self.reject("role_permissions", role_id=role, permission_id=permission)
+
+    def test_counter_bounds(self):
+        self.add("accession_counters", registration_year=2026, last_sequence=0)
+        self.add("accession_counters", registration_year=2027, last_sequence=999999)
+        for year, sequence in ((0, 0), (10000, 0), (2028, -1), (2029, 1000000), (2030, None)):
+            self.reject("accession_counters", registration_year=year, last_sequence=sequence)
+        patient = self.synthetic_patient(self.connection)
+        self.reject("cases", patient_id=patient, accession_number="external", last_specimen_sequence=-1)
+
+    @staticmethod
+    def synthetic_patient(connection):
+        return connection.scalar(insert(Base.metadata.tables["patients"]).values(
+            first_name="Synthetic", last_name="Example", birth_date=date(1990, 1, 1), revision=1,
+        ).returning(Base.metadata.tables["patients"].c.id))
+
+    def test_accession_year_collision_exhaustion_and_rollback(self):
+        connection = self.connection
+        patient = self.synthetic_patient(connection)
+        instant = datetime(2025, 12, 31, 23, 30, tzinfo=timezone.utc)
+        berlin = ZoneInfo("Europe/Berlin")
+        cases = Base.metadata.tables["cases"]
+        counters = Base.metadata.tables["accession_counters"]
+        first = format_accession(2026, 1)
+        self.add("cases", patient_id=patient, accession_number=first)
+
+        with connection.begin_nested() as pending:
+            rolled_back = insert_numbered_case(connection, instant, berlin, patient_id=patient)
+            pending.rollback()
+        self.assertIsNone(connection.scalar(select(cases.c.id).where(cases.c.id == rolled_back)))
+        self.assertIsNone(connection.scalar(select(counters.c.last_sequence)))
+
+        for zone, year, expected_sequence in ((berlin, 2026, 2), (berlin, 2026, 3), (ZoneInfo("UTC"), 2025, 1)):
+            case = insert_numbered_case(connection, instant, zone, patient_id=patient)
+            number = connection.scalar(select(cases.c.accession_number).where(cases.c.id == case))
+            self.assertEqual(number, format_accession(year, expected_sequence))
+        self.assertEqual(connection.scalar(select(cases.c.accession_number).where(cases.c.accession_number == first)), first)
+
+        connection.execute(update(counters).where(counters.c.registration_year == 2026).values(last_sequence=999999))
+        with self.assertRaises(OverflowError):
+            insert_numbered_case(connection, instant, berlin, patient_id=patient)
+
+    def test_specimen_collision_alphabetical_boundary_and_rollback(self):
+        connection = self.connection
+        case, patient = uuid4(), self.synthetic_patient(connection)
+        self.add("cases", id=case, patient_id=patient, accession_number="EX-00007", last_specimen_sequence=24)
+        self.add("specimens", case_id=case, identifier="EX-00007-Y", position=0)
+        specimens = Base.metadata.tables["specimens"]
+        with connection.begin_nested() as pending:
+            rolled_back = insert_numbered_specimen(connection, case, position=4)
+            pending.rollback()
+        self.assertIsNone(connection.scalar(select(specimens.c.id).where(specimens.c.id == rolled_back)))
+        for suffix, position in (("Z", 8), ("AA", 1)):
+            specimen = insert_numbered_specimen(connection, case, position=position)
+            self.assertEqual(connection.execute(
+                select(specimens.c.identifier, specimens.c.position).where(specimens.c.id == specimen)
+            ).one(), (f"EX-00007-{suffix}", position))
+        with self.assertRaisesRegex(ValueError, "unknown case"):
+            insert_numbered_specimen(connection, uuid4(), position=0)
+
+    @contextmanager
+    def committed_schema(self):
+        """A disposable namespace visible to multiple independent transactions."""
+        engine = self.connection.engine
+        schema = "pathodesk_test_" + uuid4().hex
+
+        @contextmanager
+        def transaction():
+            with engine.begin() as connection:
+                connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+                connection.execute(text("SET LOCAL lock_timeout TO '15s'"))
+                yield connection
+
+        with engine.begin() as connection:
+            connection.execute(CreateSchema(schema))
+            connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+            Base.metadata.create_all(connection, checkfirst=False)
+        try:
+            yield transaction
+        finally:
+            with engine.begin() as connection:
+                connection.execute(DropSchema(schema, cascade=True))
+            with engine.connect() as connection:
+                self.assertIsNone(connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}))
+
+    def test_concurrent_allocations_and_committed_nonreuse(self):
+        instant = datetime(2026, 4, 1, tzinfo=timezone.utc)
+        berlin = ZoneInfo("Europe/Berlin")
+        cases = Base.metadata.tables["cases"]
+        specimens = Base.metadata.tables["specimens"]
+        counters = Base.metadata.tables["accession_counters"]
+        with self.committed_schema() as transaction:
+            with transaction() as connection:
+                patient = self.synthetic_patient(connection)
+
+            def race(allocate):
+                barrier = Barrier(4, timeout=15)
+
+                def worker(slot):
+                    with transaction() as connection:
+                        pid = connection.scalar(text("SELECT pg_backend_pid()"))
+                        barrier.wait()
+                        identity = allocate(connection, slot)
+                    return pid, identity
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(worker, range(4)))
+                self.assertEqual(len({pid for pid, _ in results}), 4)
+                self.assertEqual(len({identity for _, identity in results}), 4)
+                return results[0][1]
+
+            case = race(lambda conn, _: insert_numbered_case(conn, instant, berlin, patient_id=patient))
+            with transaction() as connection:
+                self.assertEqual(set(connection.scalars(select(cases.c.accession_number))),
+                                 {format_accession(2026, seq) for seq in range(1, 5)})
+                next_case = insert_numbered_case(connection, instant, berlin, patient_id=patient)
+                self.assertEqual(connection.scalar(select(cases.c.last_specimen_sequence).where(cases.c.id == next_case)), 0)
+                self.assertEqual(connection.scalar(select(counters.c.last_sequence)), 5)
+
+            first_specimen = race(lambda conn, slot: insert_numbered_specimen(conn, case, position=slot))
+            with transaction() as connection:
+                accession = connection.scalar(select(cases.c.accession_number).where(cases.c.id == case))
+                self.assertEqual(set(connection.scalars(select(specimens.c.identifier))),
+                                 {f"{accession}-{suffix}" for suffix in "ABCD"})
+                connection.execute(update(specimens).where(specimens.c.id == first_specimen).values(
+                    removed_at=instant,
+                ))
+            with transaction() as connection:
+                new_specimen = insert_numbered_specimen(connection, case, position=0)
+                self.assertEqual(connection.scalar(
+                    select(specimens.c.identifier).where(specimens.c.id == new_specimen)
+                ), f"{accession}-E")

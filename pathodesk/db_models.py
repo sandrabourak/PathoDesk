@@ -84,16 +84,29 @@ class Organization(Base):
     modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class AccessionCounter(Base):
+    __tablename__ = "accession_counters"
+    __table_args__ = (
+        CheckConstraint("registration_year BETWEEN 1 AND 9999", name="registration_year_range"),
+        CheckConstraint("last_sequence BETWEEN 0 AND 999999", name="sequence_range"),
+    )
+
+    registration_year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    last_sequence: Mapped[int] = mapped_column(Integer)
+
+
 class Case(Base):
     __tablename__ = "cases"
     __table_args__ = (
         CheckConstraint("btrim(accession_number) <> ''", name="accession_present"),
+        CheckConstraint("last_specimen_sequence >= 0", name="specimen_sequence_nonnegative"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     patient_id: Mapped[UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"), index=True)
     organization_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"))
     accession_number: Mapped[str] = mapped_column(String, unique=True)
+    last_specimen_sequence: Mapped[int] = mapped_column(Integer, server_default="0")
     requesting_physician: Mapped[str | None] = mapped_column(String)
     requesting_service: Mapped[str | None] = mapped_column(String)
     date_received: Mapped[date | None] = mapped_column(Date)

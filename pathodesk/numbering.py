@@ -1,4 +1,4 @@
-"""Format and validate identifiers using sequences supplied by a future allocator."""
+"""Format and validate identifiers independently of database allocation."""
 
 import re
 from datetime import datetime
