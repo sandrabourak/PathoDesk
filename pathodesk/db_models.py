@@ -6,10 +6,21 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint,
-    Integer, MetaData, String, Text, UniqueConstraint, func,
+    Integer, MetaData, String, Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .report_lifecycle import ReportStatus
+
+
+_DEMOGRAPHIC_FIELDS = ("first_name", "last_name", "birth_date")
+_DEMOGRAPHIC_CHECK = " AND ".join(
+    f"""(({field} IS NOT NULL AND NOT (demographic_exceptions ? '{field}'))
+    OR ({field} IS NULL AND COALESCE(jsonb_typeof(demographic_exceptions->'{field}') = 'string'
+        AND demographic_exceptions->>'{field}' ~ '[^[:space:]]', false)))"""
+    for field in _DEMOGRAPHIC_FIELDS
+)
 
 
 class Base(DeclarativeBase):
@@ -27,17 +38,29 @@ class Patient(Base):
     __tablename__ = "patients"
     __table_args__ = (
         CheckConstraint("administrative_gender IN ('female', 'male', 'other', 'unknown')", name="administrative_gender"),
-        CheckConstraint("btrim(first_name) <> '' AND btrim(last_name) <> ''", name="patient_name"),
+        CheckConstraint(
+            "(first_name IS NULL OR first_name ~ '[^[:space:]]') AND "
+            "(last_name IS NULL OR last_name ~ '[^[:space:]]')",
+            name="patient_name",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(demographic_exceptions) = 'object' AND "
+            "(demographic_exceptions - ARRAY['first_name', 'last_name', 'birth_date']) = '{}'::jsonb AND "
+            + _DEMOGRAPHIC_CHECK,
+            name="demographic_exceptions",
+        ),
         CheckConstraint("revision >= 1", name="revision_positive"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    first_name: Mapped[str] = mapped_column(String)
+    first_name: Mapped[str | None] = mapped_column(String)
     middle_names: Mapped[str | None] = mapped_column(String)
-    last_name: Mapped[str] = mapped_column(String)
-    birth_date: Mapped[date] = mapped_column(Date)
+    last_name: Mapped[str | None] = mapped_column(String)
+    birth_date: Mapped[date | None] = mapped_column(Date)
+    demographic_exceptions: Mapped[dict[str, str]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     administrative_gender: Mapped[str | None] = mapped_column(String)
     street_address: Mapped[str | None] = mapped_column(String)
+    address_line_2: Mapped[str | None] = mapped_column(String)
     postal_code: Mapped[str | None] = mapped_column(String)
     city: Mapped[str | None] = mapped_column(String)
     region: Mapped[str | None] = mapped_column(String)
@@ -73,6 +96,7 @@ class Organization(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String)
     street_address: Mapped[str | None] = mapped_column(String)
+    address_line_2: Mapped[str | None] = mapped_column(String)
     postal_code: Mapped[str | None] = mapped_column(String)
     city: Mapped[str | None] = mapped_column(String)
     region: Mapped[str | None] = mapped_column(String)
@@ -146,6 +170,10 @@ class Report(Base):
     __tablename__ = "reports"
     __table_args__ = (
         UniqueConstraint("case_id", "id"),
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{status.value}'" for status in ReportStatus) + ")",
+            name="status_vocabulary",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -210,8 +238,25 @@ class ReportVersion(Base):
     amendment_reason: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    sealed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Carries case identity into the composite ownership foreign keys.
     case_id: Mapped[UUID] = mapped_column()
+
+
+class ReportVersionAuthorization(Base):
+    __tablename__ = "report_version_authorizations"
+    __table_args__ = (
+        CheckConstraint("(issued_at IS NULL) = (issued_by IS NULL)", name="issuance_pair"),
+        CheckConstraint("issued_at >= authorized_at", name="issuance_after_authorization"),
+    )
+
+    report_version_id: Mapped[UUID] = mapped_column(
+        ForeignKey("report_versions.id", ondelete="RESTRICT"), primary_key=True,
+    )
+    authorized_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    authorized_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    issued_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 
 class SpecimenFindings(Base):

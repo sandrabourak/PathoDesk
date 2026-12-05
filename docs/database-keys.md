@@ -45,6 +45,8 @@ Simple foreign keys establish the target row's existence. The logical rules also
 
 The approved physical additions use `accession_counters.registration_year` as a standalone integer primary key and `cases.last_specimen_sequence` as a non-key column. The approved `report_versions.case_id` and `specimen_findings.case_id` columns participate in restrictive composite foreign keys described in the [schema foundation](database-schema.md). These foreign keys enforce same-case relationships directly in PostgreSQL.
 
+The integrity foundation adds `report_version_authorizations.report_version_id` as a shared PK/FK to `report_versions.id`. Its required `authorized_by` and optional `issued_by` reference `users.id`. These FKs use restrictive deletion. The other added integrity columns are non-key fields.
+
 ## Embedded and historical references
 
 - `template_contribution` remains embedded. Its UUID identifies the contribution within the report and may recur across distinct historical representations. Its report reference must match the enclosing draft or version. Specimen-scoped ownership must resolve within that representation's specimen scope. Original applicability context remains historical provenance even after the specimen leaves the active draft.

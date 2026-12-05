@@ -4,12 +4,12 @@ Phase 7, Step 8 implements the [data dictionary](database-data-dictionary.md) an
 
 ## Physical mapping
 
-The [approved Steps 5–7 policies](database-policies.md) govern the foundation. The 20 baseline tables map directly to identically named PostgreSQL tables. The annual counter brings the physical count to 21.
+The [approved Steps 5–7 policies](database-policies.md) govern the foundation. There are 22 physical tables, including the annual counter and the separate version authorization and issuance table. The [integrity foundation](database-integrity.md) describes the validators, triggers, workflow status codes and deferred services.
 
 | Area | Logical and physical table names |
 | --- | --- |
 | Clinical registration | `patients`, `patient_identifiers`, `organizations`, `cases`, `specimens`, `accession_counters` |
-| Reporting | `reports`, `report_drafts`, `report_versions`, `specimen_findings` |
+| Reporting | `reports`, `report_drafts`, `report_versions`, `specimen_findings`, `report_version_authorizations` |
 | Templates | `templates`, `template_versions` |
 | History and administration | `draft_changes`, `editing_locks`, `audit_events`, `deletion_requests` |
 | Identity and access | `users`, `roles`, `permissions`, `user_roles`, `role_permissions` |
@@ -26,8 +26,8 @@ SQLAlchemy supplies new UUIDs for omitted primary identities and preserves suppl
 | Identifiers | Exact namespace/value uniqueness across patients, global accession uniqueness, case-scoped specimen identifier uniqueness, and bounded counters. | The allocation foundation inserts numbered rows transactionally. Future registration services must publish only after commit, preserve issued identifiers and retain cancelled records. Demographic duplicates remain eligible for review and distinct registration. |
 | Draft and completion | Required canonical columns, positive revisions and format versions, object-shaped draft payload, unique positive version numbers per report, unique version/specimen pairs, required nonblank historical specimen name. | Validate the strict lossless draft wire contract. Create a registered patient with at least one identifier and complete a report with at least one findings row. Implement LIFE-04 and allocate the next version transactionally. Preserve optional free text and distinctions between missing, unknown, pending, not applicable, not performed and negative findings. |
 | Dates and leases | Timezone-aware system timestamps and acquisition, renewal and expiry ordering. | Validate actual dates, collection and receipt order, completion and amendment chronology, and clinical exceptions using laboratory context. Authorize editing and reject stale leases. |
-| History | Scoped version FKs, self-reference checks, required snapshots and unique template identity/version. Restrict removal of referenced rows. | Write snapshots and exact definitions once. Define database mutation protections in Step 9 through migration and role design. Preserve embedded contribution provenance. Completion and signing remain separate. |
-| Controlled values and actors | Known administrative gender and template sections are checked. User-originated audit events require an actor. | Report and deletion status, audit outcome and draft operation vocabularies remain deferred. Their required strings leave room for the eventual workflow definitions. Resource authorization and conditional attribution remain service responsibilities. |
+| History | Scoped version FKs, one-way sealing, protected historical findings and templates, append-only audit events and independent authorization/issuance evidence. | Step 9 installs protections and grants. Preserve embedded contribution provenance. Lifecycle services supply verified actor and clinical data. |
+| Controlled values and actors | Report status, known administrative gender and template sections are checked. User-originated audit events require an actor. | Deletion status, audit outcome and draft operation vocabularies remain deferred. Resource authorization and conditional attribution remain service responsibilities. |
 
 Unique keys cover accession and namespace/value lookups, specimens by case, reports by case, report versions, template keys and versions, and both report and session lease lookups. Nonunique indexes support identifiers and cases by patient, findings by specimen, and draft changes by report.
 
@@ -55,10 +55,11 @@ PostgreSQL 19.0 accepted authenticated connections on `127.0.0.1:5432` to the di
 
 | Check | Result |
 | --- | --- |
-| Targeted schema suite | 9 passed, including all 6 live PostgreSQL tests |
-| Complete backend suite | 82 passed, zero skipped |
+| Targeted schema suite | 12 passed, including all 9 live PostgreSQL tests |
+| Complete backend suite | 92 passed, zero skipped |
 | Persistent numbering | Verified annual counter bounds, timezone rollover, sequence exhaustion, rollback and external collisions. Four simultaneous independent PostgreSQL transactions exercised both accession and specimen allocation. Specimen tests covered Z to AA, retained the cancelled specimen identifier and confirmed the next allocation advanced. |
 | Live constraints | PostgreSQL rejected orphan references, duplicate identifiers and accessions, duplicate specimen identifiers within a case, duplicate report versions, duplicate shared and composite keys, cross-report version references, cross-case findings and deletion of a referenced specimen. |
+| Integrity protections | Verified permanent identifiers and creation timestamps, monotonic counters, conditional demographic exceptions, successful sealing and rejection of unsealed commits, historical findings append protection, repeated amendments, separate issuance, retained audit and template history, and editable working drafts. |
 | JSONB | The synthetic working draft round-tripped through PostgreSQL and matched the validated draft, including its UUIDs and template contribution data. |
 | Cleanup | Fresh connections found zero matching test schemas before testing, after the targeted run and after the full backend run. |
 | Other regressions | 100 Playwright tests and 10 local narrative tests passed. TypeScript checking and the Vite production build succeeded. |

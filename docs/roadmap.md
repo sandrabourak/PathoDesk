@@ -28,7 +28,7 @@ The phase and step labels below track database design within the project roadmap
 | 5 | Define business identifiers and numbering | Completed |
 | 6 | Define constraints and validation | Completed |
 | 7 | Confirm database architecture and technology | Completed |
-| 8 | Implement database schema and numbering foundation | Completed |
+| 8 | Implement database schema, numbering and integrity foundations | Completed |
 | 9 | Implement database migrations | Next |
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records the Step 8 implementation and migration prerequisites.

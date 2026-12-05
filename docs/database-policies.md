@@ -77,7 +77,7 @@ Accommodate legitimate clinical exceptions, including unidentified patients and 
 
 Do not invent placeholder patient identities or dates to satisfy database constraints.
 
-Explicit demographic exceptions may require a future schema change to represent authorized missing demographics. The current patient columns remain required.
+The [integrity foundation](database-integrity.md) documents nullable demographic values with mandatory explicit exception reasons. Ordinary registration still requires complete demographics.
 
 ### Policy 3 — Missing information
 

@@ -1,7 +1,7 @@
 # PathoDesk — Logical Database Data Dictionary
 
 **Phase 7, Step 3 — Design tables and columns**
-Status: Logical baseline and approved extensions for the [21-table Step 8 PostgreSQL schema](database-schema.md). See the [Step 4 key design](database-keys.md) for logical keys and the [approved design policies](database-policies.md) for numbering and validation. The physical mapping adds `case_id` to `report_versions` and `specimen_findings` to enforce same-case ownership.
+Status: Logical baseline and extensions for the [22-table Step 8 PostgreSQL schema](database-schema.md). See the [key design](database-keys.md), [approved design policies](database-policies.md) and [integrity foundation](database-integrity.md). The physical mapping adds `case_id` to `report_versions` and `specimen_findings` to enforce same-case ownership.
 Basis: [approved conceptual ERD](database-erd.md), [requirements](requirements.md), [prototype inventory](../DATABASE_DESIGN_CONTEXT.md), and the clinical, patient, draft and template models on `codex-dev`.
 
 This document specifies 20 physical table candidates and one embedded logical entity. It does not implement a database or select a database technology. Use synthetic data exclusively until clinical security and privacy safeguards are verified.
@@ -31,10 +31,11 @@ Authoritative independent patient record.
 | Column | Logical type | Required / key |
 |---|---|---|
 | id | UUID | Yes, PK |
-| first_name | STRING | Yes |
+| first_name | STRING | Yes at ordinary registration, nullable with a recorded exception |
 | middle_names | STRING | No |
-| last_name | STRING | Yes |
-| birth_date | DATE | Yes |
+| last_name | STRING | Yes at ordinary registration, nullable with a recorded exception |
+| birth_date | DATE | Yes at ordinary registration, nullable with a recorded exception |
+| demographic_exceptions | JSON | Yes, default empty object, reason keyed by each absent required demographic |
 | administrative_gender | ENUM | No |
 | street_address | STRING | No |
 | address_line_2 | STRING | No |
@@ -153,7 +154,7 @@ Permanent report identity and lifecycle, not clinical text.
 | modified_at | TIMESTAMP | Yes |
 | modified_by | UUID | Conditional, FK users |
 
-Exactly one report per case. Status vocabulary and transitions are deferred to lifecycle design.
+Exactly one report per case. Status is constrained to the seven workflow codes in the [integrity foundation](database-integrity.md). Transition services are deferred.
 
 # B. Clinical content and historical snapshots
 
@@ -205,6 +206,7 @@ The physical table also carries required UUID `case_id` as part of the foreign k
 | amendment_reason | TEXT | No |
 | completed_at | TIMESTAMP | Yes |
 | completed_by | UUID | Yes, FK users |
+| sealed_at | TIMESTAMP | Required at commit, null during construction |
 
 Snapshot contents:
 
@@ -473,6 +475,20 @@ The approved physical annual counter for generated case accessions.
 
 Advance the counter atomically in the case registration transaction. The first generated sequence for a year is 1. Counter rollback is permitted for unpublished accessions. Cancelled registered cases retain their issued numbers.
 
+## 22. report_version_authorizations
+
+Independent authorization and issuance evidence, with at most one row per sealed version.
+
+| Column | Logical type | Required / key |
+|---|---|---|
+| report_version_id | UUID | Yes, PK/FK report_versions |
+| authorized_at | TIMESTAMP | Yes, at or after the version seal |
+| authorized_by | UUID | Yes, FK users |
+| issued_at | TIMESTAMP | Optional until issued, at or after authorization |
+| issued_by | UUID | Required together with issued_at, FK users |
+
+Version history remains independent of report status, and issuance leaves sealed clinical content intact.
+
 # F. Principal relationships
 
 ```mermaid
@@ -484,6 +500,7 @@ erDiagram
     cases ||--|| reports : has
     reports ||--o| report_drafts : has
     reports ||--o{ report_versions : retains
+    report_versions ||--o| report_version_authorizations : carries
     report_versions ||--|{ specimen_findings : contains
     specimens ||--o{ specimen_findings : referenced_by
     report_versions |o--o{ report_versions : precedes
@@ -507,7 +524,7 @@ The diagram shows principal relationships; attribution references and embedded h
 | Phase | Table candidates |
 |---|---|
 | Initial persistence (9) | patients, patient_identifiers, organizations, cases, specimens, reports, report_drafts, draft_changes, accession_counters |
-| Clinical lifecycle (3) | report_versions, specimen_findings, editing_locks |
+| Clinical lifecycle (4) | report_versions, specimen_findings, editing_locks, report_version_authorizations |
 | Template persistence (2) | templates, template_versions |
 | Administration and security (7) | users, roles, permissions, user_roles, role_permissions, audit_events, deletion_requests |
 

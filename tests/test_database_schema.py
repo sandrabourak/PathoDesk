@@ -19,6 +19,7 @@ from sqlalchemy.orm import configure_mappers
 from sqlalchemy.schema import CreateIndex, CreateSchema, CreateTable, DropSchema
 
 from pathodesk.db_config import create_database_engine, laboratory_timezone
+from pathodesk.db_integrity import current_issued_version, install_integrity_protections
 from pathodesk.db_models import Base
 from pathodesk.db_numbering import insert_numbered_case, insert_numbered_specimen
 from pathodesk.drafts import ReportDraft
@@ -28,7 +29,7 @@ from pathodesk.numbering import format_accession
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 21)
+        self.assertEqual(len(Base.registry.mappers), 22)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -40,6 +41,7 @@ class SchemaMetadataTests(TestCase):
         self.assertIsInstance(Base.metadata.tables["report_drafts"].c.payload.type, JSONB)
         for name, columns in {
             "accession_counters": ["registration_year"],
+            "report_version_authorizations": ["report_version_id"],
             "report_drafts": ["report_id"], "editing_locks": ["report_id"],
             "user_roles": ["user_id", "role_id"], "role_permissions": ["role_id", "permission_id"],
         }.items():
@@ -95,6 +97,7 @@ class PostgreSQLSchemaTests(TestCase):
         self.connection.execute(text(f'CREATE SCHEMA "{schema}"'))
         self.connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
         Base.metadata.create_all(self.connection, checkfirst=False)
+        install_integrity_protections(self.connection)
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]
@@ -250,6 +253,7 @@ class PostgreSQLSchemaTests(TestCase):
             connection.execute(CreateSchema(schema))
             connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
             Base.metadata.create_all(connection, checkfirst=False)
+            install_integrity_protections(connection)
         try:
             yield transaction
         finally:
@@ -305,3 +309,163 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(connection.scalar(
                     select(specimens.c.identifier).where(specimens.c.id == new_specimen)
                 ), f"{accession}-E")
+
+    def test_permanent_identity_and_demographic_exceptions(self):
+        connection = self.connection
+        tables = Base.metadata.tables
+        patient, case, specimen = uuid4(), uuid4(), uuid4()
+        self.reject("patients", id=patient, revision=1)
+        self.add("patients", id=patient, revision=1, demographic_exceptions={
+            "first_name": "Identity unavailable", "last_name": "Identity unavailable",
+            "birth_date": "Date unavailable",
+        })
+        self.add("patient_identifiers", patient_id=patient, system="urn:lab", value="00012")
+        self.add("cases", id=case, patient_id=patient, accession_number="EX-00007", last_specimen_sequence=1)
+        self.add("specimens", id=specimen, case_id=case, identifier="EX-00007-A", position=0)
+        self.add("accession_counters", registration_year=2026, last_sequence=3)
+        for statement in (
+            update(tables["patients"]).values(id=uuid4()),
+            update(tables["patients"]).values(created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+            update(tables["patient_identifiers"]).values(value="00013"),
+            update(tables["cases"]).values(accession_number="other"),
+            update(tables["cases"]).values(last_specimen_sequence=0),
+            update(tables["specimens"]).values(identifier="other"),
+            update(tables["accession_counters"]).values(last_sequence=2),
+            *(delete(tables[name]) for name in ("patients", "patient_identifiers", "cases", "specimens", "accession_counters")),
+        ):
+            with self.assertRaises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)
+        self.reject("specimens", case_id=case, identifier="EX-00007-A", position=1)
+        connection.execute(update(tables["patients"]).values(
+            first_name="Synthetic", last_name="Corrected", birth_date=date(2000, 1, 1),
+            demographic_exceptions={}, revision=2,
+        ))
+        connection.execute(update(tables["specimens"]).values(position=2))
+
+    def test_sealing_issuance_and_repeated_amendments(self):
+        tables = Base.metadata.tables
+        instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        case, report, specimen, spare_specimen, user = (uuid4() for _ in range(5))
+        versions = tables["report_versions"]
+        findings = tables["specimen_findings"]
+        auth = tables["report_version_authorizations"]
+        reports = tables["reports"]
+        drafts = tables["report_drafts"]
+        with self.committed_schema() as transaction:
+            with transaction() as connection:
+                patient = self.synthetic_patient(connection)
+                connection.execute(insert(tables["cases"]).values(id=case, patient_id=patient, accession_number="000-EX"))
+                connection.execute(insert(reports).values(id=report, case_id=case, status="draft"))
+                connection.execute(insert(tables["specimens"]), [
+                    dict(id=specimen, case_id=case, identifier="A", position=0),
+                    dict(id=spare_specimen, case_id=case, identifier="B", position=1),
+                ])
+                connection.execute(insert(tables["users"]).values(
+                    id=user, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
+                ))
+                for status in ("draft", "in_progress", "completed", "finalized", "amendment_in_progress", "amended", "cancelled"):
+                    connection.execute(update(reports).values(status=status))
+                with self.assertRaises(IntegrityError), connection.begin_nested():
+                    connection.execute(update(reports).values(status="unsupported"))
+
+            def version_values(number, predecessor=None):
+                return dict(report_id=report, case_id=case, version_number=number, completed_by=user,
+                            reporting_pathologist_name="Synthetic User", patient_snapshot={}, case_snapshot={},
+                            letterhead_snapshot={}, template_contributions_snapshot=[], review_state_snapshot={},
+                            completed_at=instant, previous_version_id=predecessor,
+                            amendment_reason="Synthetic amendment" if predecessor else None)
+
+            with self.assertRaises(IntegrityError), transaction() as connection:
+                connection.execute(insert(versions).values(**version_values(1)))
+
+            def create_version(connection, number, predecessor=None):
+                version = connection.scalar(insert(versions).values(
+                    **version_values(number, predecessor),
+                ).returning(versions.c.id))
+                with self.assertRaises(IntegrityError), connection.begin_nested():
+                    connection.execute(update(versions).where(versions.c.id == version).values(sealed_at=instant))
+                connection.execute(insert(findings).values(
+                    report_version_id=version, specimen_id=specimen, case_id=case,
+                    specimen_identifier="A", specimen_name="Biopsy", position=0,
+                ))
+                connection.execute(update(versions).where(versions.c.id == version).values(sealed_at=instant))
+                return version
+
+            def authorize(connection, version):
+                connection.execute(insert(auth).values(
+                    report_version_id=version, authorized_at=instant, authorized_by=user,
+                ))
+
+            def issue(connection, version, offset):
+                connection.execute(update(auth).where(auth.c.report_version_id == version).values(
+                    issued_at=instant + timedelta(minutes=offset), issued_by=user,
+                ))
+
+            with transaction() as connection:
+                original = create_version(connection, 1)
+                self.assertIsNone(connection.scalar(current_issued_version(report)))
+                authorize(connection, original)
+                self.assertIsNone(connection.scalar(current_issued_version(report)))
+                issue(connection, original, 1)
+                connection.execute(update(reports).values(status="finalized"))
+
+            with transaction() as connection:
+                connection.execute(update(reports).values(status="amendment_in_progress"))
+                connection.execute(insert(drafts).values(
+                    report_id=report, base_version_id=original, payload={}, format_version=1, revision=1,
+                ))
+                connection.execute(update(drafts).values(payload={"editable": True}, revision=2))
+                self.assertEqual(connection.scalar(current_issued_version(report)), original)
+                for statement in (
+                    update(versions).values(diagnosis="rewrite"),
+                    delete(versions),
+                    update(findings).values(gross_description="rewrite"),
+                    delete(findings),
+                    insert(findings).values(report_version_id=original, specimen_id=spare_specimen, case_id=case,
+                                            specimen_identifier="B", specimen_name="Biopsy", position=1),
+                    update(auth).values(issued_at=instant + timedelta(minutes=2)),
+                    delete(auth),
+                ):
+                    with self.assertRaises(IntegrityError), connection.begin_nested():
+                        connection.execute(statement)
+                # Abandon only the working copy and return to the previous issued status.
+                connection.execute(delete(drafts))
+                connection.execute(update(reports).values(status="finalized"))
+                self.assertEqual(connection.scalar(current_issued_version(report)), original)
+
+            predecessor = original
+            for number in (2, 3):
+                with transaction() as connection:
+                    connection.execute(update(reports).values(status="amendment_in_progress"))
+                    amendment = create_version(connection, number, predecessor)
+                    authorize(connection, amendment)
+                    self.assertEqual(connection.scalar(current_issued_version(report)), predecessor)
+                    issue(connection, amendment, number)
+                    connection.execute(update(reports).values(status="amended"))
+                    predecessor = amendment
+            with transaction() as connection:
+                connection.execute(update(reports).values(status="cancelled"))
+                self.assertEqual(connection.scalar(current_issued_version(report)), predecessor)
+                self.assertEqual(list(connection.scalars(select(versions.c.version_number).order_by(versions.c.version_number))), [1, 2, 3])
+                self.assertEqual(connection.scalar(select(auth.c.issued_by).where(auth.c.report_version_id == original)), user)
+                self.assertEqual(connection.scalar(select(tables["cases"].c.accession_number)), "000-EX")
+                self.assertEqual(connection.execute(select(reports.c.id, reports.c.case_id)).one(), (report, case))
+
+    def test_template_and_audit_history(self):
+        connection = self.connection
+        tables = Base.metadata.tables
+        template = uuid4()
+        self.add("templates", id=template, template_key="synthetic", is_active=True)
+        for version in ("1", "2"):
+            self.add("template_versions", template_id=template, version=version, label="Synthetic",
+                     section="diagnosis", definition={}, content_hash=version, source="Synthetic",
+                     clinical_review_status="draft", licensing="Synthetic")
+        self.add("audit_events", actor_type="system", action="synthetic.test", resource_type="report", outcome="success")
+        for statement in (
+            update(tables["template_versions"]).values(definition={"changed": True}),
+            delete(tables["template_versions"]),
+            update(tables["audit_events"]).values(action="changed"),
+            delete(tables["audit_events"]),
+        ):
+            with self.assertRaises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)
