@@ -1,0 +1,92 @@
+# PathoDesk local PostgreSQL runtime
+
+Phase 7, Step 10 adds an opt-in synchronous SQLAlchemy runtime for FastAPI. Existing patient and report endpoints still use the temporary session repository in both modes. They do not persist clinical records to PostgreSQL. Database-enabled health checks and dependencies report configuration or connectivity failures directly.
+
+## Provision the local development database
+
+Use the [migration guide](database-migrations.md) to inspect existing roles and provision only missing resources. The development database is `pathodesk`; keep `pathodesk_test` exclusively for isolated synthetic tests. The `pathodesk_migrator` login owns the database and applies migrations and grants. The `pathodesk_app` login uses those grants at runtime. The optional `pathodesk_maintenance` role has scoped read-only access. Keep PostgreSQL and Uvicorn bound to loopback.
+
+In PowerShell at the project root, substitute the Python executable for your environment if needed. The password prompt avoids writing credentials to the command history or the connection URL.
+
+```powershell
+python -m pip install -r requirements-web.txt
+$env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_migrator@127.0.0.1:5432/pathodesk'
+$env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
+$env:PATHODESK_DATABASE_APP_ROLE = 'pathodesk_app'
+$env:PATHODESK_DATABASE_MAINTENANCE_ROLE = 'pathodesk_maintenance'
+$migrationSecret = Read-Host 'PathoDesk migration-role password' -AsSecureString
+try {
+    $env:PGPASSWORD = [pscredential]::new('pathodesk_migrator', $migrationSecret).GetNetworkCredential().Password
+    python -m alembic upgrade head
+    if ($LASTEXITCODE) { throw 'Migration failed' }
+    python -m alembic current
+    if ($LASTEXITCODE) { throw 'Revision check failed' }
+    python -m alembic check
+    if ($LASTEXITCODE) { throw 'Schema consistency check failed' }
+    python -m pathodesk.db_grants
+    if ($LASTEXITCODE) { throw 'Grant provisioning failed' }
+} finally {
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    $migrationSecret.Dispose()
+}
+```
+
+Use a regular terminal for runtime and enter the application-role password at its own prompt. Alternatively rely on a locally protected libpq password file. Set environment variables before starting Uvicorn.
+
+```powershell
+$env:PATHODESK_DATABASE_ENABLED = '1'
+$env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_app@127.0.0.1:5432/pathodesk'
+$env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
+$env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
+$applicationSecret = Read-Host 'PathoDesk application-role password' -AsSecureString
+try {
+    $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $applicationSecret).GetNetworkCredential().Password
+    python -m uvicorn pathodesk.api:app --host 127.0.0.1 --port 8000
+} finally {
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    $applicationSecret.Dispose()
+}
+```
+
+From another PowerShell terminal, run `Invoke-RestMethod http://127.0.0.1:8000/api/health/live` and `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready` to check availability. Existing frontend startup commands still apply. Leave `PATHODESK_DATABASE_ENABLED` unset or set it to `0` for the default session-only mode.
+
+## Engine, sessions and transactions
+
+FastAPI creates one lazy engine per application process in its lifespan. The pool uses pre-ping, a fixed connection search path of the dedicated schema followed by `pg_catalog` and `pg_temp`, and UTC connection timestamps. The application rejects non-loopback hosts, URL options that could override connection settings, administration roles, and the disposable database. Each new database connection verifies the effective identity, database and current schema. SQL parameters are hidden and SQL echo is disabled.
+
+| Environment setting | Default | Purpose |
+| --- | --- | --- |
+| `PATHODESK_DB_POOL_SIZE` | 5 | Pooled connections per worker |
+| `PATHODESK_DB_MAX_OVERFLOW` | 2 | Additional concurrent connections per worker |
+| `PATHODESK_DB_POOL_TIMEOUT` | 5 seconds | Time a request waits for the pool |
+| `PATHODESK_DB_CONNECT_TIMEOUT` | 5 seconds | PostgreSQL connection establishment |
+| `PATHODESK_DB_STATEMENT_TIMEOUT_MS` | 15000 | PostgreSQL statement timeout per connection |
+
+Use `Depends(get_database_session)` in synchronous database handlers or run the entire synchronous unit of work in a worker thread. Every dependency invocation supplies a new SQLAlchemy session and closes it after use. Tests can override the dependency. The engine is disposed at shutdown. Sessions serve short units of work and do not survive an interactive editing session.
+
+Use `with session.begin():` at the service boundary, or `with runtime.transaction() as session:` outside a request. Pass that session or `session.connection()` to the numbering and sealing operations within the same transaction. Commit follows successful exit and an exception rolls back the operation. Only publish an allocated identifier after commit. Lower-level repository calls should never commit independently.
+
+## Readiness and error handling
+
+`GET /api/health/live` reports process availability. `GET /api/health/ready` returns HTTP 200 with `database: ready` when the restricted connection can access all expected application tables, perform representative writes, and see the expected sealing and numbering protections. HTTP 503 distinguishes disabled mode, invalid configuration, a connection failure, and a connected database with the wrong identity or incomplete schema. Clients receive only a short status, without connection addresses, SQL or sensitive driver messages.
+
+Readiness deliberately cannot read `alembic_version`. Confirm that `alembic current` reports `0001_initial (head)` for Step 10 and check schema drift with `alembic check` under the migrator identity before enabling the application. Startup performs no migration.
+
+Database failures retain an internal category and SQLSTATE where available. Constraint failures map to a generic 409. Connectivity, authentication, timeout, serialization and deadlock failures return a generic 503. Unexpected transaction errors return a generic 500. Future services may retry an entire serializable or deadlocked transaction with bounded attempts after confirming it did not commit and that the operation is safe to retry. The foundation performs no automatic write retries.
+
+## Local verification
+
+Use the disposable URL `PATHODESK_TEST_DATABASE_URL` for the migration-owner test login. Keep `pathodesk_test_app` restricted and give it a local password and `CONNECT` on `pathodesk_test` to run a real-login verification. Supply its password to the test process as `PATHODESK_TEST_RUNTIME_PASSWORD` through a hidden prompt. Unset the password variables once the command finishes.
+
+```powershell
+python -m unittest discover -s tests
+```
+
+The test fixtures migrate UUID-named disposable schemas and remove them after testing. Test data is synthetic. The optional maintenance-role check remains separate. Current editor and report routes continue to produce session-only records pending Step 11.
+
+### Verified on local PostgreSQL 19.0
+
+- Provisioned `pathodesk` separately from `pathodesk_test`. Connected as `pathodesk_migrator`, applied `0001_initial`, verified no schema drift and applied the approved application and maintenance grants.
+- FastAPI readiness returned HTTP 200 using the real `pathodesk_app` login. Its readiness query uses PostgreSQL relation IDs for privilege checks. No schema or grant changes were needed.
+- The complete live backend suite passed 102 tests with one skip for optional maintenance-role testing. The direct disposable application login exercised independent sessions, pool reuse, rollback and atomic commit, case and specimen numbering, report-version sealing, rejection of protected changes, incorrect schema handling, pre-ping recovery, and pool disposal. No test schemas remained before or after either suite.
+- All 100 browser tests and 10 local narrative tests passed. TypeScript checking and the Vite production build succeeded. PostgreSQL listened only on `127.0.0.1:5432`.

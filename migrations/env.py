@@ -1,13 +1,12 @@
 """Explicit PostgreSQL migrations with credentials supplied by the environment."""
 
 import os
-import re
 
 from alembic import context
 from sqlalchemy import func, select
 from sqlalchemy.schema import CreateSchema
 
-from pathodesk.db_config import create_database_engine
+from pathodesk.db_config import create_database_engine, database_schema
 from pathodesk.db_models import Base
 
 
@@ -18,9 +17,9 @@ def include_name(name, type_, parent_names):
 
 
 def migrate(connection):
-    schema = context.config.attributes.get("schema", os.environ.get("PATHODESK_DATABASE_SCHEMA", "pathodesk"))
-    if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", schema) or schema in {"public", "information_schema"} or schema.startswith("pg_"):
-        raise ValueError("Choose a dedicated PathoDesk schema name")
+    schema = database_schema(
+        context.config.attributes.get("schema", os.environ.get("PATHODESK_DATABASE_SCHEMA", "pathodesk")),
+    )
     if connection.dialect.name != "postgresql":
         raise ValueError("PathoDesk migrations require PostgreSQL")
     quoted = connection.dialect.identifier_preparer.quote_identifier(schema)

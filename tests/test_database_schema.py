@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, insert, inspect, select, text, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
@@ -20,11 +21,13 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import configure_mappers
 from sqlalchemy.schema import CreateIndex, CreateTable, DropSchema
 
-from pathodesk.db_config import create_database_engine, laboratory_timezone
+from pathodesk.api import app
+from pathodesk.db_config import RuntimeDatabaseSettings, create_database_engine, laboratory_timezone
 from pathodesk.db_grants import grant_database_access
 from pathodesk.db_integrity import current_issued_version
 from pathodesk.db_models import Base
 from pathodesk.db_numbering import insert_numbered_case, insert_numbered_specimen
+from pathodesk.db_runtime import DatabaseFailure, DatabaseProblem, DatabaseRuntime
 from pathodesk.drafts import ReportDraft
 from pathodesk.numbering import format_accession
 
@@ -299,6 +302,111 @@ class PostgreSQLSchemaTests(TestCase):
             ("42501", "CREATE TABLE forbidden (id integer)"),
             ("42501", "SELECT * FROM alembic_version"),
         ))
+
+    def test_runtime_connects_with_restricted_login_and_manages_transactions(self):
+        password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
+        if not password:
+            self.skipTest("Disposable runtime login password not supplied")
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual(owner_url.database, "pathodesk_test")
+        application_url = owner_url.set(username="pathodesk_test_app", password=password)
+        actor = uuid4()
+        tables = Base.metadata.tables
+        instant = datetime.now(timezone.utc)
+        berlin = ZoneInfo("Europe/Berlin")
+        with self.committed_schema() as owner_transaction:
+            with owner_transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                grant_database_access(connection, schema=schema, application_role=application_url.username)
+                connection.execute(insert(tables["users"]).values(
+                    id=actor, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
+                ))
+            settings = RuntimeDatabaseSettings(application_url, schema, berlin, pool_size=1, max_overflow=1)
+            runtime = DatabaseRuntime(settings)
+            try:
+                try:
+                    runtime.verify_ready()
+                except DatabaseFailure as failure:
+                    self.fail(f"Runtime readiness failed: {failure.problem} ({failure.sqlstate})")
+                with runtime.session() as first:
+                    first_pid = first.scalar(text("SELECT pg_backend_pid()"))
+                    self.assertEqual(first.execute(text("SELECT session_user, current_user, current_schema()")).one(),
+                                     ("pathodesk_test_app", "pathodesk_test_app", schema))
+                    with runtime.session() as second:
+                        self.assertIsNot(first, second)
+                        second_pid = second.scalar(text("SELECT pg_backend_pid()"))
+                        self.assertNotEqual(second_pid, first_pid)
+                self.assertEqual(runtime.engine.pool.checkedout(), 0)
+                with runtime.session() as reused:
+                    self.assertIn(reused.scalar(text("SELECT pg_backend_pid()")), (first_pid, second_pid))
+                patient = uuid4()
+                with self.assertRaisesRegex(RuntimeError, "force rollback"), runtime.transaction() as session:
+                    session.execute(insert(tables["patients"]).values(
+                        id=patient, first_name="Synthetic", last_name="Rollback", birth_date=date(2000, 1, 1), revision=1,
+                    ))
+                    insert_numbered_case(session.connection(), instant, berlin, patient_id=patient)
+                    raise RuntimeError("force rollback")
+                with runtime.session() as session:
+                    self.assertIsNone(session.scalar(select(tables["patients"].c.id)))
+                    self.assertIsNone(session.scalar(select(tables["accession_counters"].c.last_sequence)))
+                self.assertEqual(runtime.engine.pool.checkedout(), 0)
+
+                report, version = uuid4(), uuid4()
+                with runtime.transaction() as session:
+                    session.execute(insert(tables["patients"]).values(
+                        id=patient, first_name="Synthetic", last_name="Commit", birth_date=date(2000, 1, 1), revision=1,
+                    ))
+                    case = insert_numbered_case(session.connection(), instant, berlin, patient_id=patient)
+                    specimen = insert_numbered_specimen(session.connection(), case, position=0)
+                    session.execute(insert(tables["reports"]).values(id=report, case_id=case, status="completed"))
+                    session.execute(insert(tables["report_versions"]).values(
+                        id=version, report_id=report, case_id=case, version_number=1,
+                        completed_at=instant, completed_by=actor, reporting_pathologist_name="Synthetic Pathologist",
+                        patient_snapshot={}, case_snapshot={}, letterhead_snapshot={},
+                        template_contributions_snapshot=[], review_state_snapshot={},
+                    ))
+                    session.execute(insert(tables["specimen_findings"]).values(
+                        report_version_id=version, specimen_id=specimen, case_id=case,
+                        specimen_identifier="A", specimen_name="Synthetic specimen", position=0,
+                    ))
+                    session.execute(update(tables["report_versions"]).where(
+                        tables["report_versions"].c.id == version,
+                    ).values(sealed_at=instant))
+                with self.assertRaises(DatabaseFailure) as denied, runtime.transaction() as session:
+                    session.execute(text("CREATE TABLE forbidden (id integer)"))
+                self.assertEqual(denied.exception.sqlstate, "42501")
+                with self.assertRaises(DatabaseFailure) as denied, runtime.transaction() as session:
+                    session.execute(update(tables["cases"]).values(accession_number="rewrite"))
+                self.assertEqual(denied.exception.problem, DatabaseProblem.INTEGRITY)
+                with runtime.session() as session:
+                    self.assertEqual(session.scalar(select(tables["report_versions"].c.sealed_at)), instant)
+                    self.assertEqual(session.scalar(select(tables["cases"].c.accession_number)), format_accession(instant.astimezone(berlin).year, 1))
+                self.assertEqual(runtime.engine.pool.checkedout(), 0)
+            finally:
+                runtime.close()
+
+            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+                "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings,
+            ), TestClient(app) as client:
+                self.assertEqual(client.get("/api/health/ready").json(), {"database": "ready"})
+                active = client.app.state.database
+                pool = active.engine.pool
+                self.assertEqual(pool.checkedin(), 1)
+                self.assertEqual(pool.checkedout(), 0)
+                # PostgreSQL may terminate an idle connection. Pre-ping must
+                # replace the broken client before the next readiness request.
+                with self.assertRaises(DatabaseFailure), active.session() as session:
+                    session.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
+                self.assertEqual(client.get("/api/health/ready").json(), {"database": "ready"})
+            self.assertIsNone(app.state.database)
+            self.assertEqual(pool.checkedin(), 0)
+
+            wrong_schema = RuntimeDatabaseSettings(application_url, "pathodesk_test_missing", berlin)
+            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+                "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=wrong_schema,
+            ), TestClient(app) as client:
+                unavailable = client.get("/api/health/ready")
+                self.assertEqual((unavailable.status_code, unavailable.json()), (503, {"database": "not_ready"}))
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]

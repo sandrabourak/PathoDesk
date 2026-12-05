@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .__main__ import build_example_report
+from .api_database import database_error, database_lifespan, database_readiness
+from .db_runtime import DatabaseFailure
 from .drafts import RecordedLabel, ReportDraft
 from .models import Label, PathologyReport, RecordModel
 from .patients import (
@@ -22,9 +24,16 @@ from .templates import OutputMode, SpecimenName, Template, TemplateSection, gene
 DECIMAL_INPUT = re.compile(r"[+-]?(?:[0-9]{1,32}(?:\.[0-9]{0,32})?|\.[0-9]{1,32})")
 
 
-app = FastAPI(title="PathoDesk local API")
+app = FastAPI(title="PathoDesk local API", lifespan=database_lifespan)
+app.add_exception_handler(DatabaseFailure, database_error)
+app.add_api_route("/api/health/ready", database_readiness, methods=["GET"])
 library = load_templates()
 session = PatientSession()
+
+
+@app.get("/api/health/live")
+def liveness() -> dict[str, str]:
+    return {"status": "available"}
 
 
 @app.exception_handler(SessionMissing)

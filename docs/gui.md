@@ -20,6 +20,8 @@ In the original workspace, Python is available at `.\.local-python\tools\python.
 
 `requirements-web.txt` installs the application without the Python test dependency. Uvicorn serves the FastAPI application. HTTPX exercises the API in process, and Playwright verifies the browser against both running development servers.
 
+The optional [database runtime](database-runtime.md) verifies PostgreSQL connectivity and readiness. The report editor continues to use temporary session records.
+
 ## Start the application
 
 In one PowerShell terminal at the project root, start the backend.
