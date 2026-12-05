@@ -8,7 +8,11 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 
 from .db_config import RuntimeDatabaseSettings, create_database_engine
-from .db_models import Base
+from .db_grants import APPLICATION_COLUMN_UPDATES, APPLICATION_TABLE_GRANTS, PRIVILEGED_ROLE_NAMES
+from .db_integrity import integrity_triggers
+
+
+_TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 
 
 class DatabaseProblem(StrEnum):
@@ -106,37 +110,79 @@ class DatabaseRuntime:
 
     def verify_ready(self) -> None:
         with self.session() as session:
+            session.execute(text("SET TRANSACTION READ ONLY"))
             schema = self.settings.schema
-            privileges = {
-                name: (readable, writable)
-                for name, readable, writable in session.execute(text("""
-                SELECT c.relname, has_table_privilege(c.oid, 'SELECT'),
-                       CASE c.relname
-                           WHEN 'patients' THEN has_table_privilege(c.oid, 'INSERT')
-                           WHEN 'report_drafts' THEN has_table_privilege(c.oid, 'UPDATE')
-                           WHEN 'report_versions' THEN has_column_privilege(c.oid, 'sealed_at', 'UPDATE')
-                           ELSE true
-                       END
-                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = :schema AND c.relkind = 'r'
-                """), {"schema": schema})
-            }
-            if (not all(all(privileges.get(name, (False, False))) for name in Base.metadata.tables)
-                    or privileges.get("alembic_version", (False, False))[0]):
-                raise DatabaseFailure(DatabaseProblem.SCHEMA)
-            protection_exists = session.scalar(text("""
-                SELECT count(*) = 3
-                FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = :schema AND t.tgenabled IN ('O', 'A')
-                  AND (c.relname, t.tgname) IN (
-                    ('report_versions', 'pathodesk_version_requires_seal'),
-                    ('specimen_findings', 'pathodesk_add_findings'),
-                    ('accession_counters', 'pathodesk_monotonic_counter')
-                  )
-            """), {"schema": schema})
-            if not protection_exists:
+            if not _privileges_match(session, schema) or not _triggers_match(session, schema):
                 raise DatabaseFailure(DatabaseProblem.SCHEMA)
 
     def close(self) -> None:
         self.engine.dispose()
+
+
+def _privileges_match(session, schema: str) -> bool:
+    safe_role = session.scalar(text("""
+        SELECT has_schema_privilege(n.oid, 'USAGE')
+               AND NOT has_schema_privilege(n.oid, 'USAGE WITH GRANT OPTION')
+               AND NOT has_schema_privilege(n.oid, 'CREATE')
+               AND NOT has_database_privilege(d.oid, 'CREATE')
+               AND NOT pg_has_role(n.nspowner, 'MEMBER')
+               AND NOT pg_has_role(d.datdba, 'MEMBER')
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_roles r
+                   WHERE (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
+                          OR r.rolbypassrls OR r.rolname = ANY(:privileged_roles))
+                     AND pg_has_role(r.oid, 'MEMBER')
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid
+                   AND (has_function_privilege(p.oid, 'EXECUTE') OR pg_has_role(p.proowner, 'MEMBER'))
+               )
+        FROM pg_namespace n CROSS JOIN pg_database d
+        WHERE n.nspname = :schema AND d.datname = current_database()
+    """), {"schema": schema, "privileged_roles": list(PRIVILEGED_ROLE_NAMES)})
+    if not safe_role:
+        return False
+
+    version = session.connection().dialect.server_version_info
+    table_modes = (*_TABLE_PRIVILEGES, "MAINTAIN") if version >= (17,) else _TABLE_PRIVILEGES
+    relations = session.execute(text("""
+        SELECT c.relname, c.relkind,
+               ARRAY(SELECT mode FROM unnest(CAST(:table_modes AS text[])) AS mode
+                     WHERE has_table_privilege(c.oid, mode)),
+               ARRAY(SELECT mode || ':' || a.attname
+                     FROM pg_attribute a CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) AS mode
+                     WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                       AND NOT has_table_privilege(c.oid, mode)
+                       AND has_column_privilege(c.oid, a.attnum, mode)),
+               pg_has_role(c.relowner, 'MEMBER')
+               OR EXISTS (SELECT 1 FROM unnest(CAST(:table_modes AS text[])) AS mode
+                          WHERE has_table_privilege(c.oid, mode || ' WITH GRANT OPTION'))
+               OR EXISTS (SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) AS mode
+                          WHERE has_any_column_privilege(c.oid, mode || ' WITH GRANT OPTION'))
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    """), {"schema": schema, "table_modes": list(table_modes)})
+    found = set()
+    for name, kind, table_modes_found, column_modes_found, elevated in relations:
+        if kind == "r":
+            found.add(name)
+        expected = {mode for mode, tables in APPLICATION_TABLE_GRANTS.items() if name in tables}
+        expected_columns = {f"UPDATE:{column}" for column in APPLICATION_COLUMN_UPDATES.get(name, ())}
+        if elevated or set(table_modes_found) != expected or set(column_modes_found) != expected_columns:
+            return False
+    return set(APPLICATION_TABLE_GRANTS["SELECT"]) <= found
+
+
+def _triggers_match(session, schema: str) -> bool:
+    installed = set(session.execute(text("""
+        SELECT c.relname, t.tgname, p.proname, t.tgtype, t.tgdeferrable, t.tginitdeferred
+        FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_proc p ON p.oid = t.tgfoid
+        WHERE n.nspname = :schema AND p.pronamespace = n.oid
+          AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')
+    """), {"schema": schema}))
+    return all(
+        (spec.table, spec.name, spec.function, spec.catalog_type, spec.deferred, spec.deferred) in installed
+        for spec in integrity_triggers()
+    )

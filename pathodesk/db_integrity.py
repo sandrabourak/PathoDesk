@@ -1,5 +1,7 @@
 """PostgreSQL integrity definitions for installation by Step 9 or isolated tests."""
 
+from dataclasses import dataclass
+
 from sqlalchemy import Connection, func, select
 
 from .db_models import Base, ReportVersion, ReportVersionAuthorization
@@ -106,22 +108,27 @@ _PERMANENT_FIELDS = {
 _HISTORY = {"template_versions", "specimen_findings", "audit_events"}
 
 
-def install_integrity_protections(connection: Connection) -> None:
-    """Install in the current schema. Run once as its migration owner in a transaction."""
-    if not connection.in_transaction():
-        raise ValueError("Install integrity protections inside a PostgreSQL transaction")
-    schema, previous = connection.execute(select(func.current_schema(), func.current_setting("search_path"))).one()
-    quoted = connection.dialect.identifier_preparer.quote_identifier(schema)
-    connection.execute(select(func.set_config("search_path", f"{quoted}, pg_catalog, pg_temp", True)))
-    connection.exec_driver_sql(_FUNCTIONS, execution_options={"no_parameters": True})
+@dataclass(frozen=True)
+class IntegrityTrigger:
+    table: str
+    name: str
+    events: str
+    function: str
+    args: tuple[str, ...] = ()
+    row: bool = True
+    deferred: bool = False
 
-    def trigger(table: str, name: str, event: str, function: str, args=(), level="ROW"):
-        arguments = ", ".join(f"'{arg}'" for arg in args)
-        connection.exec_driver_sql(
-            f"CREATE TRIGGER {name} BEFORE {event} ON {quoted}.{table} "
-            f"FOR EACH {level} EXECUTE FUNCTION {quoted}.{function}({arguments})"
+    @property
+    def catalog_type(self) -> int:
+        # PostgreSQL pg_trigger.tgtype combines level, timing and event bits.
+        event_bits = {"INSERT": 4, "DELETE": 8, "UPDATE": 16, "TRUNCATE": 32}
+        return int(self.row) + (0 if self.deferred else 2) + sum(
+            event_bits[event] for event in self.events.split(" OR ")
         )
 
+
+def integrity_triggers():
+    """Expected protection definitions, shared by installation and readiness."""
     for table in Base.metadata.sorted_tables:
         name = table.name
         fields = (*table.primary_key.columns.keys(), *(
@@ -130,20 +137,37 @@ def install_integrity_protections(connection: Connection) -> None:
         # Audit, findings and exact archive definitions have no ordinary mutable fields.
         if name in _HISTORY:
             fields = tuple(table.c.keys())
-        trigger(name, "pathodesk_protected_fields", "UPDATE", "pathodesk_protect_fields", fields)
+        yield IntegrityTrigger(name, "pathodesk_protected_fields", "UPDATE", "pathodesk_protect_fields", fields)
         if name in _REGISTERED:
-            trigger(name, "pathodesk_retain_rows", "DELETE", "pathodesk_protect_fields")
-            trigger(name, "pathodesk_retain_table", "TRUNCATE", "pathodesk_protect_fields", level="STATEMENT")
+            yield IntegrityTrigger(name, "pathodesk_retain_rows", "DELETE", "pathodesk_protect_fields")
+            yield IntegrityTrigger(name, "pathodesk_retain_table", "TRUNCATE", "pathodesk_protect_fields", row=False)
 
-    trigger("accession_counters", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("last_sequence",))
-    trigger("cases", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("last_specimen_sequence",))
-    trigger("report_versions", "pathodesk_seal_version", "INSERT OR UPDATE", "pathodesk_guard_version")
-    trigger("specimen_findings", "pathodesk_add_findings", "INSERT", "pathodesk_guard_findings")
-    trigger("report_version_authorizations", "pathodesk_authorize_version", "INSERT OR UPDATE", "pathodesk_guard_authorization")
-    connection.exec_driver_sql(
-        f"CREATE CONSTRAINT TRIGGER pathodesk_version_requires_seal AFTER INSERT ON {quoted}.report_versions "
-        f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {quoted}.pathodesk_require_seal()"
-    )
+    yield IntegrityTrigger("accession_counters", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("last_sequence",))
+    yield IntegrityTrigger("cases", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("last_specimen_sequence",))
+    yield IntegrityTrigger("report_versions", "pathodesk_seal_version", "INSERT OR UPDATE", "pathodesk_guard_version")
+    yield IntegrityTrigger("specimen_findings", "pathodesk_add_findings", "INSERT", "pathodesk_guard_findings")
+    yield IntegrityTrigger("report_version_authorizations", "pathodesk_authorize_version", "INSERT OR UPDATE", "pathodesk_guard_authorization")
+    yield IntegrityTrigger("report_versions", "pathodesk_version_requires_seal", "INSERT", "pathodesk_require_seal", deferred=True)
+
+
+def install_integrity_protections(connection: Connection) -> None:
+    """Install in the current schema. Run once as its migration owner in a transaction."""
+    if not connection.in_transaction():
+        raise ValueError("Install integrity protections inside a PostgreSQL transaction")
+    schema, previous = connection.execute(select(func.current_schema(), func.current_setting("search_path"))).one()
+    quoted = connection.dialect.identifier_preparer.quote_identifier(schema)
+    connection.execute(select(func.set_config("search_path", f"{quoted}, pg_catalog, pg_temp", True)))
+    connection.exec_driver_sql(_FUNCTIONS, execution_options={"no_parameters": True})
+    for spec in integrity_triggers():
+        header = "CONSTRAINT TRIGGER" if spec.deferred else "TRIGGER"
+        timing = "AFTER" if spec.deferred else "BEFORE"
+        deferral = "DEFERRABLE INITIALLY DEFERRED " if spec.deferred else ""
+        level = "ROW" if spec.row else "STATEMENT"
+        arguments = ", ".join(f"'{arg}'" for arg in spec.args)
+        connection.exec_driver_sql(
+            f"CREATE {header} {spec.name} {timing} {spec.events} ON {quoted}.{spec.table} "
+            f"{deferral}FOR EACH {level} EXECUTE FUNCTION {quoted}.{spec.function}({arguments})"
+        )
     connection.execute(select(func.set_config("search_path", previous, True)))
 
 

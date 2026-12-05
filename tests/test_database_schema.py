@@ -388,7 +388,10 @@ class PostgreSQLSchemaTests(TestCase):
             with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
                 "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings,
             ), TestClient(app) as client:
-                self.assertEqual(client.get("/api/health/ready").json(), {"database": "ready"})
+                self.assertEqual(client.get("/api/health/ready").json(), {
+                    "database": "ready", "database_connectivity": "connected",
+                    "clinical_storage": "temporary_session",
+                })
                 active = client.app.state.database
                 pool = active.engine.pool
                 self.assertEqual(pool.checkedin(), 1)
@@ -397,7 +400,7 @@ class PostgreSQLSchemaTests(TestCase):
                 # replace the broken client before the next readiness request.
                 with self.assertRaises(DatabaseFailure), active.session() as session:
                     session.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
-                self.assertEqual(client.get("/api/health/ready").json(), {"database": "ready"})
+                self.assertEqual(client.get("/api/health/ready").json()["database"], "ready")
             self.assertIsNone(app.state.database)
             self.assertEqual(pool.checkedin(), 0)
 
@@ -406,7 +409,77 @@ class PostgreSQLSchemaTests(TestCase):
                 "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=wrong_schema,
             ), TestClient(app) as client:
                 unavailable = client.get("/api/health/ready")
-                self.assertEqual((unavailable.status_code, unavailable.json()), (503, {"database": "not_ready"}))
+                self.assertEqual((unavailable.status_code, unavailable.json()), (503, {
+                    "database": "not_ready", "database_connectivity": "connected",
+                    "clinical_storage": "temporary_session",
+                }))
+
+    def test_runtime_readiness_rejects_privilege_and_trigger_drift_without_writes(self):
+        password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
+        if not password:
+            self.skipTest("Disposable runtime login password not supplied")
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual(owner_url.database, "pathodesk_test")
+        application_url = owner_url.set(username="pathodesk_test_app", password=password)
+        current_role = "pathodesk_test_app"
+        patients = Base.metadata.tables["patients"]
+
+        with self.committed_schema() as owner_transaction:
+            with owner_transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                grant_database_access(connection, schema=schema, application_role=current_role)
+                self.synthetic_patient(connection)
+                before = connection.execute(select(patients)).all()
+                trigger_definition = connection.scalar(text("""
+                    SELECT pg_get_triggerdef(oid) FROM pg_trigger
+                    WHERE tgrelid = 'audit_events'::regclass AND tgname = 'pathodesk_retain_rows'
+                """))
+            settings = RuntimeDatabaseSettings(application_url, schema, ZoneInfo("Europe/Berlin"))
+            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+                "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings,
+            ), TestClient(app) as client:
+                self.assertEqual(client.get("/api/health/live").status_code, 200)
+                original_ready = client.get("/api/health/ready")
+                self.assertEqual((original_ready.status_code, original_ready.json()), (200, {
+                    "database": "ready", "database_connectivity": "connected",
+                    "clinical_storage": "temporary_session",
+                }))
+                changes = (
+                    ("REVOKE INSERT ON audit_events FROM", "GRANT INSERT ON audit_events TO"),
+                    ("REVOKE DELETE ON editing_locks FROM", "GRANT DELETE ON editing_locks TO"),
+                    ("REVOKE UPDATE (issued_by) ON report_version_authorizations FROM",
+                     "GRANT UPDATE (issued_by) ON report_version_authorizations TO"),
+                    ("GRANT DELETE ON patients TO", "REVOKE DELETE ON patients FROM"),
+                    ("GRANT UPDATE (diagnosis) ON report_versions TO",
+                     "REVOKE UPDATE (diagnosis) ON report_versions FROM"),
+                    ("GRANT TRUNCATE ON audit_events TO", "REVOKE TRUNCATE ON audit_events FROM"),
+                    ("GRANT SELECT ON alembic_version TO", "REVOKE SELECT ON alembic_version FROM"),
+                    (f'GRANT CREATE ON SCHEMA "{schema}" TO', f'REVOKE CREATE ON SCHEMA "{schema}" FROM'),
+                )
+                statements = [(f"{change} {current_role}", f"{restore} {current_role}") for change, restore in changes]
+                statements.extend((
+                    ("ALTER TABLE cases DISABLE TRIGGER pathodesk_protected_fields",
+                     "ALTER TABLE cases ENABLE TRIGGER pathodesk_protected_fields"),
+                    ("ALTER TABLE report_versions ENABLE REPLICA TRIGGER pathodesk_version_requires_seal",
+                     "ALTER TABLE report_versions ENABLE TRIGGER pathodesk_version_requires_seal"),
+                    ("DROP TRIGGER pathodesk_retain_rows ON audit_events", trigger_definition),
+                ))
+                for change, restore in statements:
+                    with self.subTest(change=change):
+                        with owner_transaction() as connection:
+                            connection.exec_driver_sql(change)
+                        try:
+                            response = client.get("/api/health/ready")
+                            self.assertEqual((response.status_code, response.json()), (503, {
+                                "database": "not_ready", "database_connectivity": "connected",
+                                "clinical_storage": "temporary_session",
+                            }))
+                        finally:
+                            with owner_transaction() as connection:
+                                connection.exec_driver_sql(restore)
+                self.assertEqual(client.get("/api/health/ready").status_code, 200)
+            with owner_transaction() as connection:
+                self.assertEqual(connection.execute(select(patients)).all(), before)
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]

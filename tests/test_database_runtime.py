@@ -67,7 +67,11 @@ with patch('sqlalchemy.create_engine', side_effect=AssertionError('unexpected en
                 self.assertEqual(client.get("/api/health/live").json(), {"status": "available"})
                 ready = client.get("/api/health/ready")
                 self.assertEqual(ready.status_code, 503)
-                self.assertEqual(ready.json(), {"database": expected})
+                self.assertEqual(ready.json(), {
+                    "database": expected,
+                    "database_connectivity": "not_checked",
+                    "clinical_storage": "temporary_session",
+                })
                 self.assertEqual(client.get("/api/specimen-names").status_code, 200)
 
     def test_dependency_can_be_overridden_without_falling_back(self):
@@ -90,8 +94,14 @@ with patch('sqlalchemy.create_engine', side_effect=AssertionError('unexpected en
             side_effect=(DatabaseFailure(DatabaseProblem.AUTHENTICATION), None),
         ), TestClient(app) as client:
             response = client.get("/api/health/ready")
-            self.assertEqual((response.status_code, response.json()), (503, {"database": "unavailable"}))
-            self.assertEqual(client.get("/api/health/ready").json(), {"database": "ready"})
+            self.assertEqual((response.status_code, response.json()), (503, {
+                "database": "unavailable", "database_connectivity": "unconfirmed",
+                "clinical_storage": "temporary_session",
+            }))
+            self.assertEqual(client.get("/api/health/ready").json(), {
+                "database": "ready", "database_connectivity": "connected",
+                "clinical_storage": "temporary_session",
+            })
 
     def test_request_sessions_are_independent_and_cleaned_up(self):
         sessions = []

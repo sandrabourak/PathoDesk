@@ -16,6 +16,23 @@ _UPDATE = ("patients", "cases", "specimens", "reports", "report_drafts", "editin
 _DELETE = ("report_drafts", "editing_locks")
 _READ_ONLY = ("organizations", "templates", "template_versions", "users", "roles", "permissions", "user_roles", "role_permissions")
 
+APPLICATION_TABLE_GRANTS = {
+    "SELECT": (*_INSERT, *_READ_ONLY),
+    "INSERT": _INSERT,
+    "UPDATE": _UPDATE,
+    "DELETE": _DELETE,
+}
+APPLICATION_COLUMN_UPDATES = {
+    "accession_counters": ("last_sequence",),
+    "report_versions": ("sealed_at",),
+    "report_version_authorizations": ("issued_at", "issued_by"),
+    "deletion_requests": ("status", "processed_by", "processed_at", "decision_reason"),
+}
+PRIVILEGED_ROLE_NAMES = (
+    "pg_read_all_data", "pg_write_all_data", "pg_read_server_files",
+    "pg_write_server_files", "pg_execute_server_program", "pg_maintain",
+)
+
 
 def grant_database_access(
     connection: Connection, *, schema: str, application_role: str, maintenance_role: str | None = None,
@@ -32,18 +49,16 @@ def grant_database_access(
                        SELECT 1 FROM pg_roles privileged
                        WHERE (privileged.rolsuper OR privileged.rolcreatedb OR privileged.rolcreaterole
                               OR privileged.rolreplication OR privileged.rolbypassrls
-                              OR privileged.rolname IN ('pg_read_all_data', 'pg_write_all_data',
-                                                      'pg_read_server_files', 'pg_write_server_files',
-                                                      'pg_execute_server_program', 'pg_maintain'))
+                              OR privileged.rolname = ANY(:privileged_roles))
                          AND pg_has_role(r.oid, privileged.oid, 'MEMBER')
                    )
             FROM pg_roles r WHERE rolname = :role
-        """), {"role": role})
+        """), {"role": role, "privileged_roles": list(PRIVILEGED_ROLE_NAMES)})
         if not safe_role:
             raise ValueError("Database roles must exist and lack migration-owner or administrative privileges")
 
     tables = set(inspect(connection).get_table_names(schema=schema))
-    expected = {*_INSERT, *_READ_ONLY, "alembic_version"}
+    expected = {*APPLICATION_TABLE_GRANTS["SELECT"], "alembic_version"}
     if not expected <= tables:
         raise ValueError("Upgrade the PathoDesk schema before applying grants")
     quote = connection.dialect.identifier_preparer.quote_identifier
@@ -60,21 +75,15 @@ def grant_database_access(
     connection.exec_driver_sql(f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {target} FROM {principals}")
     app = quote(application_role)
     connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {app}")
-    connection.exec_driver_sql(f"GRANT SELECT ON {qualified((*_INSERT, *_READ_ONLY))} TO {app}")
-    connection.exec_driver_sql(f"GRANT INSERT ON {qualified(_INSERT)} TO {app}")
-    connection.exec_driver_sql(f"GRANT UPDATE ON {qualified(_UPDATE)} TO {app}")
-    connection.exec_driver_sql(f"GRANT DELETE ON {qualified(_DELETE)} TO {app}")
-    for table, columns in (
-        ("accession_counters", "last_sequence"),
-        ("report_versions", "sealed_at"),
-        ("report_version_authorizations", "issued_at, issued_by"),
-        ("deletion_requests", "status, processed_by, processed_at, decision_reason"),
-    ):
-        connection.exec_driver_sql(f"GRANT UPDATE ({columns}) ON {qualified((table,))} TO {app}")
+    for privilege, names in APPLICATION_TABLE_GRANTS.items():
+        connection.exec_driver_sql(f"GRANT {privilege} ON {qualified(names)} TO {app}")
+    for table, columns in APPLICATION_COLUMN_UPDATES.items():
+        column_list = ", ".join(quote(column) for column in columns)
+        connection.exec_driver_sql(f"GRANT UPDATE ({column_list}) ON {qualified((table,))} TO {app}")
     if maintenance_role:
         maintenance = quote(maintenance_role)
         connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {maintenance}")
-        connection.exec_driver_sql(f"GRANT SELECT ON {qualified((*_INSERT, *_READ_ONLY))} TO {maintenance}")
+        connection.exec_driver_sql(f"GRANT SELECT ON {qualified(APPLICATION_TABLE_GRANTS['SELECT'])} TO {maintenance}")
 
 
 def main() -> None:

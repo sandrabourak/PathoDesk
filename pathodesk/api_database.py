@@ -42,17 +42,25 @@ def get_database_session(request: Request):
 
 
 def database_readiness(request: Request) -> JSONResponse:
+    state, connectivity, status_code = "ready", "connected", 200
     try:
         get_database_runtime(request).verify_ready()
     except DatabaseFailure as failure:
+        status_code = 503
         if failure.problem in {DatabaseProblem.IDENTITY, DatabaseProblem.SCHEMA}:
             state = "not_ready"
         elif failure.problem in {DatabaseProblem.DISABLED, DatabaseProblem.CONFIGURATION}:
-            state = failure.problem.value
+            state, connectivity = failure.problem.value, "not_checked"
         else:
-            state = "unavailable"
-        return JSONResponse(status_code=503, content={"database": state})
-    return JSONResponse({"database": "ready"})
+            state, connectivity = "unavailable", "unconfirmed"
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "database": state,
+            "database_connectivity": connectivity,
+            "clinical_storage": "temporary_session",
+        },
+    )
 
 
 def database_error(_: Request, failure: DatabaseFailure) -> JSONResponse:
