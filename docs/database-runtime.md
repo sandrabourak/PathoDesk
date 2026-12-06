@@ -86,7 +86,7 @@ Use the disposable URL `PATHODESK_TEST_DATABASE_URL` for the migration-owner tes
 python -m unittest discover -s tests
 ```
 
-The test fixtures migrate UUID-named disposable schemas and remove them after testing. Test data is synthetic. The optional maintenance-role check remains separate. Current editor and report routes continue to produce session-only records pending Step 11.
+The test fixtures migrate UUID-named disposable schemas and remove them after testing. Test data is synthetic. The optional maintenance-role check remains separate. The [persistent editor guide](database-persistence.md#step-12-frontend-integration) explains which routes and storage mode the editor uses.
 
 ### Verified on local PostgreSQL 19.0
 

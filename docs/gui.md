@@ -1,6 +1,6 @@
 # Graphical report editor
 
-The local editor is intended for synthetic data. Register a patient or find one under **Patients**. The backend retains registered patients and saved reports only until it restarts. Unsaved editor changes are held in the current browser page. The Templates navigation opens a read-only catalog.
+The local editor is intended for synthetic data. Register a patient or find one under **Patients**. The storage notice identifies the active mode. Temporary records last until the backend restarts. In PostgreSQL mode, records and confirmed draft saves survive restarts. Unsaved editor changes are held in the current browser page. The Templates navigation opens a read-only catalog.
 
 ## Install on Windows
 
@@ -20,7 +20,7 @@ In the original workspace, Python is available at `.\.local-python\tools\python.
 
 `requirements-web.txt` installs the application without the Python test dependency. Uvicorn serves the FastAPI application. HTTPX exercises the API in process, and Playwright verifies the browser against both running development servers.
 
-The optional [database runtime](database-runtime.md) verifies PostgreSQL connectivity and readiness. The report editor continues to use temporary session records.
+For PostgreSQL mode, follow the [persistent editor setup and verification guide](database-persistence.md#step-12-frontend-integration). To open an independent temporary session, use `http://127.0.0.1:5173/?storage=temporary`.
 
 ## Start the application
 

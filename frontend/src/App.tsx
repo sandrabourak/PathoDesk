@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { api, errorMessage, post, put } from "./api";
+import { api, ApiError, errorMessage, post, put } from "./api";
+import { acquireLease, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath,
+  storageMode, type Lease, type PersistentCase, type PersistentDraft, type StorageMode } from "./persistence";
 import {
   administrativeSexLabels, blankSpecimen, changeDraftSpecimen, commitTemplate, laboratoryIdentifierSystem, sectionContributions, sectionNames, sectionText,
   hasSpecimenFindings, normalizedSpecimenName, optionalFindings, primaryPatientIdentifier,
@@ -15,7 +17,8 @@ import { ReportPreview } from "./ReportPreview";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
 
-type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "library" | "settings" | null;
+type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
+  | "correctCase" | "registerSpecimen" | "directSpecimen" | "correctSpecimen" | "discardDraft" | null;
 const readingSizes = ["compact", "comfortable", "large", "extra-large"] as const;
 type ReadingSize = typeof readingSizes[number];
 const readingSizeKey = "pathodesk.report-reading-size";
@@ -41,25 +44,56 @@ function initialReadingSize(): ReadingSize {
 }
 type DraftEditor = (edit: (draft: Draft) => Draft) => void;
 
-function NewReport({ close, create, pending, error, patient }: {
+function ReferringOrganization({ current }: { current?: string | null }) {
+  const [organizations, setOrganizations] = useState<{ id: string; name: string }[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api<{ id: string; name: string }[]>(persistentPath("/organizations?limit=100"), { signal: controller.signal })
+      .then(items => { if (!controller.signal.aborted) setOrganizations(items); })
+      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
+    return () => controller.abort();
+  }, []);
+  return <>
+    <Field label="Referring organization"><select name="organization_id" defaultValue={current ?? ""}>
+      <option value="">Unspecified</option>
+      {current && !organizations.some(item => item.id === current) && <option value={current}>Current organization</option>}
+      {organizations.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+    </select></Field>
+    <ErrorText message={error} />
+  </>;
+}
+
+function NewReport({ close, create, pending, error, patient, persistent, uncertain, reviewCases }: {
   close: () => void; create: (data: object) => void; pending: boolean; error: string; patient: PatientRecord;
+  persistent: boolean; uncertain: boolean; reviewCases: () => void;
 }) {
   const requestId = useRef(crypto.randomUUID());
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!pending) create({ ...Object.fromEntries(new FormData(event.currentTarget)),
-      patient_id: patient.id, request_id: requestId.current });
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (!pending && !uncertain) create(persistent ? Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value || null]))
+      : { ...values, patient_id: patient.id, request_id: requestId.current });
   }
   return <Modal title="New report" subtitle={patientName(patient)} close={close} size="small-modal">
     <form onSubmit={submit}>
       <div className="modal-scroll form-stack">
-        <Field label="Case identifier or accession number"><input autoFocus name="accession_number" autoComplete="off" required /></Field>
-        <Field label="Initial specimen identifier"><input name="specimen_identifier" autoComplete="off" required /></Field>
+        {persistent ? <>
+          <Field label="Date received"><input autoFocus type="date" name="date_received" required /></Field>
+          <Field label="Requesting service"><input name="requesting_service" /></Field>
+          <Field label="Requesting physician"><input name="requesting_physician" /></Field>
+          <ReferringOrganization />
+          <Field label="External accession"><input name="external_accession" /></Field>
+        </> : <>
+          <Field label="Case identifier or accession number"><input autoFocus name="accession_number" autoComplete="off" required /></Field>
+          <Field label="Initial specimen identifier"><input name="specimen_identifier" autoComplete="off" required /></Field>
+        </>}
         <ErrorText message={error} />
       </div>
       <footer className="modal-footer">
         <button className="button secondary" type="button" onClick={close}>Cancel</button>
-        <button className="button primary" disabled={pending}>{pending ? "Creating…" : "Create"}</button>
+        {uncertain ? <button className="button primary" type="button" disabled={pending} onClick={reviewCases}>Review registered cases</button>
+          : <button className="button primary" disabled={pending}>{pending ? "Creating…" : "Create"}</button>}
       </footer>
     </form>
   </Modal>;
@@ -94,6 +128,41 @@ function AddSpecimen({ close, add, specimens }: {
   </Modal>;
 }
 
+function PersistentSpecimenForm({ specimen, catalog, correction, pending, error, close, submit }: {
+  specimen?: Specimen; catalog: SpecimenName[]; correction: boolean; pending: boolean; error: string;
+  close: () => void; submit: (metadata: object) => void;
+}) {
+  const [identity, setIdentity] = useState<SpecimenIdentity>({
+    specimen_name: specimen?.specimen_name ?? "", template_specimen_name: specimen?.template_specimen_name ?? null,
+    specimen_type: specimen?.specimen_type ?? null, anatomical_source: specimen?.anatomical_source ?? null,
+  });
+  return <Modal title={correction ? "Correct specimen details" : "Register specimen"} close={close} size="small-modal">
+    <form onSubmit={event => {
+      event.preventDefault();
+      const details = Object.fromEntries([...new FormData(event.currentTarget).entries()].map(([key, value]) => [key, value || null]));
+      if (!pending) submit({ ...details, ...identity });
+    }}>
+      <div className="modal-scroll form-stack">
+        <SpecimenNameField value={identity.specimen_name} catalog={catalog}
+          onEdit={name => setIdentity(previous => normalizedSpecimenName(name) === normalizedSpecimenName(previous.specimen_name)
+            ? { ...previous, specimen_name: name }
+            : { specimen_name: name, template_specimen_name: null, specimen_type: null, anatomical_source: null })}
+          onSelect={entry => setIdentity({ specimen_name: entry.name, template_specimen_name: entry.name,
+            specimen_type: entry.specimen_type, anatomical_source: entry.anatomical_source })} />
+        <Field label="Collection date"><input name="collection_date" type="date" defaultValue={specimen?.collection_date} /></Field>
+        <Field label="Fixative / preservation"><input name="fixative_preservation" defaultValue={specimen?.fixative_preservation ?? ""} /></Field>
+        {!correction && <Field label="External specimen identifier"><input name="external_identifier" /></Field>}
+        <details><summary>Prenatal collection exception</summary>
+          <Field label="Reason for prenatal collection"><textarea name="prenatal_reason" rows={2} /></Field>
+        </details>
+        <ErrorText message={error} />
+      </div>
+      <footer className="modal-footer"><button type="button" className="button secondary" onClick={close}>Cancel</button>
+        <button className="button primary" disabled={pending}>{correction ? "Save correction" : "Register specimen"}</button></footer>
+    </form>
+  </Modal>;
+}
+
 function TemplateLibrary({ close }: { close: () => void }) {
   const [templates, setTemplates] = useState<TemplateSummary[] | null>(null);
   const [error, setError] = useState("");
@@ -118,11 +187,14 @@ function TemplateLibrary({ close }: { close: () => void }) {
   </Modal>;
 }
 
-function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAction, openPatient }: {
+function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAction, openPatient,
+  persistent, registered, correctCase, registerSpecimen, correctSpecimen, reorder }: {
   draft: Draft; selected?: Specimen; select: (id: string) => void; update: DraftEditor; add: () => void;
   onSpecimenAction: (id: string, action: SpecimenAction) => void;
   catalog: SpecimenName[];
   openPatient?: () => void;
+  persistent: boolean; registered: boolean; correctCase?: () => void; registerSpecimen?: () => void;
+  correctSpecimen?: () => void; reorder?: (direction: number) => void;
 }) {
   function changeIdentity(identity: SpecimenIdentity) {
     if (!selected) return;
@@ -164,15 +236,16 @@ function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAct
     <section className="panel metadata-panel">
       <header className="panel-heading"><h2>Case information</h2></header>
       <div className="form-stack">
-        <Field label="Accession number"><input value={draft.accession}
+        <Field label="Accession number"><input value={draft.accession} readOnly={persistent}
           onChange={event => update(previous => ({ ...previous, accession: event.target.value }))} /></Field>
         <Field label="Requesting service"><input list="requesting-services" autoComplete="off"
-          value={draft.requestingService ?? ""}
+          value={draft.requestingService ?? ""} readOnly={persistent}
           onChange={event => update(previous => ({ ...previous, requestingService: event.target.value }))} /></Field>
-        <Field label="Requesting physician"><input value={draft.requestingPhysician ?? ""}
+        <Field label="Requesting physician"><input value={draft.requestingPhysician ?? ""} readOnly={persistent}
           onChange={event => update(previous => ({ ...previous, requestingPhysician: event.target.value }))} /></Field>
-        <Field label="Date received"><input type="date" value={draft.dateReceived ?? ""}
+        <Field label="Date received"><input type="date" value={draft.dateReceived ?? ""} readOnly={persistent}
           onChange={event => update(previous => ({ ...previous, dateReceived: event.target.value }))} /></Field>
+        {correctCase && <button className="button secondary" onClick={correctCase}>Correct case details</button>}
       </div>
       <datalist id="requesting-services">
         {requestingServices.map(service => <option key={service} value={service} />)}
@@ -186,12 +259,13 @@ function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAct
         : <p className="empty-note">No specimens in this draft.</p>}
       {selected && <div className="form-stack">
         <div className="field-pair">
-          <Field label="Specimen identifier"><input value={selected.identifier}
+          <Field label="Specimen identifier"><input value={selected.identifier} readOnly={persistent}
             onChange={event => updateSpecimen({ identifier: event.target.value })} /></Field>
-          <Field label="Collection date"><input type="date" value={selected.collection_date}
+          <Field label="Collection date"><input type="date" value={selected.collection_date} readOnly={registered}
             onChange={event => updateSpecimen({ collection_date: event.target.value })} /></Field>
         </div>
-        <SpecimenNameField key={selected.id} value={selected.specimen_name} catalog={catalog}
+        {registered ? <Field label="Specimen name"><input readOnly value={selected.specimen_name} /></Field>
+          : <SpecimenNameField key={selected.id} value={selected.specimen_name} catalog={catalog}
           onEdit={name => {
             const sameName = normalizedSpecimenName(name) === normalizedSpecimenName(selected.specimen_name);
             changeIdentity({ specimen_name: name, template_specimen_name: sameName ? selected.template_specimen_name : null,
@@ -199,16 +273,21 @@ function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAct
               anatomical_source: sameName ? selected.anatomical_source : null });
           }}
           onSelect={entry => changeIdentity({ specimen_name: entry.name, template_specimen_name: entry.name,
-            specimen_type: entry.specimen_type, anatomical_source: entry.anatomical_source })} />
+            specimen_type: entry.specimen_type, anatomical_source: entry.anatomical_source })} />}
         {selected.findingsReviewRequired && <div>
           <p className="fine-print" role="status">Review retained findings for {specimenLabel(selected)}.</p>
           <button type="button" className="button secondary compact"
             onClick={() => updateSpecimen({ findingsReviewRequired: false })}>Acknowledge review</button>
         </div>}
-        <SearchableField key={`preservation-${selected.id}`} label="Fixative / preservation"
+        {registered ? <Field label="Fixative / preservation"><input readOnly value={selected.fixative_preservation ?? ""} /></Field>
+          : <SearchableField key={`preservation-${selected.id}`} label="Fixative / preservation"
           suggestionsLabel="Preservation suggestions" value={selected.fixative_preservation ?? ""} catalog={preservationOptions}
           onEdit={name => updateSpecimen({ fixative_preservation: name })}
-          onSelect={entry => updateSpecimen({ fixative_preservation: entry.name })} />
+          onSelect={entry => updateSpecimen({ fixative_preservation: entry.name })} />}
+        {registerSpecimen && <button className="button secondary" onClick={registerSpecimen}>Register this specimen</button>}
+        {correctSpecimen && <button className="button secondary" onClick={correctSpecimen}>Correct specimen details</button>}
+        {reorder && <div className="workspace-actions"><button className="button secondary" onClick={() => reorder(-1)}>Move earlier</button>
+          <button className="button secondary" onClick={() => reorder(1)}>Move later</button></div>}
       </div>}
     </section>
   </aside>;
@@ -274,8 +353,9 @@ function OptionalFindingField({ specimen, section, update, openTemplate, hasSave
     </button>;
 }
 
-function ReportEditor({ draft, selected, update, onTemplate }: {
+function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosis }: {
   draft: Draft; selected?: Specimen; update: DraftEditor; onTemplate: (section: Section) => void;
+  acknowledgeDiagnosis?: () => void;
 }) {
   function field(section: Section, withTemplate = false) {
     const specimenId = selected?.id ?? "";
@@ -296,7 +376,7 @@ function ReportEditor({ draft, selected, update, onTemplate }: {
           </p>
           <button type="button" className="button secondary compact"
             aria-hidden={!draft.diagnosisReviewRequired} disabled={!draft.diagnosisReviewRequired}
-            onClick={() => update(previous => ({ ...previous, diagnosisReviewRequired: false }))}>Acknowledge Diagnosis review</button>
+            onClick={acknowledgeDiagnosis ?? (() => update(previous => ({ ...previous, diagnosisReviewRequired: false })))}>Acknowledge Diagnosis review</button>
         </div>
         {field("clinical_information", true)}
       </div>
@@ -316,6 +396,17 @@ function ReportEditor({ draft, selected, update, onTemplate }: {
 }
 
 export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {}) {
+  const [storage, setStorage] = useState<StorageMode>(initialDraft ? "temporary" : "checking");
+  const [canonicalCase, setCanonicalCase] = useState<PersistentCase>();
+  const [lease, setLease] = useState<Lease>();
+  const [needsReload, setNeedsReload] = useState(false);
+  const [templateStates, setTemplateStates] = useState<PersistentDraft["templates"]>({});
+  const [savedPreview, setSavedPreview] = useState<Draft>();
+  const [uncertainCase, setUncertainCase] = useState(false);
+  const leaseRef = useRef<{ id: string; lease: Lease } | undefined>(undefined);
+  const savedDraftRef = useRef<Draft | undefined>(undefined);
+  const releasePending = useRef<Promise<void>>(Promise.resolve());
+  const persistent = storage === "persistent";
   const [readingSize, setReadingSize] = useState(initialReadingSize);
   const [draft, setDraft] = useState<Draft | null>(initialDraft);
   const [view, setView] = useState<"reports" | "search" | "patient">("reports");
@@ -337,6 +428,54 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const selected = draft?.specimens.find(item => item.id === selectedId);
   const actionSpecimen = specimenAction && draft?.specimens.find(item => item.id === specimenAction.id);
   const targetSpecimen = target ? draft?.specimens.find(item => item.id === target.specimenId) : undefined;
+  const registered = Boolean(selected && canonicalCase?.specimens.some(specimen => specimen.id === selected.id));
+  const writable = !persistent || Boolean(lease && !needsReload);
+
+  useEffect(() => {
+    if (storage !== "checking") return;
+    const controller = new AbortController();
+    storageMode(controller.signal).then(mode => { if (!controller.signal.aborted) setStorage(mode); }).catch(() => {});
+    return () => controller.abort();
+  }, [storage]);
+
+  function rememberLease(id: string, value: Lease) {
+    leaseRef.current = { id, lease: value };
+    setLease(value);
+  }
+
+  function letGo() {
+    const current = leaseRef.current;
+    leaseRef.current = undefined;
+    setLease(undefined);
+    if (current) releasePending.current = releaseLease(current.id, current.lease).catch(() => {});
+  }
+
+  useEffect(() => {
+    const id = draft?.reportId;
+    if (!persistent || !id || !lease || view !== "reports") return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const renewed = await renewLease(id, lease);
+        if (active && leaseRef.current?.lease.lease_id === lease.lease_id) rememberLease(id, renewed);
+      } catch {
+        if (active && leaseRef.current?.lease.lease_id === lease.lease_id) {
+          letGo();
+          setError("Editing access was lost. Any unsaved changes are still in the editor.");
+        }
+      }
+    }, Math.max(1000, Math.min(120000, new Date(lease.expires_at).getTime() - Date.now() - 30000)));
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [draft?.reportId, lease, persistent, view]);
+
+  useEffect(() => {
+    function releaseOnExit() {
+      const current = leaseRef.current;
+      if (current) void releaseLease(current.id, current.lease).catch(() => {});
+    }
+    window.addEventListener("pagehide", releaseOnExit);
+    return () => window.removeEventListener("pagehide", releaseOnExit);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.reportReadingSize = readingSize;
@@ -374,7 +513,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function allowReplacement() {
-    return !dirty || window.confirm("Discard the current unsaved draft? It is only stored in this session.");
+    return !dirty || window.confirm(persistent ? "Discard changes that have not been saved to PostgreSQL?"
+      : "Discard the current unsaved draft? It is only stored in this session.");
   }
 
   function openDraft(record: StoredReport) {
@@ -389,6 +529,78 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setModal(null);
   }
 
+  async function reviewSavedDraft() {
+    if (!draft) return;
+    const stored = await readDraft(draft.reportId);
+    if (!stored) throw new Error("There is no saved working draft to review.");
+    setSavedPreview(restoreDraft(stored.draft));
+    setModal("savedPreview");
+  }
+
+  function applyPersistentDraft(record: PersistentDraft, keepSelection = true) {
+    const next = restoreDraft(record.draft);
+    savedDraftRef.current = next;
+    setDraft(next);
+    setSelectedId(id => keepSelection && next.specimens.some(item => item.id === id) ? id : next.specimens[0]?.id ?? "");
+    setRevision(record.revision);
+    setTemplateStates(record.templates);
+    setRemoval(null);
+    setDirty(false);
+    setNeedsReload(false);
+  }
+
+  async function loadPersistentReport(id: string, caseId: string) {
+    const info = await api<PersistentCase>(persistentPath(`/cases/${caseId}`));
+    let record = await readDraft(id);
+    let token: Lease | undefined;
+    if (leaseRef.current?.id === id) token = leaseRef.current.lease;
+    else {
+      letGo();
+      await releasePending.current;
+      try { token = await acquireLease(id); }
+      catch (cause) {
+        if (!(cause instanceof ApiError && cause.status === 409 && record)) throw cause;
+        setError(errorMessage(cause));
+      }
+    }
+    try {
+      if (token) record = await readDraft(id) ?? await post<PersistentDraft>(`${reportPath(id)}/draft`, { lease_id: token.lease_id });
+      if (!record) throw new Error("The report has no saved draft to open.");
+      if (token) rememberLease(id, token);
+      setCanonicalCase(info);
+      applyPersistentDraft(record, false);
+      setSavedNotice(false);
+      setModal(null);
+      setView("reports");
+    } catch (cause) {
+      if (token) void releaseLease(id, token).catch(() => {});
+      throw cause;
+    }
+  }
+
+  async function refreshEditing(reload: boolean) {
+    if (!draft || (reload && !allowReplacement())) return;
+    const id = draft.reportId;
+    if (reload) {
+      await loadPersistentReport(id, draft.caseId);
+      return;
+    }
+    await releasePending.current;
+    const token = await acquireLease(id);
+    try {
+      const record = await readDraft(id);
+      if (!record || record.revision !== revision) {
+        setNeedsReload(true);
+        throw new Error("The saved draft has changed. Your unsaved text is still available for review.");
+      }
+      rememberLease(id, token);
+      setNeedsReload(false);
+    } catch (cause) {
+      void releaseLease(id, token).catch(() => {});
+      throw cause;
+    }
+  }
+
   async function perform(action: () => Promise<void>) {
     if (activeRequest.current) return;
     activeRequest.current = true;
@@ -397,6 +609,12 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     try {
       await action();
     } catch (error) {
+      if (persistent && error instanceof ApiError) {
+        const detail = error.detail as { code?: string } | undefined;
+        if (detail?.code === "invalid_or_expired_lease") letGo();
+        if (["stale_draft_revision", "stale_case_metadata", "canonical_case_changed", "canonical_patient_changed",
+          "canonical_specimen_changed"].includes(detail?.code ?? "")) setNeedsReload(true);
+      }
       setError(errorMessage(error));
     } finally {
       activeRequest.current = false;
@@ -405,8 +623,22 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function create(data: object) {
-    if (!activeRequest.current && allowReplacement())
-      void perform(async () => openDraft(await post<StoredReport>("/reports/drafts", data)));
+    if (activeRequest.current || !allowReplacement()) return;
+    void perform(async () => {
+      if (!persistent) { openDraft(await post<StoredReport>("/reports/drafts", data)); return; }
+      if (!patient) return;
+      let registeredCase: PersistentCase;
+      try {
+        registeredCase = await post<PersistentCase>(persistentPath(`/patients/${patient.id}/cases`), data);
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status < 500) throw cause;
+        setUncertainCase(true);
+        throw new Error("Case registration could not be confirmed. Reopen the patient record and check for the case before trying again.");
+      }
+      setModal(null);
+      setReports(await patientCases(patient.id));
+      await loadPersistentReport(registeredCase.report_id, registeredCase.id);
+    });
   }
 
   function openExample() {
@@ -418,7 +650,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setModal(null);
     void perform(async () => {
       const [record, linkedReports] = await Promise.all([
-        api<PatientRecord>(`/patients/${id}`), api<ReportSummary[]>(`/patients/${id}/reports`),
+        persistent ? persistentPatient(id) : api<PatientRecord>(`/patients/${id}`),
+        persistent ? patientCases(id) : api<ReportSummary[]>(`/patients/${id}/reports`),
       ]);
       function refresh(current: Draft): Draft {
         return current.patientId !== record.id ? current : {
@@ -427,8 +660,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           identifiers: [{ system: laboratoryIdentifierSystem, value: record.laboratory_identifier }, ...record.external_identifiers],
         };
       }
-      setDraft(current => current && refresh(current));
-      setRemoval(current => current && { ...current, draft: refresh(current.draft) });
+      if (!persistent) {
+        setDraft(current => current && refresh(current));
+        setRemoval(current => current && { ...current, draft: refresh(current.draft) });
+      } else letGo();
       setPatient(record);
       setReports(linkedReports);
       setView("patient");
@@ -436,6 +671,14 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function openReport(id: string) {
+    if (persistent) {
+      if (draft?.reportId === id && dirty) { setView("reports"); return; }
+      if (!activeRequest.current && allowReplacement()) void perform(async () => {
+        const metadata = await api<{ case_id: string }>(reportPath(id));
+        await loadPersistentReport(id, metadata.case_id);
+      });
+      return;
+    }
     if (draft?.reportId === id) { setView("reports"); return; }
     if (!activeRequest.current && allowReplacement())
       void perform(async () => openDraft(await api<StoredReport>(`/reports/drafts/${id}`)));
@@ -444,6 +687,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   function save() {
     if (!draft || revision === undefined) return;
     void perform(async () => {
+      if (persistent) {
+        applyPersistentDraft(await savePersistent(draft));
+        setSavedNotice(true);
+        return;
+      }
       const stored = await put<StoredReport>(`/reports/drafts/${draft.reportId}`, { draft: serializeDraft(draft), revision });
       const canonical = restoreDraft(stored.draft);
       setDraft(current => current === draft ? canonical : current);
@@ -454,7 +702,44 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     });
   }
 
+  async function savePersistent(current: Draft) {
+    if (!lease || revision === undefined || needsReload) throw new Error("Restore editing access before saving.");
+    const body = { draft: serializeDraft(current), revision, lease_id: lease.lease_id };
+    const path = `${reportPath(current.reportId)}/draft`;
+    try { return await put<PersistentDraft>(path, body); }
+    catch (cause) {
+      if (!(cause instanceof ApiError) || (cause.detail as { code?: string })?.code !== "confirm_specimen_identity_change")
+        throw cause;
+      const changed = current.specimens.filter(item => {
+        const previous = savedDraftRef.current?.specimens.find(specimen => specimen.id === item.id);
+        return previous && specimenIdentityChanged(previous, item);
+      });
+      if (!changed.length || !window.confirm("The saved specimen context has changed. Keep the existing findings for clinical review?"))
+        throw new Error("Save cancelled. Your changes remain in the editor.");
+      return put<PersistentDraft>(path, { ...body, confirm_provisional_identity_changes: changed.map(item => item.id) });
+    }
+  }
+
+  async function mutatePersistent(action: (access: { lease_id: string; revision: number }) => Promise<PersistentDraft>) {
+    if (!draft || !lease || revision === undefined || needsReload) return;
+    const saved = dirty ? await savePersistent(draft) : undefined;
+    if (saved) applyPersistentDraft(saved);
+    let next;
+    try {
+      next = await action({ lease_id: lease.lease_id, revision: saved?.revision ?? revision });
+    } catch (cause) {
+      if ((cause instanceof ApiError && cause.status >= 500) ||
+        (cause instanceof Error && cause.message.startsWith("Could not reach"))) setNeedsReload(true);
+      throw cause;
+    }
+    applyPersistentDraft(next);
+    setSavedNotice(true);
+    setModal(null);
+    setCanonicalCase(await api<PersistentCase>(persistentPath(`/cases/${draft.caseId}`)));
+  }
+
   function update(edit: (draft: Draft) => Draft) {
+    if (!writable || activeRequest.current) return;
     setRemoval(null);
     setDraft(previous => {
       if (!previous) return previous;
@@ -468,9 +753,15 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function openNew() {
+    if (storage === "checking" || storage === "unavailable") return;
     setError("");
-    if (view === "patient" && patient) setModal("new");
-    else setView("search");
+    if (view === "patient" && patient) {
+      if (uncertainCase) {
+        setError("Review registered cases before trying to register another case.");
+        void perform(async () => { setReports(await patientCases(patient.id)); setUncertainCase(false); });
+      } else setModal("new");
+    }
+    else { if (persistent) letGo(); setView("search"); }
   }
 
   function focusSpecimen(id: string) {
@@ -480,6 +771,14 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   function confirmSpecimenAction() {
     if (!draft || !specimenAction || !actionSpecimen) return;
     const { id, action } = specimenAction;
+    if (persistent && canonicalCase?.specimens.some(item => item.id === id)) {
+      setSpecimenAction(null);
+      if (action === "remove") {
+        setError("Registered specimens remain in the canonical case. Reset the draft findings if they need to be cleared.");
+      } else void perform(() => mutatePersistent(access =>
+        post<PersistentDraft>(`${reportPath(draft.reportId)}/draft/specimens/${id}/reset`, access)));
+      return;
+    }
     const next = changeDraftSpecimen(draft, id, action);
     if (action === "remove") {
       setRemoval({ draft, selectedId, dirty });
@@ -510,7 +809,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       <nav aria-label="Main navigation">
         <a href="#workspace" aria-current={view === "reports" ? "page" : undefined} onClick={() => { if (!busy) { setError(""); setView("reports"); } }}><Icon name="file" size={16} /> Reports</a>
         <button type="button" disabled={busy} aria-current={view !== "reports" ? "page" : undefined}
-          onClick={() => { setError(""); setView("search"); }}><Icon name="user" size={16} /> Patients</button>
+          onClick={() => { if (storage !== "checking" && storage !== "unavailable") {
+            if (persistent) letGo();
+            setError(""); setView("search");
+          } }}><Icon name="user" size={16} /> Patients</button>
         <button type="button" onClick={() => setModal("library")}><Icon name="template" size={16} /> Templates</button>
         <button type="button" onClick={() => setModal("settings")}>Settings</button>
       </nav>
@@ -523,46 +825,168 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           {view === "reports" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : `Accession ${draft.accession}`}</p>}
         </div>
         {view === "reports" && draft && <div className="workspace-actions"><span className="draft-label">Draft</span>
-          {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty}>Save for this session</button>}
+          {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
+            {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
           <button className="button secondary" onClick={() => setModal("preview")}><Icon name="eye" size={17} /> Preview report</button>
+          {persistent && <button className="button secondary" disabled={busy || !writable}
+            onClick={() => setModal("discardDraft")}>Discard working draft</button>}
         </div>}
       </div>
       <div className="session-notice"><Icon name="info" size={17} />
-        <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p></div>
-      {view === "search" && <PatientSearch select={openPatient} register={() => setModal("register")} />}
+        {persistent ? <p><strong>PostgreSQL storage.</strong> Confirmed saves persist across restarts. Use synthetic data only.</p>
+          : storage === "temporary" ? <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p>
+          : <p>{storage === "checking" ? "Checking storage readiness…" : "Persistent storage is unavailable."}
+            {storage === "unavailable" && <button className="button secondary compact" onClick={() => setStorage("checking")}>Retry connection</button>}</p>}</div>
+      {view === "search" && <PatientSearch persistent={persistent} select={openPatient} register={() => setModal("register")} />}
       {view === "patient" && patient && <PatientRecordView patient={patient} reports={reports} edit={() => setModal("editPatient")}
         create={openNew} open={openReport} back={() => setView("search")} />}
       {!modal && <ErrorText message={error} />}
-      {view === "reports" && savedNotice && !dirty && <p role="status">Saved for this session.</p>}
+      {view === "reports" && savedNotice && !dirty && <p role="status">{persistent ? "Draft saved to PostgreSQL." : "Saved for this session."}</p>}
+      {persistent && view === "reports" && draft && <div className="workspace-actions">
+        {dirty && <p role="status">Unsaved changes</p>}
+        {!writable && <><p role="status">Read-only. Editing access is unavailable.</p>
+          {!lease && !needsReload && <button className="button secondary" disabled={busy}
+            onClick={() => void perform(() => refreshEditing(false))}>Retry editing</button>}
+          <button className="button secondary" disabled={busy} onClick={() => void perform(reviewSavedDraft)}>Preview saved version</button>
+          <button className="button secondary" disabled={busy} onClick={() => void perform(() => refreshEditing(true))}>Reopen saved draft</button>
+        </>}
+      </div>}
       {view === "reports" && !draft && <section className="panel welcome" aria-labelledby="welcome-title">
         <span className="welcome-icon section-icon"><Icon name="file" size={28} /></span>
         <h2 id="welcome-title">Start a pathology report</h2>
-        <p>Create a draft for a synthetic case or open an example with two specimens.</p>
+        <p>{persistent ? "Find a patient to open a registered report or register a new synthetic case."
+          : "Create a draft for a synthetic case or open an example with two specimens."}</p>
         <div className="welcome-actions">
-          <button className="button primary" onClick={openNew} disabled={busy}><Icon name="plus" size={16} /> New report</button>
-          <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>
+          <button className="button primary" onClick={openNew} disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> New report</button>
+          {storage === "temporary" && <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>}
         </div>
       </section>}
       {view === "reports" && removal && <div className="specimen-undo">
         <p role="status">Specimen removed. Undo is available until the next draft edit.</p>
-        <button type="button" className="button secondary" onClick={undoRemoval}>Undo removal</button>
+        <button type="button" className="button secondary" onClick={undoRemoval} disabled={!writable || busy}>Undo removal</button>
       </div>}
-      {view === "reports" && draft && <div className="workspace-grid" inert={busy}>
+      {view === "reports" && draft && <div className="workspace-grid" inert={busy || !writable}>
         <Metadata draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
+          persistent={persistent} registered={registered}
+          correctCase={persistent ? () => setModal("correctCase") : undefined}
+          registerSpecimen={persistent && !registered && selected ? () => setModal("registerSpecimen") : undefined}
+          correctSpecimen={registered ? () => setModal("correctSpecimen") : undefined}
+          reorder={registered ? direction => {
+            const ids = canonicalCase?.specimens.map(item => item.id) ?? [];
+            const index = ids.indexOf(selectedId), next = index + direction;
+            if (index < 0 || next < 0 || next >= ids.length) return;
+            [ids[index], ids[next]] = [ids[next], ids[index]];
+            void perform(() => mutatePersistent(access => put<PersistentDraft>(persistentPath(`/cases/${draft.caseId}/specimen-order`),
+              { ...access, specimen_ids: ids })));
+          } : undefined}
           add={() => setModal("specimen")} onSpecimenAction={(id, action) => setSpecimenAction({ id, action })}
           openPatient={revision === undefined ? undefined : () => openPatient(draft.patientId)} />
-        <ReportEditor draft={draft} selected={selected} update={update} onTemplate={section =>
+        <ReportEditor draft={draft} selected={selected} update={update}
+          acknowledgeDiagnosis={persistent ? () => void perform(() => mutatePersistent(access =>
+            post<PersistentDraft>(`${reportPath(draft.reportId)}/draft/diagnosis-review/acknowledge`, access))) : undefined}
+          onTemplate={section =>
           setTarget({ specimenId: selected?.id ?? "", section })} />
       </div>}
     </main>
-    {modal === "new" && patient && <NewReport close={close} create={create} pending={busy} error={error} patient={patient} />}
+    {modal === "new" && patient && <NewReport close={close} create={create} pending={busy} error={error} patient={patient}
+      persistent={persistent} uncertain={uncertainCase} reviewCases={() => void perform(async () => {
+        setReports(await patientCases(patient.id));
+        setUncertainCase(false);
+        setModal(null);
+      })} />}
     {(modal === "register" || modal === "editPatient") && <PatientForm patient={modal === "editPatient" ? patient : undefined}
-      close={close} saved={openPatient} select={openPatient} />}
-    {modal === "specimen" && draft && <AddSpecimen close={close} specimens={draft.specimens} add={specimen => {
+      close={close} saved={openPatient} select={openPatient} persistent={persistent} />}
+    {modal === "specimen" && draft && persistent && <Modal title="Add specimen" close={close} size="small-modal">
+      <div className="modal-scroll"><p>Use a provisional specimen to record findings before issuing a specimen identifier.</p></div>
+      <footer className="modal-footer">
+        <button className="button secondary" onClick={() => setModal("directSpecimen")}>Register specimen now</button>
+        <button className="button primary" onClick={() => {
+          let index = 1;
+          while (draft.specimens.some(item => item.identifier === `Provisional ${index}`)) index++;
+          const item = blankSpecimen(crypto.randomUUID(), `Provisional ${index}`);
+          update(previous => ({ ...previous, specimens: [...previous.specimens, item] }));
+          setSelectedId(item.id);
+          close();
+        }}>Add provisional specimen</button>
+      </footer>
+    </Modal>}
+    {modal === "specimen" && draft && !persistent && <AddSpecimen close={close} specimens={draft.specimens} add={specimen => {
       update(previous => ({ ...previous, specimens: [...previous.specimens, specimen] }));
       setSelectedId(specimen.id); close();
     }} />}
-    {modal === "preview" && draft && <ReportPreview draft={draft} close={close} />}
+    {modal === "correctCase" && draft && canonicalCase && <Modal title="Correct case details" close={close} size="small-modal">
+      <form onSubmit={event => {
+        event.preventDefault();
+        const values = Object.fromEntries([...new FormData(event.currentTarget).entries()].map(([key, value]) => [key, value || null]));
+        void perform(() => mutatePersistent(async access => {
+          await put(persistentPath(`/cases/${draft.caseId}`), {
+            ...values, expected_modified_at: canonicalCase.modified_at,
+            lease_id: access.lease_id, draft_revision: access.revision,
+          });
+          const next = await readDraft(draft.reportId);
+          if (!next) throw new Error("The updated case was saved. Reopen the report to retrieve its draft.");
+          return next;
+        }));
+      }}>
+        <div className="modal-scroll form-stack">
+          <Field label="Date received"><input name="date_received" type="date" required defaultValue={canonicalCase.date_received} /></Field>
+          <Field label="Requesting service"><input name="requesting_service" defaultValue={canonicalCase.requesting_service ?? ""} /></Field>
+          <Field label="Requesting physician"><input name="requesting_physician" defaultValue={canonicalCase.requesting_physician ?? ""} /></Field>
+          <ReferringOrganization current={canonicalCase.organization_id} />
+          <ErrorText message={error} />
+        </div>
+        <footer className="modal-footer"><button type="button" className="button secondary" onClick={close}>Cancel</button>
+          <button className="button primary" disabled={busy}>Save correction</button></footer>
+      </form>
+    </Modal>}
+    {draft && (modal === "correctSpecimen" || modal === "registerSpecimen" || modal === "directSpecimen") &&
+      <PersistentSpecimenForm specimen={modal === "directSpecimen" ? undefined : selected} catalog={catalog}
+        correction={modal === "correctSpecimen"} pending={busy} error={error} close={close}
+        submit={metadata => void perform(() => mutatePersistent(async access => {
+          if (modal === "directSpecimen") {
+            const created = await post<{ id: string }>(persistentPath(`/cases/${draft.caseId}/specimens`),
+              { ...metadata, lease_id: access.lease_id, draft_revision: access.revision });
+            const result = await readDraft(draft.reportId);
+            if (!result) throw new Error("The specimen was registered. Reopen the report to retrieve its draft.");
+            setSelectedId(created.id);
+            return result;
+          }
+          if (!selected) throw new Error("Select a specimen first.");
+          if (modal === "registerSpecimen") {
+            return post<PersistentDraft>(`${reportPath(draft.reportId)}/draft/specimens`,
+              { ...metadata, ...access, provisional_id: selected.id });
+          }
+          const path = persistentPath(`/cases/${draft.caseId}/specimens/${selected.id}`);
+          try { return await put<PersistentDraft>(path, { ...metadata, ...access }); }
+          catch (cause) {
+            if (!(cause instanceof ApiError) || (cause.detail as { code?: string })?.code !== "confirm_specimen_identity_change") throw cause;
+            if (!window.confirm("Changing the specimen name may affect the applicability of its existing findings and templates. Keep the existing findings for review?"))
+              throw new Error("Specimen correction cancelled.");
+            return put<PersistentDraft>(path, { ...metadata, ...access, confirm_identity_change: true });
+          }
+        }))} />}
+    {modal === "preview" && draft && <ReportPreview draft={draft} close={close} persistent={persistent} />}
+    {modal === "savedPreview" && savedPreview && <ReportPreview draft={savedPreview} close={close} persistent />}
+    {modal === "discardDraft" && draft && lease && revision !== undefined && <Modal title="Discard working draft" close={close} size="small-modal">
+      <div className="modal-scroll"><p>Discard all saved and unsaved content in this working draft? The registered case and specimens will remain.</p>
+        <ErrorText message={error} /></div>
+      <footer className="modal-footer"><button className="button secondary" onClick={close}>Cancel</button>
+        <button className="button destructive" disabled={busy || !writable} onClick={() => void perform(async () => {
+          await api(`${reportPath(draft.reportId)}/draft`, {
+            method: "DELETE", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ lease_id: lease.lease_id, revision }),
+          });
+          letGo();
+          setDraft(null);
+          setCanonicalCase(undefined);
+          setTemplateStates({});
+          setDirty(false);
+          setSavedNotice(false);
+          setRemoval(null);
+          setModal(null);
+          setView(patient?.id === draft.patientId ? "patient" : "search");
+        })}>Discard working draft</button></footer>
+    </Modal>}
     {modal === "library" && <TemplateLibrary close={close} />}
     {specimenAction && actionSpecimen && <Modal
       title={specimenAction.action === "reset" ? "Reset specimen" : "Remove specimen"}
@@ -599,7 +1023,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     {target && draft && <TemplateDialog specimen={targetSpecimen} specimens={draft.specimens} section={target.section}
       current={sectionText(draft, target.specimenId, target.section)} onClose={() => setTarget(null)}
       contributions={sectionContributions(draft, target.specimenId, target.section)}
+      archivedPaths={persistent ? Object.fromEntries(Object.keys(templateStates).map(id => [id,
+        `${reportPath(draft.reportId)}/draft/contributions/${id}/template`])) : undefined}
       onCommit={command => {
+        if (!writable || activeRequest.current) throw new Error("Editing access is unavailable.");
         const next = commitTemplate(draft, target.specimenId, target.section, command);
         setRemoval(null);
         setDraft(next);

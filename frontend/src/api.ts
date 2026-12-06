@@ -13,8 +13,45 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     throw new Error("Could not reach the local PathoDesk API. Check that the backend is running.");
   }
   const data = await response.json().catch(() => null);
+  if (response.status === 204) return undefined as T;
   if (!response.ok || data === null) {
     if (typeof data?.detail === "string") throw new ApiError(data.detail, response.status, data.detail);
+    if (typeof data?.detail?.code === "string") {
+      const messages: Record<string, string> = {
+        editing_lease_held: "This report is being edited in another session.",
+        invalid_or_expired_lease: "Editing access expired. Your unsaved changes are still in this editor.",
+        stale_draft_revision: "A newer draft is saved. Review the saved version before making further changes.",
+        stale_case_metadata: "The case details have changed. Reopen the saved record before making further changes.",
+        stale_patient_revision: "The patient record has changed. Reopen it before submitting corrections.",
+        canonical_case_changed: "The registered case details have changed. Reopen the saved draft to review them.",
+        canonical_patient_changed: "The patient record has changed. Reopen the saved draft to review the current demographics.",
+        canonical_specimen_changed: "The registered specimen details have changed. Reopen the saved draft to review them.",
+        incompatible_template_association: "Select a compatible specimen name from the catalog or enter the specimen as free text.",
+        correct_provisional_identity_before_registration: "Correct and save the provisional specimen name in the editor before registering it.",
+        accession_already_registered: "This accession already belongs to a registered case.",
+        amendment_workflow_required: "This report requires the separate amendment workflow.",
+        template_unavailable: "The archived template version is unavailable. The saved form and report text are preserved.",
+        template_incompatible: "The archived template does not apply to the current specimen context. The saved form and report text are preserved.",
+      };
+      const code: string = data.detail.code;
+      if (["invalid_request", "invalid_clinical_data"].includes(code) && Array.isArray(data.detail.issues)) {
+        const issues: { code: string; path?: (string | number)[] }[] = data.detail.issues;
+        const guidance: Record<string, string> = {
+          collection_before_birth: "Enter the reason for the prenatal collection.",
+          receipt_before_collection: "The receipt date must be on or after the collection date.",
+          future_collection: "The collection date cannot be in the future.",
+          future_birth: "The date of birth cannot be in the future.",
+          future_receipt: "The receipt date cannot be in the future.",
+          demographic_required: "Enter the missing demographic information or record an explicit reason.",
+        };
+        const fields = issues.map(issue => issue.path?.filter(part => part !== "body")
+          .map(part => String(part).replaceAll("_", " ")).join(" / ")).filter(Boolean);
+        const advice = [...new Set(issues.map(issue => guidance[issue.code]).filter(Boolean))].join(" ");
+        throw new ApiError(fields.length ? `Check the following fields: ${fields.join(", ")}.`
+          + (advice ? ` ${advice}` : "") : advice || "The request contains incomplete or invalid data.", response.status, data.detail);
+      }
+      throw new ApiError(messages[code] ?? code.replaceAll("_", " "), response.status, data.detail);
+    }
     if (Array.isArray(data?.detail)) {
       throw new Error(data.detail.map((issue: { loc: (string | number)[]; msg: string }) => {
         const field = issue.loc.at(-1);

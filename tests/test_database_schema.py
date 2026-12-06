@@ -516,6 +516,59 @@ class PostgreSQLSchemaTests(TestCase):
             }), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
+    @skipUnless(os.environ.get("PATHODESK_TEST_BROWSER") == "1", "Disposable PostgreSQL browser verification not requested")
+    def test_persistent_editor_in_browser(self):
+        import shutil
+        import socket
+        import subprocess
+        import threading
+        from time import monotonic, sleep
+
+        import uvicorn
+
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        self.assertIsNotNone(npm, "Node.js and frontend dependencies are required")
+        root = Path(__file__).resolve().parents[1]
+        with self.persistent_environment() as (owner, _), socket.socket() as listener:
+            from pathodesk.api import library
+
+            with owner() as connection:
+                archive_templates(connection, library)
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            thread.start()
+            try:
+                deadline = monotonic() + 10
+                while thread.is_alive() and not server.started and monotonic() < deadline:
+                    sleep(0.05)
+                self.assertTrue(server.started, "Disposable API did not start")
+                environment = {key: value for key, value in os.environ.items()
+                               if key not in {"PGPASSWORD", "PATHODESK_TEST_RUNTIME_PASSWORD",
+                                              "PATHODESK_TEST_DATABASE_URL", "PATHODESK_DATABASE_URL",
+                                              "PATHODESK_PERSISTENT_DEV_ACTOR_ID"}}
+                environment["PATHODESK_PLAYWRIGHT_DISPOSABLE_API"] = f"http://127.0.0.1:{port}"
+                with socket.socket() as frontend_port:
+                    frontend_port.bind(("127.0.0.1", 0))
+                    environment["PATHODESK_PLAYWRIGHT_WEB_PORT"] = str(frontend_port.getsockname()[1])
+                result = subprocess.run(
+                    [npm, "--prefix", "frontend", "test", "--", "persistentLive.spec.ts"],
+                    env=environment, cwd=root, timeout=100, check=False,
+                )
+                self.assertEqual(result.returncode, 0)
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+            with TestClient(app, client=("127.0.0.1", 50000)) as restarted:
+                patients = restarted.get("/api/persistent/patients", params={"given": "Synthetic"}).json()
+                self.assertEqual(len(patients), 1)
+                cases = restarted.get(f"/api/persistent/patients/{patients[0]['id']}/cases").json()
+                self.assertEqual(len(cases), 1)
+                draft = restarted.get(f"/api/persistent/reports/{cases[0]['report_id']}/draft").json()["draft"]
+                self.assertEqual(draft["sections"]["comments"], "Synthetic restart verification 🧪.")
+
     def test_persistent_registration_revision_and_case_numbering(self):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
             def register(first, birth, identifiers=(), confirmed=()):

@@ -1,8 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
 const python = process.env.PATHODESK_PYTHON ?? "python";
-const webPort = 15173;
-const apiPort = 18000;
+const webPort = Number(process.env.PATHODESK_PLAYWRIGHT_WEB_PORT ?? 15173);
+const liveApi = process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API;
+const apiPort = liveApi ? Number(new URL(liveApi).port) : Number(process.env.PATHODESK_PLAYWRIGHT_API_PORT ?? 18000);
 const baseURL = `http://127.0.0.1:${webPort}`;
 
 export default defineConfig({
@@ -15,8 +16,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
   },
   webServer: [
-    { command: `"${python}" -m uvicorn pathodesk.api:app --host 127.0.0.1 --port ${apiPort}`, cwd: "..",
-      url: `http://127.0.0.1:${apiPort}/api/templates` },
+    ...liveApi ? [] : [{ command: `"${python}" -m uvicorn pathodesk.api:app --host 127.0.0.1 --port ${apiPort}`, cwd: "..",
+      url: `http://127.0.0.1:${apiPort}/api/templates` }],
     { command: "npm run dev -- --bypass-lock", url: baseURL,
       env: { PATHODESK_WEB_PORT: String(webPort), PATHODESK_API_PORT: String(apiPort) } },
   ],

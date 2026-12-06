@@ -32,7 +32,7 @@ The phase and step labels below track database design within the project roadmap
 | 9 | Implement database migrations | Completed, including live non-owner application-role verification |
 | 10 | Connect the Python backend to PostgreSQL | Completed, including restricted development login and live transaction verification |
 | 11 | Implement persistent clinical services | Completed for the separate local PostgreSQL API |
-| 12 | Integrate the report editor with persistent clinical services | Next |
+| 12 | Integrate the report editor with persistent clinical services | Completed for the local synthetic workflow |
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records Step 8. The [migration guide](database-migrations.md) records migration commands and privileges. The [database runtime guide](database-runtime.md) describes the connection layer. The [persistent clinical API](database-persistence.md) records Step 11 and the requirements for editor integration.
 

@@ -4,7 +4,7 @@ PathoDesk is a software engineering portfolio project for an independent patholo
 
 The reporting assistant uses reusable JSON templates to turn explicitly entered observations into editable draft text through deterministic rules. Pathologists retain control of the report content and diagnosis.
 
-PathoDesk has a local graphical editor for synthetic records. Register or find a patient, then create a report from that patient’s record. Edit demographics independently and use **Save for this session** to reopen working reports while the backend runs. The backend holds patients and saved drafts in memory. Restarting it clears them. The editor uses the same deterministic Python engine and educational templates as the terminal demonstration.
+PathoDesk has a local graphical editor for synthetic records. Register or find a patient, then create a report from that patient’s record. Edit demographics independently. The editor supports PostgreSQL-backed drafts and an independent temporary session mode that clears on backend restart. Both use the same deterministic Python engine and educational templates as the terminal demonstration.
 
 The stateless draft validation API checks incomplete working drafts independently of clinical report validation. Preview and print use the validated clinical response and show unsigned draft status. Only report-relevant demographics are projected from the registered patient. The editor and A4 output prefer the automatically assigned laboratory identifier, and plain text lists all report identifiers.
 
@@ -25,7 +25,7 @@ The standard local catalog contains 52 clinically unvalidated G085 templates. Th
 
 Use Python 3.11 or newer. The graphical editor also needs Node.js 20.19+ or 22.12+ and npm. See the [graphical editor guide](docs/gui.md) for the local server commands and browser tests. From the project root in PowerShell, set up Python and run the demos and Python suite.
 
-The optional [PostgreSQL schema foundation](docs/database-schema.md) has separate database dependencies and test configuration. The graphical editor continues to use synthetic session records.
+The [persistent editor guide](docs/database-persistence.md#step-12-frontend-integration) describes PostgreSQL setup and synthetic verification. The [schema foundation](docs/database-schema.md) documents database dependencies and test configuration.
 
 ```powershell
 python -m venv .venv
