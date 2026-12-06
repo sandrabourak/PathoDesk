@@ -18,7 +18,7 @@ async function mountDraft(page: Page, saved: SerializedReportDraft) {
       body: `import { restoreDraft } from "/src/draftSerialization.ts";\nconst restoredDraft = restoreDraft(${JSON.stringify(saved)});\n${mounted}`,
     });
   });
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
 }
 
 test("working draft round-trips through the backend and restores confirmed templates", async ({ request, page }) => {

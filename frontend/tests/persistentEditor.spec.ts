@@ -16,6 +16,22 @@ test("configured but unavailable storage never opens the temporary clinical work
   expect(clinicalRequests).toEqual([]);
 });
 
+test("disabled or unreachable readiness requires explicit temporary selection", async ({ page }) => {
+  let unreachable = false;
+  await page.route("**/api/health/ready", route => unreachable ? route.abort("connectionreset") : route.fulfill({
+    status: 503, json: { database: "disabled", persistent_api_storage: "disabled" },
+  }));
+  await page.goto("/");
+  await expect(page.getByText("Persistent storage is unavailable.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open synthetic example" })).toHaveCount(0);
+  unreachable = true;
+  await page.reload();
+  await expect(page.getByText("Persistent storage is unavailable.", { exact: false })).toBeVisible();
+  await page.goto("/?storage=temporary");
+  await expect(page.getByText("Temporary session.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open synthetic example" })).toBeVisible();
+});
+
 test("persistent draft save, stale revision, read-only recovery, and lease release use only persistent routes", async ({ page }) => {
   const patient = "10000000-0000-4000-8000-000000000001";
   const caseId = "10000000-0000-4000-8000-000000000002";

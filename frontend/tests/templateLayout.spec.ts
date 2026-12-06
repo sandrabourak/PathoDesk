@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function openTemplate(page: Page, section: string) {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   await page.getByRole("button", { name: `Open templates for ${section}` }).click();
   return page.getByRole("dialog", { name: `${section} template`, exact: true });

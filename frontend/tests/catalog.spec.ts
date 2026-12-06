@@ -37,7 +37,7 @@ for (const template of catalog) {
       : template.id === "g085_oesophageal_biopsy_microscopic" ? "multiple_choice" : undefined;
     const field = required ?? available.find(element => element.kind === preferredKind) ?? available[0];
     expect(field).toBeDefined();
-    await page.goto("/");
+    await page.goto("/?storage=temporary");
     await registerPatient(page, "Synthetic catalog", template.id);
     const creation = await newReportForm(page, "SYN-G085-01");
     await creation.getByRole("button", { name: "Create", exact: true }).click();

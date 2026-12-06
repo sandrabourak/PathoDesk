@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function openExample(page: Page) {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
 }

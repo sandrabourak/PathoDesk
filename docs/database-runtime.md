@@ -31,24 +31,7 @@ try {
 }
 ```
 
-Use a regular terminal for runtime and enter the application-role password at its own prompt. Alternatively rely on a locally protected libpq password file. Set environment variables before starting Uvicorn.
-
-```powershell
-$env:PATHODESK_DATABASE_ENABLED = '1'
-$env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_app@127.0.0.1:5432/pathodesk'
-$env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
-$env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
-$applicationSecret = Read-Host 'PathoDesk application-role password' -AsSecureString
-try {
-    $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $applicationSecret).GetNetworkCredential().Password
-    python -m uvicorn pathodesk.api:app --host 127.0.0.1 --port 8000 --no-access-log
-} finally {
-    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
-    $applicationSecret.Dispose()
-}
-```
-
-From another PowerShell terminal, run `Invoke-RestMethod http://127.0.0.1:8000/api/health/live` and `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready` to check availability. Existing frontend startup commands still apply. Leave `PATHODESK_DATABASE_ENABLED` unset or set it to `0` for the default session-only mode.
+For ordinary startup, use the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It configures the restricted login, schema, timezone and active development actor, checks readiness, and starts both servers. Keep the migration-owner session separate from everyday use.
 
 ## Engine, sessions and transactions
 

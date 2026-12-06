@@ -4,16 +4,9 @@ The local synthetic-only API lives under `/api/persistent` and uses PostgreSQL. 
 
 ## Local activation
 
-Apply the current Alembic head and reapply the approved grants using the migration owner as described in the [runtime guide](database-runtime.md). Under that identity, provision a clearly labelled, active development actor in the dedicated development schema. Keep this actor out of production.
+For a new database, apply the current Alembic head and the approved grants using the migration owner as described in the [runtime guide](database-runtime.md). The [Windows setup guide](gui.md#one-time-setup) describes provisioning the synthetic actor in the dedicated development schema.
 
-```sql
-INSERT INTO pathodesk.users (id, username, first_name, last_name, is_active)
-VALUES (gen_random_uuid(), 'pathodesk-step11-development', 'Synthetic', 'Development', true)
-ON CONFLICT (username) DO NOTHING;
-SELECT id FROM pathodesk.users WHERE username = 'pathodesk-step11-development' AND is_active;
-```
-
-In the runtime shell, set `PATHODESK_PERSISTENT_DEV_ACTOR_ID` to that returned UUID, then enable and start the backend using the restricted `pathodesk_app` connection. The routes require a loopback request and the configured active development actor. Clients never supply an actor UUID. The system attributes mutations to this synthetic account and never claims it represents an authenticated pathologist. Use synthetic data exclusively. This is a local development boundary and provides no production user authentication or authorization.
+Start both servers using the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It discovers the existing synthetic actor under the restricted login. The persistent routes require a loopback request and the active development actor. Clients never supply an actor UUID. This synthetic account does not represent an authenticated pathologist. Use synthetic data exclusively.
 
 Run Uvicorn with `--no-access-log` when exercising the persistent routes. Search URLs can contain identifiers and demographic search terms.
 
@@ -79,7 +72,7 @@ At registration, promotion or correction, a collection before birth still requir
 
 ## Step 12 frontend integration
 
-The editor uses typed adapters in `frontend/src/persistence.ts`, with the existing lossless draft serializers. At startup it reads readiness before enabling patient and report operations. Append `?storage=persistent` to require PostgreSQL or `?storage=temporary` to explicitly open a separate temporary session. In automatic mode an enabled, ready persistent API activates PostgreSQL. A configured but unavailable database disables clinical operations until readiness is retried. Unsaved drafts and lease tokens live in page memory. Existing reading-size preferences still use browser storage.
+The editor uses typed adapters in `frontend/src/persistence.ts`, with the existing lossless draft serializers. At startup it reads readiness before enabling patient and report operations. The normal URL requires a ready persistent API. Append `?storage=temporary` only for an explicitly selected demonstration session. Missing settings, disabled persistence or an unavailable database block registration and report creation. Unsaved drafts and lease tokens live in page memory. Existing reading-size preferences still use browser storage.
 
 The patient screen offers structured name, date-of-birth and identifier search. Registration receives its LAB identifier from the server. Exact identifier matches offer the existing patient record, and demographic matches require the user to select a record or confirm a distinct person. Patient corrections use the canonical record revision. Already registered external identifiers remain read-only.
 
@@ -87,7 +80,7 @@ The patient record opens existing reports by permanent report UUID or registers 
 
 Save sends the current working copy, server revision and report lease. The editor keeps dirty text when a save fails, renews its five-minute lease ahead of server expiry and attempts to release it on navigation or page exit. On conflict it can preview the saved copy without discarding local input. Reopening the saved draft requires confirmation when local changes would be lost. Case corrections preserve the exact server timestamp token. Ordinary saves and previews create no completed versions. Archived forms use the exact server-bound template definition for reopening and generation. An unavailable or incompatible archive leaves the stored form and inserted text intact.
 
-For manual verification, start the restricted backend with the [runtime PowerShell commands](database-runtime.md#provision-the-local-development-database) and the configured development actor from this page. Start Vite with `npm.cmd --prefix frontend run dev` and open `http://127.0.0.1:5173/?storage=persistent`. Register a synthetic patient, create a case, record provisional findings, promote the specimen, and save. Leave the editor, restart the backend, search for the patient and reopen the same accession. Verify the saved findings, template selections and unsigned A4 preview. A second browser session opening an actively leased draft should display a read-only copy. Use the temporary URL for synthetic examples.
+Follow the [startup and computer-restart acceptance procedure](gui.md#computer-restart-acceptance-check). The launcher performs a read-only PostgreSQL preflight and never applies migrations or replaces development records.
 
 The opt-in browser fixture runs inside the existing disposable PostgreSQL backend suite. Set `$env:PATHODESK_TEST_BROWSER = '1'` in the verification shell and use the same local test runner and restricted application login as the [live backend tests](database-runtime.md). The fixture migrates a disposable schema, seeds its synthetic actor and locally authorized template definitions, runs a loopback browser session, and drops the schema. Ordinary Playwright runs the temporary editor regressions and simulated persistent outage and conflict cases without PostgreSQL passwords.
 
@@ -101,11 +94,17 @@ When a registration response is lost, the form retains the entered details and b
 
 Demographic conflicts keep the pending form open, show newer values and use the newer revision only after acknowledgment. Case and specimen recovery reloads the server tokens and presents the current metadata. The user must confirm before replacing a changed working copy that still contains unsaved report text. There is no automatic clinical merge. The patient report list retrieves 25 cases at a time through **Load more reports**.
 
-The managed Playwright server harness previously reported a Windows teardown timeout after completing every test. Running the same suite against independently started servers exited normally, and the live fixture stopped its Uvicorn thread before verifying startup against the same PostgreSQL schema. This isolates the observed timeout to the managed test-server shutdown path. For a repeatable Windows regression run, start Uvicorn on port 18000 and Vite on port 15173 in separate terminals, then set `PATHODESK_PLAYWRIGHT_EXTERNAL_SERVERS=1` in the test terminal before running Playwright. Stop the two servers from their own terminals after the run. The ordinary regression uses the temporary backend, while the live browser fixture still uses its disposable PostgreSQL schema and restricted login.
+The managed Playwright server harness previously reported a Windows teardown timeout after completing every test. Running the suite against already-started servers exited normally, and the live fixture stopped its Uvicorn thread before verifying startup against the same PostgreSQL schema. For a Windows regression run that avoids the managed shutdown path, use the [temporary launcher](gui.md#temporary-session-for-demonstrations) with `-ApiPort 18000 -WebPort 15173 -NoBrowser`. In the test terminal set `$env:PATHODESK_PLAYWRIGHT_EXTERNAL_SERVERS = '1'` before running Playwright. Stop the launcher from its own terminal after the run. The live browser fixture still uses its disposable PostgreSQL schema and restricted login.
 
 The final live run passed 111 backend tests with one optional maintenance-role skip. Two independent browser contexts verified that the second context could read the report while the first held the editing lease. The browser also verified preservation of inserted text when archive retrieval failed and successful regeneration against the recorded archive once it was available. PostgreSQL listened only on IPv4 loopback, and the disposable schema inventory was empty after the suites.
 
 Start a fresh temporary backend for each full browser regression so previously registered synthetic patients cannot affect repeated runs. The draft-loading fixture matches the module pathname because Vite can append cache-busting timestamps to module URLs during development.
+
+### Startup correction verification
+
+The original direct Uvicorn launch returned `database: disabled` and `persistent_api_storage: disabled`. The development database had no patients, cases, specimens or drafts before acceptance testing. The initial preflight also found no active approved synthetic actor, and there were no archived definitions. The migration owner added the missing synthetic actor and archived the authorized local catalog using the existing administrative commands. Existing clinical records were left intact.
+
+The Windows launcher reached readiness under the restricted `pathodesk_app` login on loopback. A browser registered and saved a synthetic patient, case, specimen and template response. After both servers stopped, a fresh launcher session reopened the same LAB identifier, accession, specimen, report text and exact saved form selection. Disabled and unreachable readiness kept the ordinary editor closed to clinical writes. The explicit temporary launcher and 105 browser regression tests passed. Full Windows restart acceptance remains pending.
 
 Keep temporary and PostgreSQL record identities separate. Use the persistent patient search and registration workflow with explicit duplicate checking before creating a case. Collect a receipt date at case registration. Enter specimen registration details before issuing specimen numbers and use provisional promotion when preserving existing draft content. Acquire and renew a lease, include it and the current revision with writes, handle stale revisions by reopening the latest server copy, and release the lease on exit when possible.
 

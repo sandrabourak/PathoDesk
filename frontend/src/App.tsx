@@ -977,7 +977,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       <div className="session-notice"><Icon name="info" size={17} />
         {persistent ? <p><strong>PostgreSQL storage.</strong> Confirmed saves persist across restarts. Use synthetic data only.</p>
           : storage === "temporary" ? <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p>
-          : <p>{storage === "checking" ? "Checking storage readiness…" : "Persistent storage is unavailable."}
+          : <p>{storage === "checking" ? "Checking storage readiness…" : "Persistent storage is unavailable. Start PathoDesk with the Windows launcher, then retry."}
             {storage === "unavailable" && <button className="button secondary compact" onClick={() => setStorage("checking")}>Retry connection</button>}</p>}</div>
       {view === "search" && <PatientSearch persistent={persistent} select={openPatient} register={() => setModal("register")} />}
       {view === "patient" && patient && <PatientRecordView patient={patient} reports={reports} edit={() => setModal("editPatient")}

@@ -10,7 +10,7 @@ The stateless draft validation API checks incomplete working drafts independentl
 
 The six pre-database work packages and patient-centered refactoring prepared the prototype for the [approved conceptual database design](docs/database-erd.md). The [logical data dictionary](docs/database-data-dictionary.md) records the proposed tables and columns, and the [logical key design](docs/database-keys.md) defines primary and foreign keys. The [authoritative requirements](docs/requirements.md) describe approved behavior and deferred work. The [database design context](DATABASE_DESIGN_CONTEXT.md) records the prototype contracts, synthetic examples and open decisions. Full catalog and narrative regression checks use local template and reference files excluded from Git.
 
-The preferred persistence approach uses lossless JSON for working drafts and structured relational storage for completed reports and canonical patient, case and specimen identities. PostgreSQL is the preferred candidate pending formal selection. A clinical report version is created when a pathologist marks a report as done. Future editing will use server-enforced exclusive report access. The schema, matching rules and formal authorization workflow remain open. See the [roadmap](docs/roadmap.md).
+PostgreSQL stores canonical patient, case and specimen identities and lossless JSON working drafts. The editor uses renewable leases for exclusive editing. The database has foundations for historical clinical versions. Formal completion, authorization and issuance are deferred. See the [roadmap](docs/roadmap.md).
 
 The standard local catalog contains 52 clinically unvalidated G085 templates. The catalog files are excluded from Git pending reuse review. A separate checkout needs an authorized local copy to run the catalog tests or use the templates.
 
@@ -25,7 +25,7 @@ The standard local catalog contains 52 clinically unvalidated G085 templates. Th
 
 Use Python 3.11 or newer. The graphical editor also needs Node.js 20.19+ or 22.12+ and npm. See the [graphical editor guide](docs/gui.md) for the local server commands and browser tests. From the project root in PowerShell, set up Python and run the demos and Python suite.
 
-The [persistent editor guide](docs/database-persistence.md#step-12-frontend-integration) describes PostgreSQL setup and synthetic verification. The [schema foundation](docs/database-schema.md) documents database dependencies and test configuration.
+For everyday use, follow the [Windows startup guide](docs/gui.md#everyday-postgresql-startup). It contains the single command to start both servers with PostgreSQL, the hidden password prompt and the separate demonstration procedure. The [schema foundation](docs/database-schema.md) documents database dependencies and test configuration.
 
 ```powershell
 python -m venv .venv

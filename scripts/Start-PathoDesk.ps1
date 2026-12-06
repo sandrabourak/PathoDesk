@@ -1,0 +1,108 @@
+param(
+    [switch]$Temporary,
+    [switch]$UsePasswordFile,
+    [switch]$NoBrowser,
+    [ValidateRange(1024, 65535)][int]$ApiPort = 8000,
+    [ValidateRange(1024, 65535)][int]$WebPort = 5173
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$processVariables = 'PGPASSWORD', 'PATHODESK_DATABASE_ENABLED', 'PATHODESK_DATABASE_URL',
+    'PATHODESK_DATABASE_SCHEMA', 'PATHODESK_LAB_TIMEZONE', 'PATHODESK_PERSISTENT_DEV_ACTOR_ID',
+    'PATHODESK_API_PORT', 'PATHODESK_WEB_PORT'
+$original = @{}
+foreach ($key in $processVariables) { $original[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
+$backend = $null
+$frontend = $null
+
+function Wait-LocalServer($process, [string]$url, [string]$label) {
+    for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        if ($process.HasExited) { throw "$label stopped during startup. Check the launcher logs." }
+        try { return Invoke-RestMethod $url -TimeoutSec 2 }
+        catch { Start-Sleep -Milliseconds 250 }
+    }
+    throw "$label did not start or become ready. Check the launcher logs."
+}
+
+$listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+if ($ApiPort -eq $WebPort) { throw 'Choose distinct backend and frontend ports.' }
+foreach ($port in @($ApiPort, $WebPort)) {
+    if ($listeners | Where-Object Port -eq $port) {
+        throw "Port $port is already in use. Stop the old PathoDesk terminals or choose another port."
+    }
+}
+
+$python = @('.local-python\tools\python.exe', '.venv\Scripts\python.exe') |
+    ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (!$python) { throw 'Install the Python environment using the setup commands in docs/gui.md.' }
+$node = (Get-Command node.exe).Source
+$vite = Join-Path $root 'frontend\node_modules\vite\bin\vite.js'
+if (!(Test-Path -LiteralPath $vite)) { throw 'Run npm.cmd --prefix frontend ci before starting PathoDesk.' }
+$logs = Join-Path $root 'local-data'
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+
+Push-Location $root
+try {
+    $env:PATHODESK_API_PORT = [string]$ApiPort
+    $env:PATHODESK_WEB_PORT = [string]$WebPort
+    Remove-Item Env:PGPASSWORD, Env:PATHODESK_PERSISTENT_DEV_ACTOR_ID -ErrorAction SilentlyContinue
+    if ($Temporary) {
+        $env:PATHODESK_DATABASE_ENABLED = '0'
+    } else {
+        $loopback = @($listeners | Where-Object Port -eq 5432 | ForEach-Object { $_.Address.ToString() })
+        $services = @(Get-Service 'postgresql*' -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
+        if (!$services.Count -or '127.0.0.1' -notin $loopback -or
+            ($loopback | Where-Object { $_ -notin @('127.0.0.1', '::1') })) {
+            throw 'Start the PostgreSQL Windows service and check that port 5432 listens only on loopback.'
+        }
+        $env:PATHODESK_DATABASE_ENABLED = '1'
+        $env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_app@127.0.0.1:5432/pathodesk'
+        $env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
+        $env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
+        if (!$UsePasswordFile) {
+            $secret = Read-Host 'Password for the local PostgreSQL pathodesk_app role' -AsSecureString
+            try { $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $secret).GetNetworkCredential().Password }
+            finally { $secret.Dispose() }
+        }
+        $preflight = & $python -m pathodesk.local_startup
+        if ($LASTEXITCODE -ne 0) {
+            if ($preflight) { throw "Persistent storage was not started. $preflight" }
+            throw 'Persistent storage was not started. Check the Python environment and application database configuration.'
+        }
+        $current = $preflight | ConvertFrom-Json
+        $env:PATHODESK_PERSISTENT_DEV_ACTOR_ID = [string]([guid]$current.actor)
+        Write-Host "Existing PostgreSQL records: $($current.patients) patients, $($current.cases) cases, $($current.specimens) specimens, $($current.drafts) drafts."
+    }
+    $backend = Start-Process -FilePath $python -ArgumentList "-m uvicorn pathodesk.api:app --no-access-log --host 127.0.0.1 --port $ApiPort" `
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "backend-$ApiPort.log") `
+        -RedirectStandardError (Join-Path $logs "backend-$ApiPort-error.log")
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    $api = "http://127.0.0.1:$ApiPort"
+    if ($Temporary) {
+        $null = Wait-LocalServer $backend "$api/api/health/live" 'Temporary backend'
+    } else {
+        $health = Wait-LocalServer $backend "$api/api/health/ready" 'Persistent backend'
+        if ($health.database -ne 'ready' -or $health.persistent_api_storage -ne 'postgresql') {
+            throw 'The backend did not confirm PostgreSQL persistence.'
+        }
+        $null = Invoke-RestMethod "$api/api/persistent/organizations?limit=1" -TimeoutSec 5
+    }
+    $frontend = Start-Process -FilePath $node -ArgumentList ('"{0}" --bypass-lock' -f $vite) -WorkingDirectory (Join-Path $root 'frontend') `
+        -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "frontend-$WebPort.log") `
+        -RedirectStandardError (Join-Path $logs "frontend-$WebPort-error.log")
+    $url = "http://127.0.0.1:$WebPort/"
+    $null = Wait-LocalServer $frontend $url 'Frontend'
+    if ($Temporary) { $url += '?storage=temporary' }
+    Write-Host "PathoDesk is running at $url"
+    Write-Host 'Keep this terminal open. Press Ctrl+C to stop both local servers.'
+    if (!$NoBrowser) { Start-Process $url }
+    while (!$frontend.HasExited -and !$backend.HasExited) { Start-Sleep -Milliseconds 500 }
+    throw 'A local server stopped. Check local-data for startup logs.'
+} finally {
+    foreach ($process in @($frontend, $backend)) {
+        if ($process -and !$process.HasExited) { Stop-Process -InputObject $process -ErrorAction SilentlyContinue }
+    }
+    foreach ($key in $processVariables) { [Environment]::SetEnvironmentVariable($key, $original[$key], 'Process') }
+    Pop-Location
+}

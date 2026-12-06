@@ -22,8 +22,6 @@ export async function storageMode(signal: AbortSignal): Promise<StorageMode> {
     const response = await fetch("/api/health/ready", { signal });
     const status = await response.json();
     if (response.ok && status.database === "ready" && status.persistent_api_storage === "postgresql") return "persistent";
-    if (requested !== "persistent" && ["disabled", "ready"].includes(status.database) &&
-      status.persistent_api_storage === "disabled") return "temporary";
   } catch (error) {
     if (signal.aborted) throw error;
   }
