@@ -11,6 +11,7 @@ from pydantic import Field
 
 from .__main__ import build_example_report
 from .api_database import database_error, database_lifespan, database_readiness
+from .api_persistent import router as persistent_router
 from .db_runtime import DatabaseFailure
 from .drafts import RecordedLabel, ReportDraft
 from .models import Label, PathologyReport, RecordModel
@@ -27,6 +28,7 @@ DECIMAL_INPUT = re.compile(r"[+-]?(?:[0-9]{1,32}(?:\.[0-9]{0,32})?|\.[0-9]{1,32}
 app = FastAPI(title="PathoDesk local API", lifespan=database_lifespan)
 app.add_exception_handler(DatabaseFailure, database_error)
 app.add_api_route("/api/health/ready", database_readiness, methods=["GET"])
+app.include_router(persistent_router)
 library = load_templates()
 session = PatientSession()
 

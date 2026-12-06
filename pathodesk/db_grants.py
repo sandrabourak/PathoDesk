@@ -28,6 +28,7 @@ APPLICATION_COLUMN_UPDATES = {
     "report_version_authorizations": ("issued_at", "issued_by"),
     "deletion_requests": ("status", "processed_by", "processed_at", "decision_reason"),
 }
+APPLICATION_SEQUENCE_GRANTS = ("laboratory_patient_sequence",)
 PRIVILEGED_ROLE_NAMES = (
     "pg_read_all_data", "pg_write_all_data", "pg_read_server_files",
     "pg_write_server_files", "pg_execute_server_program", "pg_maintain",
@@ -61,6 +62,8 @@ def grant_database_access(
     expected = {*APPLICATION_TABLE_GRANTS["SELECT"], "alembic_version"}
     if not expected <= tables:
         raise ValueError("Upgrade the PathoDesk schema before applying grants")
+    if not set(APPLICATION_SEQUENCE_GRANTS) <= set(inspect(connection).get_sequence_names(schema=schema)):
+        raise ValueError("Upgrade the PathoDesk identifier sequence before applying grants")
     quote = connection.dialect.identifier_preparer.quote_identifier
     target = quote(schema)
 
@@ -72,6 +75,7 @@ def grant_database_access(
     principals = ", ".join(("PUBLIC", *(quote(role) for role in roles)))
     connection.exec_driver_sql(f"REVOKE ALL ON SCHEMA {target} FROM {principals}")
     connection.exec_driver_sql(f"REVOKE ALL ON ALL TABLES IN SCHEMA {target} FROM {principals}")
+    connection.exec_driver_sql(f"REVOKE ALL ON ALL SEQUENCES IN SCHEMA {target} FROM {principals}")
     connection.exec_driver_sql(f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {target} FROM {principals}")
     app = quote(application_role)
     connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {app}")
@@ -80,6 +84,7 @@ def grant_database_access(
     for table, columns in APPLICATION_COLUMN_UPDATES.items():
         column_list = ", ".join(quote(column) for column in columns)
         connection.exec_driver_sql(f"GRANT UPDATE ({column_list}) ON {qualified((table,))} TO {app}")
+    connection.exec_driver_sql(f"GRANT USAGE ON SEQUENCE {qualified(APPLICATION_SEQUENCE_GRANTS)} TO {app}")
     if maintenance_role:
         maintenance = quote(maintenance_role)
         connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {maintenance}")

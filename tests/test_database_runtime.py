@@ -71,6 +71,7 @@ with patch('sqlalchemy.create_engine', side_effect=AssertionError('unexpected en
                     "database": expected,
                     "database_connectivity": "not_checked",
                     "clinical_storage": "temporary_session",
+                    "persistent_api_storage": "disabled",
                 })
                 self.assertEqual(client.get("/api/specimen-names").status_code, 200)
 
@@ -97,11 +98,21 @@ with patch('sqlalchemy.create_engine', side_effect=AssertionError('unexpected en
             self.assertEqual((response.status_code, response.json()), (503, {
                 "database": "unavailable", "database_connectivity": "unconfirmed",
                 "clinical_storage": "temporary_session",
+                "persistent_api_storage": "disabled",
             }))
             self.assertEqual(client.get("/api/health/ready").json(), {
                 "database": "ready", "database_connectivity": "connected",
                 "clinical_storage": "temporary_session",
+                "persistent_api_storage": "disabled",
             })
+
+    def test_persistent_endpoint_does_not_fall_back_to_the_session_api(self):
+        with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "0"}), TestClient(
+            app, client=("127.0.0.1", 50000),
+        ) as client:
+            response = client.get("/api/persistent/patients")
+            self.assertEqual((response.status_code, response.json()), (503, {"detail": "Database operation unavailable."}))
+            self.assertEqual(client.get("/api/patients").status_code, 200)
 
     def test_request_sessions_are_independent_and_cleaned_up(self):
         sessions = []

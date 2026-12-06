@@ -8,7 +8,9 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 
 from .db_config import RuntimeDatabaseSettings, create_database_engine
-from .db_grants import APPLICATION_COLUMN_UPDATES, APPLICATION_TABLE_GRANTS, PRIVILEGED_ROLE_NAMES
+from .db_grants import (
+    APPLICATION_COLUMN_UPDATES, APPLICATION_SEQUENCE_GRANTS, APPLICATION_TABLE_GRANTS, PRIVILEGED_ROLE_NAMES,
+)
 from .db_integrity import integrity_triggers
 
 
@@ -170,7 +172,21 @@ def _privileges_match(session, schema: str) -> bool:
         expected_columns = {f"UPDATE:{column}" for column in APPLICATION_COLUMN_UPDATES.get(name, ())}
         if elevated or set(table_modes_found) != expected or set(column_modes_found) != expected_columns:
             return False
-    return set(APPLICATION_TABLE_GRANTS["SELECT"]) <= found
+    sequences = session.execute(text("""
+        SELECT c.relname, has_sequence_privilege(c.oid, 'USAGE'),
+               has_sequence_privilege(c.oid, 'SELECT') OR has_sequence_privilege(c.oid, 'UPDATE')
+               OR has_sequence_privilege(c.oid, 'USAGE WITH GRANT OPTION') OR pg_has_role(c.relowner, 'MEMBER')
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = :schema AND c.relkind = 'S'
+    """), {"schema": schema})
+    expected_sequences = set(APPLICATION_SEQUENCE_GRANTS)
+    granted_sequences = set()
+    for name, allowed, elevated in sequences:
+        if elevated:
+            return False
+        if allowed:
+            granted_sequences.add(name)
+    return set(APPLICATION_TABLE_GRANTS["SELECT"]) <= found and granted_sequences == expected_sequences
 
 
 def _triggers_match(session, schema: str) -> bool:

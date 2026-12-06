@@ -1,6 +1,6 @@
 # PathoDesk local PostgreSQL runtime
 
-Phase 7, Step 10 adds an opt-in synchronous SQLAlchemy runtime for FastAPI. Existing patient and report endpoints still use the temporary session repository in both modes. They do not persist clinical records to PostgreSQL. Database-enabled health checks and dependencies report configuration or connectivity failures directly.
+Phase 7, Step 10 adds an opt-in synchronous SQLAlchemy runtime for FastAPI. Existing patient and report endpoints still use the temporary session repository in both modes. The separate [Step 11 persistent clinical API](database-persistence.md) uses PostgreSQL. Database-enabled health checks and dependencies report configuration or connectivity failures directly.
 
 ## Provision the local development database
 
@@ -41,7 +41,7 @@ $env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
 $applicationSecret = Read-Host 'PathoDesk application-role password' -AsSecureString
 try {
     $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $applicationSecret).GetNetworkCredential().Password
-    python -m uvicorn pathodesk.api:app --host 127.0.0.1 --port 8000
+    python -m uvicorn pathodesk.api:app --host 127.0.0.1 --port 8000 --no-access-log
 } finally {
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     $applicationSecret.Dispose()
@@ -70,11 +70,11 @@ Restart the backend after changes to database grants, credentials or runtime con
 
 ## Readiness and error handling
 
-`GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 for `ready`. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`, and `clinical_storage` as `temporary_session` in every Step 10 mode. PostgreSQL readiness does not imply durable clinical records. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.
+`GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 for `ready`. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`. The original clinical routes still report `clinical_storage: temporary_session`. The separate `persistent_api_storage` field reports the Step 11 actor configuration as `postgresql` or `disabled`. The persistent routes validate readiness and actor access independently. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.
 
 Readiness performs catalog inspection in a read-only transaction. It compares all required effective table and column privileges with the same policy used to provision grants. It rejects unexpected privileges such as schema creation, unauthorized deletion, historical modification, truncation, trigger administration, grant options and migration tracking access. It checks every required integrity trigger for its table, target function, event, execution level, deferral and enabled state in normal application sessions. No extra grants are required.
 
-Readiness does not read the contents of `alembic_version`. Confirm that `alembic current` reports `0001_initial (head)` for Step 10 and check schema drift with `alembic check` under the migrator identity before enabling the application. Startup performs no migration. Readiness does not verify trigger function bodies, exact migration revisions or the entire server security configuration.
+Readiness does not read the contents of `alembic_version`. Confirm that `alembic current` reports `0002_lab_identifier_sequence (head)` and check schema drift with `alembic check` under the migrator identity before enabling the application. Startup performs no migration. Readiness does not verify trigger function bodies, exact migration revisions or the entire server security configuration.
 
 Database failures retain an internal category and SQLSTATE where available. Constraint failures map to a generic 409. Connectivity, authentication, timeout, serialization and deadlock failures return a generic 503. Unexpected transaction errors return a generic 500. Public responses must never include raw driver errors, SQL, credentials, or clinical values. Future services may retry an entire serializable or deadlocked transaction with bounded attempts after confirming it did not commit and that the operation is safe to retry. The foundation performs no automatic write retries.
 

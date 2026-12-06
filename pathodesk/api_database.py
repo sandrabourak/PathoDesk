@@ -1,6 +1,7 @@
 """FastAPI lifecycle, readiness and dependencies for the opt-in PostgreSQL layer."""
 
 from contextlib import asynccontextmanager
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -59,6 +60,7 @@ def database_readiness(request: Request) -> JSONResponse:
             "database": state,
             "database_connectivity": connectivity,
             "clinical_storage": "temporary_session",
+            "persistent_api_storage": "postgresql" if os.environ.get("PATHODESK_PERSISTENT_DEV_ACTOR_ID") else "disabled",
         },
     )
 
