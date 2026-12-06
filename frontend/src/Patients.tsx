@@ -3,7 +3,7 @@ import { api, ApiError, errorMessage, post, put } from "./api";
 import type { SerializedReportDraft } from "./draftSerialization";
 import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
 import { ErrorText, Field, Modal } from "./ui";
-import { patientRecord, persistentPath, persistentPatients } from "./persistence";
+import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
 
 const demographics = [
   ["street_address", "Street address"], ["address_line_2", "Additional address line"],
@@ -109,18 +109,19 @@ export function PatientSearch({ select, register, persistent = false }: {
   </section>;
 }
 
-export function PatientRecordView({ patient, reports, edit, create, open, back }: {
+export function PatientRecordView({ patient, reports, edit, create, open, back, loadMore, busy }: {
   patient: PatientRecord; reports: ReportSummary[]; edit: () => void; create: () => void;
   open: (id: string) => void; back: () => void;
+  loadMore?: () => void; busy?: boolean;
 }) {
   const detail = [[ "Patient identifier", patient.laboratory_identifier ], ["Date of birth", displayDate(patient.birth_date)],
     ["Sex (administrative)", patient.administrative_gender && administrativeSexLabels[patient.administrative_gender]],
     ...demographics.map(([key, label]) => [label, patient[key]]), ["Patient comments", patient.comments]];
   return <div className="form-stack">
     <section className="panel patient-panel" aria-label="Patient details">
-      <div className="workspace-actions"><button type="button" className="button secondary" onClick={back}>Back to patient search</button>
-        <button type="button" className="button secondary" onClick={edit}>Edit patient details</button>
-        <button type="button" className="button primary" onClick={create}>Create new report</button></div>
+      <div className="workspace-actions"><button type="button" className="button secondary" disabled={busy} onClick={back}>Back to patient search</button>
+        <button type="button" className="button secondary" disabled={busy} onClick={edit}>Edit patient details</button>
+        <button type="button" className="button primary" disabled={busy} onClick={create}>Create new report</button></div>
       <dl className="patient-details">{detail.map(([label, value]) => value && <div key={label}>
         <dt>{label}</dt><dd>{value}</dd></div>)}
         {patient.external_identifiers.map(item => <div key={JSON.stringify([item.system, item.value])}>
@@ -131,11 +132,12 @@ export function PatientRecordView({ patient, reports, edit, create, open, back }
       <h2>Pathology reports</h2>
       {reports.length === 0 && <p>No reports for this patient.</p>}
       <ul className="patient-results">{reports.map(report => <li key={report.id}>
-        <button type="button" className="button secondary" onClick={() => open(report.id)}>Open report {report.accession_number}</button>
+        <button type="button" className="button secondary" disabled={busy} onClick={() => open(report.id)}>Open report {report.accession_number}</button>
         <p>{displayDate(report.report_date ?? report.created_at)}
           {report.specimen_names.length > 0 && ` · ${report.specimen_names.join(", ")}`}
           {report.reporting_pathologist && ` · ${report.reporting_pathologist}`}</p>
       </li>)}</ul>
+      {loadMore && <button className="button secondary" disabled={busy} onClick={loadMore}>Load more reports</button>}
     </section>
   </div>;
 }
@@ -150,6 +152,10 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
   const [error, setError] = useState("");
   const [matches, setMatches] = useState<PatientSummary[]>([]);
   const [registeredId, setRegisteredId] = useState<string>();
+  const [recovery, setRecovery] = useState<"registration" | "revision">();
+  const [latest, setLatest] = useState(patient);
+  const [review, setReview] = useState<{ record?: PatientRecord; matches?: PatientRecord[] }>();
+  const [attempt, setAttempt] = useState<URLSearchParams>();
   const requestId = useRef(crypto.randomUUID());
   const submitting = useRef(false);
 
@@ -161,6 +167,10 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
   }
 
   function cancel() {
+    if (recovery === "registration") {
+      setError("Retrieve and review the current patient records before leaving registration.");
+      return;
+    }
     if (!pending && (!dirty || window.confirm("Discard unsaved patient details?"))) close();
   }
 
@@ -173,7 +183,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || recovery) return;
     const values = Object.fromEntries(new FormData(event.currentTarget));
     const confirming = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "distinct";
     const payload = {
@@ -202,7 +212,27 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
         setRegisteredId(detail.patient_id);
         setError("This identifier already belongs to a registered patient.");
       }
-      else setError(errorMessage(cause));
+      else if (persistent && !patient && uncertainWrite(cause)) {
+        const query = new URLSearchParams();
+        const identifier = identifiers[0];
+        if (identifier) {
+          query.set("identifier", identifier.value);
+          query.set("namespace", identifier.system);
+          query.set("exact", "true");
+        } else {
+          for (const [field, parameter] of [["first_name", "given"], ["last_name", "family"], ["birth_date", "birth_date"]]) {
+            if (values[field]) query.set(parameter, String(values[field]));
+          }
+        }
+        setAttempt(query);
+        setRecovery("registration");
+        setReview(undefined);
+        setError("Registration may already have succeeded. Check the current patient records before another attempt.");
+      } else if (persistent && detail?.code === "stale_patient_revision") {
+        setRecovery("revision");
+        setReview(undefined);
+        setError("Another session changed this patient record. Your corrections are still in this form.");
+      } else setError(errorMessage(cause));
     } finally {
       submitting.current = false;
       setPending(false);
@@ -221,12 +251,41 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
       const body = { ...details, demographic_exceptions };
       if (!patient) return patientRecord(await post<Parameters<typeof patientRecord>[0]>(persistentPath("/patients"),
         { ...body, external_identifiers }));
+      if (latest && latest !== patient) {
+        for (const key of ["first_name", "middle_names", "last_name", "birth_date", "administrative_gender",
+          "comments", ...demographics.map(([name]) => name)] as const) {
+          if (String(values[key] ?? "") === (patient[key] ?? "")) details[key] = latest[key] || null;
+        }
+        for (const key of ["first_name", "last_name", "birth_date"] as const) {
+          if (String(values[key] ?? "") !== (patient[key] ?? "") ||
+            String(values[`reason_${key}`] ?? "") !== (patient.demographic_exceptions?.[key] ?? "")) continue;
+          delete demographic_exceptions[key];
+          const reason = latest.demographic_exceptions?.[key];
+          if (reason) demographic_exceptions[key] = reason;
+        }
+        Object.assign(body, details);
+      }
       return patientRecord(await api<Parameters<typeof patientRecord>[0]>(persistentPath(`/patients/${patient.id}`), {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...body, revision: patient.revision,
-          add_identifiers: external_identifiers.filter(item => !patient.external_identifiers.some(existing =>
+        body: JSON.stringify({ ...body, revision: latest?.revision,
+          add_identifiers: external_identifiers.filter(item => !latest?.external_identifiers.some(existing =>
             existing.system === item.system && existing.value === item.value)) }),
       }));
+    }
+  }
+
+  async function retrieveReview() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setPending(true);
+    try {
+      if (patient) setReview({ record: await persistentPatient(patient.id) });
+      else if (attempt) setReview({ matches: await persistentPatients(attempt, new AbortController().signal) });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      submitting.current = false;
+      setPending(false);
     }
   }
 
@@ -282,6 +341,29 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
         </details>
         <Field label="Patient comments"><textarea name="comments" disabled={pending} rows={3} defaultValue={patient?.comments ?? ""} /></Field>
         <ErrorText message={error} />
+        {recovery && <section className="form-stack" aria-label="Review current patient records">
+          <button type="button" className="button secondary" disabled={pending} onClick={() => void retrieveReview()}>
+            Retrieve current patient records
+          </button>
+          {review?.matches && (review.matches.length
+            ? <PatientMatchesList patients={review.matches.map(summary)} select={select} disabled={pending} />
+            : <p>No matching patient was found using the submitted details.</p>)}
+          {review?.record && latest && <dl className="patient-details">
+            {([["first_name", "First name"], ["middle_names", "Middle names"], ["last_name", "Last name"],
+              ["birth_date", "Date of birth"], ["administrative_gender", "Sex"], ...demographics,
+              ["comments", "Patient comments"]] as const).filter(([key]) => latest[key] !== review.record?.[key])
+              .map(([key, label]) => <div key={key}><dt>{label}</dt>
+                <dd>Previously {latest[key] || "blank"} · Current {review.record?.[key] || "blank"}</dd></div>)}
+            {review.record.external_identifiers.map(item => <div key={JSON.stringify(item)}>
+              <dt>{item.system}</dt><dd>{item.value}</dd></div>)}
+          </dl>}
+          {review && <button type="button" className="button secondary" disabled={pending} onClick={() => {
+            if (review.record) setLatest(review.record);
+            setRecovery(undefined);
+            setReview(undefined);
+            setError("");
+          }}>{review.record ? "Keep my corrections after review" : "I reviewed the results and need another registration attempt"}</button>}
+        </section>}
         {registeredId && <button type="button" className="button secondary" onClick={() => select(registeredId)}>
           Open existing patient record
         </button>}
@@ -292,7 +374,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false 
       </div>
       <footer className="modal-footer">
         <button type="button" className="button secondary" onClick={cancel} disabled={pending}>Cancel</button>
-        <button className="button primary" disabled={pending}>{patient ? "Save patient details" : "Register patient"}</button>
+        <button className="button primary" disabled={pending || Boolean(recovery)}>{patient ? "Save patient details" : "Register patient"}</button>
         {matches.length > 0 && <button className="button secondary" value="distinct" disabled={pending}>
           Confirm this is a different person
         </button>}

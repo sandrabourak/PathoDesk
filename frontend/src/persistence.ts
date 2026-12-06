@@ -49,11 +49,19 @@ export async function persistentPatient(id: string) {
   return patientRecord(await api<PersistentPatient>(persistentPath(`/patients/${id}`)));
 }
 
-export async function patientCases(id: string): Promise<ReportSummary[]> {
-  const cases = await api<PersistentCase[]>(persistentPath(`/patients/${id}/cases`));
+export const casePageSize = 25;
+
+export async function patientCases(id: string, offset = 0): Promise<ReportSummary[]> {
+  const query = offset ? `?limit=${casePageSize}&offset=${offset}` : "";
+  const cases = await api<PersistentCase[]>(persistentPath(`/patients/${id}/cases${query}`));
   return cases.map(item => ({ id: item.report_id, accession_number: item.accession_number,
     report_date: null, created_at: item.created_at, reporting_pathologist: "",
     specimen_names: item.specimens.map(specimen => specimen.specimen_name) }));
+}
+
+export function uncertainWrite(cause: unknown) {
+  return cause instanceof ApiError ? cause.status >= 500
+    : cause instanceof Error && cause.message.startsWith("Could not reach");
 }
 
 export const acquireLease = (id: string) => post<Lease>(`${reportPath(id)}/lease`, {});

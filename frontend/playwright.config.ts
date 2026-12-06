@@ -15,7 +15,7 @@ export default defineConfig({
     channel: process.env.PATHODESK_BROWSER ?? "msedge",
     viewport: { width: 1440, height: 900 },
   },
-  webServer: [
+  webServer: process.env.PATHODESK_PLAYWRIGHT_EXTERNAL_SERVERS === "1" ? undefined : [
     ...liveApi ? [] : [{ command: `"${python}" -m uvicorn pathodesk.api:app --host 127.0.0.1 --port ${apiPort}`, cwd: "..",
       url: `http://127.0.0.1:${apiPort}/api/templates` }],
     { command: "npm run dev -- --bypass-lock", url: baseURL,

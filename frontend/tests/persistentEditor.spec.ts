@@ -23,19 +23,29 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   const leaseId = "10000000-0000-4000-8000-000000000004";
   const person = { id: patient, first_name: "Synthetic", last_name: "Persistence", birth_date: "1980-05-12",
     identifiers: [{ system: "urn:pathodesk:lab", value: "LAB-000000000001-3" }], revision: 1 };
+  const specimens = ["A", "B"].map((identifier, index) => ({
+    id: `10000000-0000-4000-8000-00000000001${index}`, identifier, specimen_name: `Synthetic specimen ${identifier}`,
+    collection_date: null, fixative_preservation: null, template_specimen_name: null, specimen_type: null,
+    anatomical_source: null, expanded_findings: [], sections: { gross_description: `Gross findings ${identifier}` },
+  }));
   const registeredCase = { id: caseId, report_id: report, date_received: "2026-01-03",
-    accession_number: "SYN-2026-01", specimens: [], created_at: "2026-01-03T11:00:00Z",
+    accession_number: "SYN-2026-01", specimens, created_at: "2026-01-03T11:00:00Z",
     modified_at: "2026-01-03T11:00:00.123456Z" };
   let saved = {
     revision: 1, templates: {},
     draft: { id: report, patient: { id: patient, given_names: "Synthetic", family_name: "Persistence",
       birth_date: "1980-05-12", identifiers: person.identifiers, administrative_gender: null },
-    case: { ...registeredCase, requesting_service: null, requesting_physician: null },
+    case: { ...registeredCase, specimens, requesting_service: null, requesting_physician: null },
     reporting_pathologist: "", pathologist_title: null, report_date: null, signature: null, finalized_at: null,
-    sections: { diagnosis: "", clinical_information: "", comments: "" },
-    diagnosis_review_required: false, template_contributions: [], is_example: false },
+    sections: { diagnosis: "Synthetic diagnosis for review.", clinical_information: "", comments: "" },
+    diagnosis_review_required: true, template_contributions: [], is_example: false },
   };
   let stale = false;
+  let unavailable = false;
+  let specimenAttempts = 0;
+  let leaseRenewals = 0;
+  let failRenewal = false;
+  let caseTimestamp = registeredCase.modified_at;
   let released = 0;
   const temporary: string[] = [];
   page.on("request", request => {
@@ -51,32 +61,85 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
     if (path === "/patients") return route.fulfill({ json: [person] });
     if (path === `/patients/${patient}`) return route.fulfill({ json: person });
     if (path === `/patients/${patient}/cases`) return route.fulfill({ json: [registeredCase] });
-    if (path === `/cases/${caseId}`) return route.fulfill({ json: registeredCase });
+    if (path === `/cases/${caseId}`) {
+      if (method === "PUT") {
+        expect(route.request().postDataJSON().expected_modified_at).toBe("2026-01-03T11:00:00.123456Z");
+        return route.fulfill({ status: 409, json: { detail: { code: "stale_case_metadata" } } });
+      }
+      return route.fulfill({ json: { ...registeredCase, modified_at: caseTimestamp } });
+    }
+    if (path === `/cases/${caseId}/specimens` && method === "POST") {
+      specimenAttempts++;
+      return route.abort("connectionreset");
+    }
+    if (path === `/cases/${caseId}/specimens/${specimens[0].id}` && method === "PUT")
+      return route.fulfill({ status: 409, json: { detail: { code: "stale_draft_revision" } } });
+    if (path.endsWith("/diagnosis-review/acknowledge") && method === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ revision: saved.revision, lease_id: leaseId });
+      saved = { ...saved, revision: saved.revision + 1, draft: { ...saved.draft, diagnosis_review_required: false } };
+      return route.fulfill({ json: saved });
+    }
     if (path === `/reports/${report}`) return route.fulfill({ json: { case_id: caseId } });
     if (path.endsWith("/lease")) {
+      if (method === "PUT") {
+        leaseRenewals++;
+        if (failRenewal) return route.abort("connectionreset");
+      }
       if (method === "DELETE") {
         expect(route.request().postDataJSON()).toEqual({ lease_id: leaseId });
         released++;
         return route.fulfill({ status: 204 });
       }
-      return route.fulfill({ json: { lease_id: leaseId, expires_at: new Date(Date.now() + 300000).toISOString() } });
+      return route.fulfill({ json: { lease_id: leaseId, expires_at: new Date(Date.now() + 3600000).toISOString() } });
     }
     if (path.endsWith("/draft") && method === "GET") return route.fulfill({ json: saved });
     if (path.endsWith("/draft") && method === "PUT") {
       const submitted = route.request().postDataJSON();
       expect(submitted.revision).toBe(saved.revision);
       expect(submitted.lease_id).toBe(leaseId);
+      if (unavailable) return route.abort("connectionreset");
       if (stale) return route.fulfill({ status: 409, json: { detail: { code: "stale_draft_revision" } } });
       saved = { ...saved, draft: submitted.draft, revision: saved.revision + 1 };
       return route.fulfill({ json: saved });
     }
     return route.fulfill({ status: 404 });
   });
+  await page.clock.install();
   await page.goto("/");
   await expect(page.getByText("PostgreSQL storage.")).toBeVisible();
   await page.getByRole("button", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Persistence" }).click();
   await page.getByRole("button", { name: "Open report SYN-2026-01" }).click();
+  await page.getByRole("button", { name: "Acknowledge Diagnosis review" }).click();
+  await expect(page.getByText("Shared across the report", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Correct specimen details" }).click();
+  let specimenCorrection = page.getByRole("dialog");
+  await specimenCorrection.getByLabel("Fixative / preservation").fill("Pending specimen correction");
+  await specimenCorrection.getByRole("button", { name: "Save correction" }).click();
+  await specimenCorrection.getByRole("button", { name: "Retrieve current case and draft" }).click();
+  await specimenCorrection.getByRole("button", { name: "I reviewed the current details" }).click();
+  await expect(specimenCorrection.getByLabel("Fixative / preservation")).toHaveValue("Pending specimen correction");
+  await specimenCorrection.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  let correction = page.getByRole("dialog");
+  await correction.getByLabel("Requesting service").fill("Pending correction");
+  await correction.getByRole("button", { name: "Save correction" }).click();
+  await correction.getByRole("button", { name: "Retrieve current case and draft" }).click();
+  await correction.getByRole("button", { name: "I reviewed the current details" }).click();
+  await expect(correction.getByLabel("Requesting service")).toHaveValue("Pending correction");
+  await correction.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Add specimen", exact: true }).click();
+  await page.getByRole("button", { name: "Register specimen now" }).click();
+  correction = page.getByRole("dialog");
+  await correction.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic direct specimen");
+  await correction.getByRole("button", { name: "Register specimen", exact: true }).click();
+  await expect(correction.getByText(/may already have succeeded/)).toBeVisible();
+  await expect(correction.getByRole("button", { name: "Register specimen", exact: true })).toBeDisabled();
+  await correction.getByRole("button", { name: "Retrieve current case and draft" }).click();
+  await correction.getByRole("button", { name: "I reviewed the current details" }).click();
+  await expect(correction.getByRole("combobox", { name: "Specimen name" })).toHaveValue("Synthetic direct specimen");
+  await correction.getByRole("button", { name: "Cancel" }).click();
+  expect(specimenAttempts).toBe(1);
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic saved content.");
   await page.getByRole("button", { name: "Save draft" }).click();
@@ -87,11 +150,135 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: "Open report SYN-2026-01" }).click();
   await expect(comments).toHaveValue("Synthetic saved content.");
   await comments.fill("Synthetic unsaved content.");
+  unavailable = true;
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Could not reach the local PathoDesk API.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Draft saved to PostgreSQL.")).toHaveCount(0);
+  await expect(comments).toHaveValue("Synthetic unsaved content.");
+  unavailable = false;
   stale = true;
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
   await expect(comments).toHaveValue("Synthetic unsaved content.");
   await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(comments).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Add specimen", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: /Synthetic specimen B/ }).click();
+  const gross = page.getByLabel("Gross description", { exact: true });
+  await expect(gross).toHaveValue("Gross findings B");
+  await gross.selectText();
+  expect(await gross.evaluate(element => (element as HTMLTextAreaElement).selectionEnd)).toBe("Gross findings B".length);
+  await expect(page.getByRole("button", { name: "Open templates for Gross description" })).toBeDisabled();
   expect(saved.draft.sections.comments).toBe("Synthetic saved content.");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Reopen saved draft" }).click();
+  await expect(comments).toHaveValue("Synthetic saved content.");
+  await page.clock.fastForward(121_000);
+  await expect.poll(() => leaseRenewals).toBe(1);
+  await comments.fill("Synthetic unsaved after renewal.");
+  failRenewal = true;
+  await page.clock.fastForward(121_000);
+  await expect(page.getByText(/Editing access was lost/)).toBeVisible();
+  await expect(comments).toHaveValue("Synthetic unsaved after renewal.");
+  caseTimestamp = "2026-01-03T11:00:00.123457Z";
+  await page.getByRole("button", { name: "Retry editing" }).click();
+  await expect(page.getByText(/The saved draft has changed/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
   expect(temporary).toEqual([]);
+});
+
+test("patient registration uncertainty and demographic conflicts require explicit review", async ({ page }) => {
+  const id = "10000000-0000-4000-8000-000000000011";
+  const person = { id, first_name: "Synthetic", last_name: "Review", birth_date: "1980-05-12",
+    telephone: "000-111", identifiers: [], revision: 1 };
+  let registrations = 0;
+  let corrections = 0;
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", async route => {
+    const url = new URL(route.request().url());
+    const method = route.request().method();
+    if (url.pathname.endsWith("/cases")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith(`/patients/${id}`)) {
+      if (method === "PATCH") {
+        corrections++;
+        if (corrections === 1) return route.fulfill({ status: 409, json: { detail: { code: "stale_patient_revision" } } });
+        expect(route.request().postDataJSON()).toMatchObject({ revision: 2, middle_names: "Pending", telephone: "000-222" });
+      }
+      return route.fulfill({ json: corrections ? { ...person, telephone: "000-222", revision: 2 } : person });
+    }
+    if (method === "POST") {
+      registrations++;
+      return route.abort("connectionreset");
+    }
+    return route.fulfill({ json: registrations ? [person] : [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  let form = page.getByRole("dialog");
+  await form.getByLabel("First name", { exact: true }).fill("Synthetic");
+  await form.getByLabel("Last name", { exact: true }).fill("Review");
+  await form.getByLabel("Date of birth", { exact: true }).fill("1980-05-12");
+  await form.getByRole("button", { name: "Register patient", exact: true }).click();
+  await expect(form.getByText(/Registration may already have succeeded/)).toBeVisible();
+  await expect(form.getByRole("button", { name: "Register patient", exact: true })).toBeDisabled();
+  await expect(form.getByLabel("Last name", { exact: true })).toHaveValue("Review");
+  await form.getByRole("button", { name: "Retrieve current patient records" }).click();
+  await form.getByRole("button", { name: "Synthetic Review" }).click();
+  expect(registrations).toBe(1);
+  await page.getByRole("button", { name: "Edit patient details" }).click();
+  form = page.getByRole("dialog");
+  await form.getByLabel("Middle names").fill("Pending");
+  await form.getByRole("button", { name: "Save patient details" }).click();
+  await form.getByRole("button", { name: "Retrieve current patient records" }).click();
+  await expect(form.getByText("Previously 000-111 · Current 000-222")).toBeVisible();
+  await expect(form.getByLabel("Middle names")).toHaveValue("Pending");
+  await form.getByRole("button", { name: "Keep my corrections after review" }).click();
+  await form.getByRole("button", { name: "Save patient details" }).click();
+  await expect(form).toBeHidden();
+  expect(corrections).toBe(2);
+});
+
+test("patient case pages and uncertain case registration remain reviewable", async ({ page }) => {
+  const person = { id: "10000000-0000-4000-8000-000000000022", first_name: "Synthetic", last_name: "Cases",
+    birth_date: "1980-05-12", identifiers: [], revision: 1 };
+  const cases = Array.from({ length: 26 }, (_, index) => ({
+    report_id: `report-${index + 1}`, accession_number: `SYN-C${index + 1}`, specimens: [], created_at: "2026-01-03T11:00:00Z",
+  }));
+  let submissions = 0;
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/organizations")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith("/cases")) {
+      if (route.request().method() === "POST") {
+        submissions++;
+        return route.abort("connectionreset");
+      }
+      const start = Number(url.searchParams.get("offset") || 0);
+      return route.fulfill({ json: cases.slice(start, start + 25) });
+    }
+    return route.fulfill({ json: url.pathname.endsWith("/patients") ? [person] : person });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("button", { name: "Synthetic Cases" }).click();
+  await page.getByRole("button", { name: "Load more reports" }).click();
+  await expect(page.getByRole("button", { name: "Open report SYN-C26", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open report SYN-C1", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Create new report", exact: true }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Date received").fill("2025-01-02");
+  await form.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(form.getByText(/may already have succeeded/)).toBeVisible();
+  await form.getByRole("button", { name: "Review registered cases" }).click();
+  await expect(form.getByRole("button", { name: "Open report SYN-C1", exact: true })).toBeVisible();
+  await expect(form.getByLabel("Date received")).toHaveValue("2025-01-02");
+  await expect(form.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
+  expect(submissions).toBe(1);
 });

@@ -3,7 +3,7 @@ import { registerPatient } from "./patientWorkflow";
 
 test.skip(!process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API, "Requires a migrated disposable PostgreSQL browser fixture");
 
-test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page }) => {
+test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page, browser }) => {
   const suffix = Date.now();
   await page.goto("/?storage=persistent");
   await expect(page.getByText("PostgreSQL storage.")).toBeVisible();
@@ -37,6 +37,20 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Reporting pathologist").fill("Synthetic Pathologist");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  const secondSession = await browser.newContext();
+  try {
+    const reader = await secondSession.newPage();
+    await reader.goto(new URL("/?storage=persistent", page.url()).href);
+    await expect(reader.getByText("PostgreSQL storage.")).toBeVisible();
+    await reader.getByRole("button", { name: "Patients" }).click();
+    await reader.getByRole("button", { name: `Synthetic Browser ${suffix}`, exact: true }).click();
+    await reader.getByRole("button", { name: `Open report ${accession}` }).click();
+    await expect(reader.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
+    await expect(reader.getByLabel("Microscopic description", { exact: true })).toHaveAttribute("readonly", "");
+    await expect(reader.getByRole("button", { name: "Save draft", exact: true })).toBeDisabled();
+  } finally {
+    await secondSession.close();
+  }
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview.getByText("Synthetic fragment 🧪.")).toBeVisible();
@@ -45,6 +59,14 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByRole("button", { name: "Open patient record" }).click();
   await page.getByRole("button", { name: `Open report ${accession}` }).click();
   await expect(page.getByLabel("Microscopic description", { exact: true })).toHaveValue("Synthetic fragment 🧪.");
+  const unavailableArchive = "**/api/persistent/reports/*/draft/contributions/*/template";
+  await page.route(unavailableArchive, route => route.fulfill({ status: 409, json: { detail: { code: "template_unavailable" } } }));
+  await gross.click();
+  await expect(template.getByText(/original template version.*unavailable/i)).toBeVisible();
+  await expect(template.getByRole("button", { name: "Update template" })).toBeDisabled();
+  await template.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByLabel("Gross description", { exact: true })).not.toHaveValue("");
+  await page.unroute(unavailableArchive);
   const archived = page.waitForResponse(response => response.url().includes("/draft/contributions/") &&
     response.url().endsWith("/template/generate") && response.ok());
   await gross.click();

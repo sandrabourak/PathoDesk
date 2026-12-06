@@ -9,7 +9,7 @@ const fixture: SerializedReportDraft = JSON.parse(
 
 async function mountDraft(page: Page, saved: SerializedReportDraft) {
   // Mount the normal editor with the validated draft, without adding a Load workflow.
-  await page.route("**/src/main.tsx", async route => {
+  await page.route(url => url.pathname === "/src/main.tsx", async route => {
     const module = await route.fetch();
     const code = await module.text();
     const mounted = code.replace(/(\(App,\s*)\{\}/, "$1{initialDraft: restoredDraft}");
