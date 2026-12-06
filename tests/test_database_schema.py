@@ -732,7 +732,9 @@ class PostgreSQLSchemaTests(TestCase):
             leases, conflicts = race(lambda session, _: clinical_drafts.acquire_lease(session, report_id, actor))
             self.assertEqual(conflicts, ["editing_lease_held"])
             lease = leases[0]["lease_id"]
-            specimen_response = client.post(f"/api/persistent/cases/{case['id']}/specimens", json={"specimen_name": "Synthetic"})
+            specimen_response = client.post(f"/api/persistent/cases/{case['id']}/specimens", json={
+                "specimen_name": "Synthetic", "lease_id": str(lease),
+            })
             self.assertEqual(specimen_response.status_code, 201, specimen_response.text)
             specimen = specimen_response.json()
             opened = client.post(report_path + "/draft", json={"lease_id": str(lease)}).json()
@@ -787,6 +789,205 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual(history["version"]["patient_snapshot"], {"name": "Historical identity"})
             self.assertEqual(history["specimen_findings"][0]["specimen_name"], "Historical specimen")
             self.assertEqual(history["authorization"]["issued_by"], str(actor))
+
+    def test_persistent_case_token_and_specimen_registration_coordinate_with_editor(self):
+        with self.persistent_environment() as (owner, _), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            patient = client.post("/api/persistent/patients", json={
+                "first_name": "Synthetic", "last_name": "Coordination", "birth_date": "1980-01-01",
+            }).json()
+            case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={
+                "date_received": "2025-01-02", "requesting_service": "Original service",
+            }).json()
+            case_path = f"/api/persistent/cases/{case['id']}"
+            report_path = f"/api/persistent/reports/{case['report_id']}"
+            specimens_path = case_path + "/specimens"
+            original = {"date_received": "2025-01-02", "expected_modified_at": case["modified_at"]}
+            barrier = Barrier(2, timeout=15)
+
+            def correct(value):
+                barrier.wait()
+                return client.put(case_path, json={**original, "requesting_service": value})
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(correct, ("First correction", "Second correction")))
+            self.assertCountEqual([response.status_code for response in responses], [200, 409])
+            accepted = next(response for response in responses if response.status_code == 200).json()
+            denied = next(response for response in responses if response.status_code == 409).json()
+            self.assertEqual(denied["detail"], {
+                "code": "stale_case_metadata", "modified_at": accepted["modified_at"],
+            })
+            self.assertEqual(client.get(case_path).json()["requesting_service"], accepted["requesting_service"])
+
+            outside = client.post(specimens_path, json={"specimen_name": "First specimen"})
+            self.assertEqual(outside.status_code, 201, outside.text)
+            self.assertTrue(outside.json()["identifier"].endswith("-A"))
+            self.assertIsNone(outside.json()["draft_revision"])
+            token = {"lease_id": client.post(report_path + "/lease").json()["lease_id"]}
+            bypass = client.post(specimens_path, json={"specimen_name": "Denied specimen"})
+            self.assertEqual(bypass.json()["detail"]["code"], "invalid_or_expired_lease")
+            corrected_metadata = {**original, "expected_modified_at": accepted["modified_at"], "requesting_service": "Retained service"}
+            self.assertEqual(client.put(case_path, json=corrected_metadata).json()["detail"]["code"], "invalid_or_expired_lease")
+            before_draft = client.post(specimens_path, json={"specimen_name": "Second specimen", **token})
+            self.assertEqual(before_draft.status_code, 201, before_draft.text)
+            self.assertTrue(before_draft.json()["identifier"].endswith("-B"))
+            working = client.post(report_path + "/draft", json=token).json()
+            working["draft"]["sections"]["clinical_information"] = "  Saved clinical text\n"
+            saved = client.put(report_path + "/draft", json={
+                **token, "revision": working["revision"], "draft": working["draft"],
+            }).json()
+            for context in ({}, {"lease_id": str(uuid4()), "draft_revision": saved["revision"]},
+                            {**token, "draft_revision": working["revision"]}):
+                with self.subTest(context=context):
+                    self.assertEqual(client.post(specimens_path, json={"specimen_name": "Denied", **context}).status_code, 409)
+                    self.assertEqual(client.put(case_path, json={**corrected_metadata, **context}).status_code, 409)
+            with owner() as connection:
+                self.assertEqual(connection.scalar(select(Base.metadata.tables["cases"].c.last_specimen_sequence)), 2)
+
+            case_response = client.put(case_path, json={
+                **corrected_metadata, **token, "draft_revision": saved["revision"],
+            })
+            self.assertEqual(case_response.status_code, 200, case_response.text)
+            self.assertEqual(case_response.json()["draft_revision"], saved["revision"] + 1)
+            self.assertEqual(client.put(report_path + "/draft", json={
+                **token, "revision": saved["revision"], "draft": saved["draft"],
+            }).json()["detail"]["code"], "stale_draft_revision")
+            added = client.post(specimens_path, json={
+                "specimen_name": "Third specimen", **token, "draft_revision": case_response.json()["draft_revision"],
+            })
+            self.assertEqual(added.status_code, 201, added.text)
+            self.assertTrue(added.json()["identifier"].endswith("-C"))
+            opened = client.get(report_path + "/draft").json()
+            self.assertEqual(opened["revision"], added.json()["draft_revision"])
+            self.assertEqual(opened["draft"]["sections"]["clinical_information"], "  Saved clinical text\n")
+            self.assertEqual(opened["draft"]["case"]["requesting_service"], "Retained service")
+            self.assertEqual(len(opened["draft"]["case"]["specimens"]), 3)
+            self.assertEqual(opened["draft"]["case"]["accession_number"], case["accession_number"])
+            self.assertEqual(opened["draft"]["patient"]["id"], patient["id"])
+
+    def test_persistent_reset_requires_explicit_diagnosis_review_acknowledgment(self):
+        with self.persistent_environment(), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            patient = client.post("/api/persistent/patients", json={
+                "first_name": "Synthetic", "last_name": "Reset", "birth_date": "1980-01-01",
+            }).json()
+            case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={"date_received": "2025-01-02"}).json()
+            specimen_path = f"/api/persistent/cases/{case['id']}/specimens"
+            first = client.post(specimen_path, json={"specimen_name": "Reset specimen"}).json()
+            client.post(specimen_path, json={"specimen_name": "Unrelated specimen"}).raise_for_status()
+            report = f"/api/persistent/reports/{case['report_id']}"
+            token = {"lease_id": client.post(report + "/lease").json()["lease_id"]}
+            working = client.post(report + "/draft", json=token).json()
+            payload = working["draft"]
+            first_draft, second_draft = payload["case"]["specimens"]
+            first_draft["sections"]["microscopic_description"] = "Supporting synthetic finding"
+            first_draft["expanded_findings"] = ["immunohistochemistry"]
+            second_draft["sections"]["gross_description"] = "Unrelated finding"
+            payload["sections"]["diagnosis"] = "😀 Diagnosis\n"
+            contribution = {
+                "id": str(uuid4()), "report_id": case["report_id"], "template_id": "unavailable_synthetic",
+                "template_version": "1", "section": "diagnosis", "owner": {"scope": "report"},
+                "context": {"specimen_id": first["id"], "specimen_identifier": first["identifier"],
+                            "catalog_name": "Reset specimen", "specimen_type": None, "anatomical_source": None},
+                "optional": [], "inputs": {}, "mode": "narrative", "generated_text": "😀",
+                "inserted_text": "😀", "location": {"kind": "intact", "start": 0, "end": 2},
+            }
+            payload["template_contributions"] = [contribution]
+
+            def save(revision, draft):
+                response = client.put(report + "/draft", json={**token, "revision": revision, "draft": draft})
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()
+
+            saved = save(working["revision"], payload)
+            first_draft["sections"]["microscopic_description"] = ""
+            self.assertFalse(payload["diagnosis_review_required"])
+            ordinary_save = save(saved["revision"], payload)
+            self.assertTrue(ordinary_save["draft"]["diagnosis_review_required"])
+            still_required = save(ordinary_save["revision"], payload)
+            self.assertTrue(still_required["draft"]["diagnosis_review_required"])
+            acknowledged = client.post(report + "/draft/diagnosis-review/acknowledge", json={
+                **token, "revision": still_required["revision"],
+            })
+            self.assertEqual(acknowledged.status_code, 200, acknowledged.text)
+            self.assertFalse(acknowledged.json()["draft"]["diagnosis_review_required"])
+            first_draft["sections"]["microscopic_description"] = "Restored finding"
+            restored = save(acknowledged.json()["revision"], payload)
+            reset = client.post(report + f"/draft/specimens/{first['id']}/reset", json={
+                **token, "revision": restored["revision"],
+            })
+            self.assertEqual(reset.status_code, 200, reset.text)
+            result = reset.json()
+            draft = result["draft"]
+            self.assertTrue(draft["diagnosis_review_required"])
+            self.assertEqual(draft["sections"]["diagnosis"], "😀 Diagnosis\n")
+            self.assertEqual(draft["template_contributions"], [contribution])
+            self.assertEqual(draft["case"]["specimens"][0]["id"], first["id"])
+            self.assertEqual(draft["case"]["specimens"][0]["identifier"], first["identifier"])
+            self.assertEqual(draft["case"]["specimens"][0]["specimen_name"], first["specimen_name"])
+            self.assertEqual(draft["case"]["specimens"][0]["expanded_findings"], [])
+            self.assertEqual(draft["case"]["specimens"][1], second_draft)
+            self.assertEqual(client.get(report + "/versions").json(), [])
+            draft["sections"]["diagnosis"] = ""
+            draft["template_contributions"][0]["location"] = {"kind": "deleted"}
+            self.assertFalse(save(result["revision"], draft)["draft"]["diagnosis_review_required"])
+
+    def test_persistent_chronology_reason_and_historical_case_snapshot_are_preserved(self):
+        with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            demographic_reason = "Synthetic identity incomplete"
+            patient = client.post("/api/persistent/patients", json={
+                "last_name": "Synthetic", "birth_date": "2000-01-01",
+                "demographic_exceptions": {"first_name": demographic_reason},
+            }).json()
+            case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={
+                "date_received": "2000-01-02", "requesting_service": "Historical service",
+            }).json()
+            case_path = f"/api/persistent/cases/{case['id']}"
+            report = f"/api/persistent/reports/{case['report_id']}"
+            specimen = {"specimen_name": "Synthetic prenatal specimen", "collection_date": "1999-12-29"}
+            self.assertEqual(client.post(case_path + "/specimens", json=specimen).status_code, 422)
+            response = client.post(case_path + "/specimens", json={**specimen, "prenatal_reason": "  Documented exception A  "})
+            self.assertEqual(response.status_code, 201, response.text)
+            first = response.json()
+            self.assertTrue(first["identifier"].endswith("-A"))
+            token = {"lease_id": client.post(report + "/lease").json()["lease_id"]}
+            draft = client.post(report + "/draft", json=token).json()
+            changed = client.put(case_path + f"/specimens/{first['id']}", json={
+                **specimen, **token, "revision": draft["revision"], "collection_date": "1999-12-30",
+                "prenatal_reason": "Documented exception B",
+            })
+            self.assertEqual(changed.status_code, 200, changed.text)
+            exceptions = client.get(f"/api/persistent/specimens/{first['id']}/chronology-exceptions").json()
+            self.assertEqual([(item["operation"], item["reason"], item["actor_id"]) for item in exceptions], [
+                ("specimen.correct", "Documented exception B", str(actor)),
+                ("specimen.register", "  Documented exception A  ", str(actor)),
+            ])
+            self.assertTrue(all(item["occurred_at"] and item["kind"] == "prenatal_collection" for item in exceptions))
+            version = uuid4()
+            now = datetime.now(timezone.utc)
+            tables = Base.metadata.tables
+            with owner() as connection:
+                event = tables["audit_events"]
+                self.assertEqual(connection.scalar(select(event.c.details).where(event.c.action == "patient.register"))["demographic_exceptions"],
+                                 {"first_name": demographic_reason})
+                connection.execute(insert(tables["report_versions"]).values(
+                    id=version, report_id=case["report_id"], case_id=case["id"], version_number=1,
+                    completed_by=actor, completed_at=now, reporting_pathologist_name="Synthetic Pathologist",
+                    patient_snapshot={}, case_snapshot={"requesting_service": "Historical service"},
+                    letterhead_snapshot={}, review_state_snapshot={}, template_contributions_snapshot=[],
+                ))
+                connection.execute(insert(tables["specimen_findings"]).values(
+                    report_version_id=version, case_id=case["id"], specimen_id=first["id"],
+                    specimen_identifier=first["identifier"], specimen_name=first["specimen_name"], position=0,
+                ))
+                connection.execute(update(tables["report_versions"]).where(
+                    tables["report_versions"].c.id == version,
+                ).values(sealed_at=now))
+            updated_case = client.put(case_path, json={
+                **token, "draft_revision": changed.json()["revision"], "expected_modified_at": case["modified_at"],
+                "date_received": "2000-01-02", "requesting_service": "Current service",
+            })
+            self.assertEqual(updated_case.status_code, 200, updated_case.text)
+            history = client.get(report + f"/versions/{version}").json()
+            self.assertEqual(history["version"]["case_snapshot"], {"requesting_service": "Historical service"})
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]

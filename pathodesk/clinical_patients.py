@@ -124,7 +124,8 @@ def register_patient(session, command, actor, today):
         _check_demographic_matches(session, patient, command.confirmed_matches)
         while not _insert_identifiers(session, patient, (lab,), actor, skip_existing_lab=True):
             lab = _allocate_lab_identifier(session)
-        audit(session, actor, "patient.register", "patient", patient.id, patient=patient.id)
+        audit(session, actor, "patient.register", "patient", patient.id, patient=patient.id,
+              details={"demographic_exceptions": patient.demographic_exceptions} if patient.demographic_exceptions else None)
         result = patient_details(session, patient)
     return result
 
@@ -138,6 +139,7 @@ def correct_patient(session, patient_id, command, actor, today):
             raise ClinicalError(409, "stale_patient_revision", revision=patient.revision)
         changes = command.model_dump(include=set(PatientDemographics.model_fields), exclude_unset=True)
         original_identity = patient.first_name, patient.last_name, patient.birth_date
+        previous_exceptions = patient.demographic_exceptions
         for name, value in changes.items():
             setattr(patient, name, value)
         with session.no_autoflush:
@@ -152,7 +154,11 @@ def correct_patient(session, patient_id, command, actor, today):
         patient.revision += 1
         patient.modified_at = func.clock_timestamp()
         patient.modified_by = actor
-        audit(session, actor, "patient.correct", "patient", patient_id, patient=patient_id)
+        exceptions_changed = patient.demographic_exceptions != previous_exceptions
+        audit(session, actor, "patient.correct", "patient", patient_id, patient=patient_id, details={
+            "previous_demographic_exceptions": previous_exceptions,
+            "demographic_exceptions": patient.demographic_exceptions,
+        } if exceptions_changed else None)
         session.flush()
         session.refresh(patient)
         result = patient_details(session, patient)

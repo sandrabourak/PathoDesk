@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from pydantic import Field, StrictStr, field_validator
+from pydantic import AwareDatetime, Field, StrictStr, field_validator
 
 from .drafts import CalendarDate, DraftPatientIdentifier, ReportDraft
 from .models import AdministrativeSex, PatientName, RecordModel
@@ -55,6 +55,15 @@ class RegisterCase(CaseMetadata):
     external_accession: StrictStr | None = None
 
 
+class EditingContext(RecordModel):
+    lease_id: UUID | None = None
+    draft_revision: int | None = Field(default=None, strict=True, ge=1)
+
+
+class CorrectCase(CaseMetadata, EditingContext):
+    expected_modified_at: AwareDatetime
+
+
 class SpecimenMetadata(RecordModel):
     specimen_name: StrictStr
     collection_date: CalendarDate | None = None
@@ -67,6 +76,10 @@ class SpecimenMetadata(RecordModel):
 
 class RegisterSpecimen(SpecimenMetadata):
     external_identifier: StrictStr | None = None
+
+
+class DirectRegisterSpecimen(RegisterSpecimen, EditingContext):
+    pass
 
 
 class DraftAccess(RecordModel):

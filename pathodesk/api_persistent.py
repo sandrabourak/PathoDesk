@@ -17,8 +17,8 @@ from sqlalchemy.orm import Session
 from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patients as patients, db_models as db
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
-    CaseMetadata, CorrectPatient, CorrectSpecimen, DraftAccess, PromoteSpecimen, RegisterCase,
-    RegisterPersistentPatient, RegisterSpecimen, SavePersistentDraft, SpecimenOrder,
+    CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
+    RegisterCase, RegisterPersistentPatient, SavePersistentDraft, SpecimenOrder,
 )
 from .clinical_repository import ClinicalError, case_specimens, fields, record, report_for_case
 from .db_integrity import current_issued_version
@@ -149,8 +149,8 @@ def case_details(case_id: UUID, session: Database):
 
 
 @router.put("/cases/{case_id}")
-def correct_case(case_id: UUID, command: CaseMetadata, session: Database, actor: Actor, request: Request):
-    return cases.correct_case(session, case_id, command, actor, laboratory(request))
+def correct_case(case_id: UUID, command: CorrectCase, session: Database, actor: Actor, request: Request):
+    return drafts.correct_case(session, case_id, command, actor, laboratory(request))
 
 
 @router.get("/cases/{case_id}/specimens")
@@ -160,13 +160,19 @@ def specimens(case_id: UUID, session: Database):
 
 
 @router.post("/cases/{case_id}/specimens", status_code=201)
-def register_specimen(case_id: UUID, command: RegisterSpecimen, session: Database, actor: Actor, request: Request):
-    return cases.register_specimen(session, case_id, command, actor, laboratory(request))
+def register_specimen(case_id: UUID, command: DirectRegisterSpecimen, session: Database, actor: Actor, request: Request):
+    return drafts.register_specimen(session, case_id, command, actor, laboratory(request))
 
 
 @router.get("/specimens/{specimen_id}")
 def specimen(specimen_id: UUID, session: Database):
     return fields(record(session, db.Specimen, specimen_id))
+
+
+@router.get("/specimens/{specimen_id}/chronology-exceptions")
+def specimen_chronology_exceptions(specimen_id: UUID, session: Database,
+                                  limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
+    return cases.specimen_chronology_exceptions(session, specimen_id, limit, offset)
 
 
 @router.put("/cases/{case_id}/specimens/{specimen_id}")
@@ -268,6 +274,16 @@ def discard_draft(report_id: UUID, command: DraftAccess, session: Database, acto
 @router.post("/reports/{report_id}/draft/specimens")
 def promote_specimen(report_id: UUID, command: PromoteSpecimen, session: Database, actor: Actor, request: Request):
     return drafts.promote_specimen(session, report_id, command, actor, laboratory(request))
+
+
+@router.post("/reports/{report_id}/draft/specimens/{specimen_id}/reset")
+def reset_specimen(report_id: UUID, specimen_id: UUID, command: DraftAccess, session: Database, actor: Actor):
+    return drafts.reset_specimen(session, report_id, specimen_id, command, actor)
+
+
+@router.post("/reports/{report_id}/draft/diagnosis-review/acknowledge")
+def acknowledge_diagnosis_review(report_id: UUID, command: DraftAccess, session: Database, actor: Actor):
+    return drafts.acknowledge_diagnosis_review(session, report_id, command, actor)
 
 
 @router.get("/reports/{report_id}/draft/contributions/{contribution_id}/template")

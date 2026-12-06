@@ -1,11 +1,13 @@
 """Registered case and specimen operations with server-side numbering."""
 
+from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from . import db_models as db
+from .clinical_commands import CaseMetadata
 from .clinical_patients import check_validation
 from .clinical_repository import (
     ClinicalError, audit, case_specimens, fields, identifiers, patient_projection, record, report_for_case,
@@ -25,6 +27,19 @@ def case_details(session, case):
         "report_id": report_for_case(session, case.id).id,
         "specimens": [fields(row) for row in case_specimens(session, case.id)],
     }
+
+
+def specimen_chronology_exceptions(session, specimen_id, limit, offset):
+    record(session, db.Specimen, specimen_id)
+    event = db.AuditEvent
+    exceptions = session.scalars(select(event).where(
+        event.resource_type == "specimen", event.resource_id == specimen_id,
+        event.details.has_key("chronology_exception"),
+    ).order_by(event.occurred_at.desc(), event.id).limit(limit).offset(offset))
+    return [{
+        "operation": item.action, "actor_id": item.actor_id, "occurred_at": item.occurred_at,
+        **item.details["chronology_exception"],
+    } for item in exceptions]
 
 
 def register_case(session, patient_id, command, actor, timezone):
@@ -62,28 +77,24 @@ def register_case(session, patient_id, command, actor, timezone):
     return result
 
 
-def correct_case(session, case_id, command, actor, timezone):
-    with session.begin():
-        report = report_for_case(session, case_id)
-        record(session, db.Report, report.id, lock=True)
-        case = record(session, db.Case, case_id, lock=True)
-        if command.organization_id is not None:
-            record(session, db.Organization, command.organization_id)
-        if command.date_received > local_date(session, timezone):
-            raise ClinicalError(422, "future_receipt")
-        # A receipt correction must not invalidate an already registered collection.
-        if any(row.collection_date and row.collection_date > command.date_received
-               for row in case_specimens(session, case_id)):
-            raise ClinicalError(422, "receipt_before_collection")
-        for name, value in command.model_dump().items():
-            setattr(case, name, value)
-        case.modified_at = func.clock_timestamp()
-        case.modified_by = actor
-        audit(session, actor, "case.correct", "case", case_id, patient=case.patient_id, report=report.id)
-        session.flush()
-        session.refresh(case)
-        result = case_details(session, case)
-    return result
+def apply_case_correction(session, case, report, command, actor, timezone):
+    """Apply a correction to the case row locked by the calling service."""
+    if case.modified_at != command.expected_modified_at:
+        raise ClinicalError(409, "stale_case_metadata", modified_at=case.modified_at)
+    if command.organization_id is not None:
+        record(session, db.Organization, command.organization_id)
+    if command.date_received > local_date(session, timezone):
+        raise ClinicalError(422, "future_receipt")
+    if any(row.collection_date and row.collection_date > command.date_received
+           for row in case_specimens(session, case.id)):
+        raise ClinicalError(422, "receipt_before_collection")
+    for name, value in command.model_dump(include=set(CaseMetadata.model_fields)).items():
+        setattr(case, name, value)
+    case.modified_at = func.greatest(func.clock_timestamp(), case.modified_at + timedelta(microseconds=1))
+    case.modified_by = actor
+    audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id)
+    session.flush()
+    session.refresh(case)
 
 
 def specimen_values(session, case, command, timezone, *, identity, identifier, allocate):
@@ -100,12 +111,17 @@ def specimen_values(session, case, command, timezone, *, identity, identifier, a
     check_validation(validation)
     if any(issue.code == "template_incompatible" for issue in validation.issues):
         raise ClinicalError(422, "incompatible_template_association")
-    return values
+    exception = (
+        {"kind": "prenatal_collection", "reason": command.prenatal_reason}
+        if patient.birth_date and specimen.collection_date and specimen.collection_date < patient.birth_date
+        else None
+    )
+    return values, exception
 
 
 def insert_specimen(session, case, report, command, actor, timezone, *, identity, position):
     external = command.external_identifier
-    values = specimen_values(
+    values, exception = specimen_values(
         session, case, command, timezone, identity=identity, identifier=external, allocate=external is None,
     )
     values.update(id=identity, position=position, created_by=actor, modified_by=actor)
@@ -121,19 +137,6 @@ def insert_specimen(session, case, report, command, actor, timezone, *, identity
         ).on_conflict_do_nothing(index_elements=[table.c.case_id, table.c.identifier]).returning(table.c.id))
         if created is None:
             raise ClinicalError(409, "specimen_identifier_already_registered")
-    audit(session, actor, "specimen.register", "specimen", identity, patient=case.patient_id, report=report.id)
+    audit(session, actor, "specimen.register", "specimen", identity, patient=case.patient_id, report=report.id,
+          details={"chronology_exception": exception} if exception else None)
     return record(session, db.Specimen, identity)
-
-
-def register_specimen(session, case_id, command, actor, timezone):
-    with session.begin():
-        report = report_for_case(session, case_id)
-        report = record(session, db.Report, report.id, lock=True)
-        if report.status not in {"draft", "in_progress"}:
-            raise ClinicalError(409, "report_not_editable")
-        case = record(session, db.Case, case_id, lock=True)
-        position = max((row.position for row in case_specimens(session, case_id)), default=-1) + 1
-        result = fields(insert_specimen(
-            session, case, report, command, actor, timezone, identity=uuid4(), position=position,
-        ))
-    return result

@@ -7,12 +7,12 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, tuple_
 
 from . import db_models as db
-from .clinical_cases import insert_specimen, specimen_values
+from .clinical_cases import apply_case_correction, case_details, insert_specimen, specimen_values
 from .clinical_repository import (
     ClinicalError, audit, case_projection, case_specimens, fields, identifiers, patient_projection,
     record, report_for_case, specimen_projection,
 )
-from .drafts import ReportDraft
+from .drafts import DraftSpecimenSections, ReportDraft
 from .templates import Template
 
 FORMAT_VERSION = 1
@@ -311,10 +311,23 @@ def _access(session, report_id, command, actor):
     return report, stored
 
 
-def _write(session, report, stored, draft, actor):
+def _conditional_access(session, report, command, actor):
+    """Check optional editor context while holding the same report lock as draft writes."""
+    stored = session.get(db.ReportDraft, report.id)
+    lease = session.get(db.EditingLock, report.id)
+    if stored is not None or (lease is not None and lease.expires_at > _now(session)) or command.lease_id is not None:
+        _lease(session, report.id, actor, command.lease_id)
+    if stored is not None and command.draft_revision != stored.revision:
+        raise ClinicalError(409, "stale_draft_revision", revision=stored.revision)
+    if stored is None and command.draft_revision is not None:
+        raise ClinicalError(409, "draft_revision_not_applicable")
+    return stored
+
+
+def _write(session, report, stored, draft, actor, *, operation="save"):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
     payload = _envelope(session, draft, stored)
-    _change(session, report.id, actor, "save", stored.revision, stored.payload, stored.revision + 1, payload)
+    _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload)
     stored.payload = payload
     stored.revision += 1
     stored.modified_at = func.clock_timestamp()
@@ -324,15 +337,60 @@ def _write(session, report, stored, draft, actor):
     return draft_details(session, report, stored)
 
 
+def correct_case(session, case_id, command, actor, timezone):
+    with session.begin():
+        report = record(session, db.Report, report_for_case(session, case_id).id, lock=True)
+        stored = _conditional_access(session, report, command, actor)
+        case = record(session, db.Case, case_id, lock=True)
+        apply_case_correction(session, case, report, command, actor, timezone)
+        result = case_details(session, case)
+        result["draft_revision"] = None
+        if stored is not None:
+            result["draft_revision"] = _write(
+                session, report, stored, _reconstruct(session, report, _wire(stored)), actor,
+            )["revision"]
+    return result
+
+
+def register_specimen(session, case_id, command, actor, timezone):
+    with session.begin():
+        report = _lock_report(session, report_for_case(session, case_id).id)
+        if report.status == "amendment_in_progress":
+            raise ClinicalError(409, "amendment_workflow_required")
+        stored = _conditional_access(session, report, command, actor)
+        case = record(session, db.Case, case_id, lock=True)
+        position = max((row.position for row in case_specimens(session, case_id)), default=-1) + 1
+        result = fields(insert_specimen(
+            session, case, report, command, actor, timezone, identity=uuid4(), position=position,
+        ))
+        result["draft_revision"] = None
+        if stored is not None:
+            result["draft_revision"] = _write(
+                session, report, stored, _reconstruct(session, report, _wire(stored)), actor,
+            )["revision"]
+    return result
+
+
+def _support_removed(current, submitted):
+    before = {item.id: item for item in current.case.specimens}
+    after = {item.id: item for item in submitted.case.specimens}
+    if before.keys() - after.keys():
+        return True
+    for identity, specimen in before.items():
+        before_sections = specimen.sections.model_dump()
+        after_sections = after[identity].sections.model_dump()
+        if any(value.strip() and not after_sections[name].strip() for name, value in before_sections.items()):
+            return True
+    old_forms = {item.id for item in current.template_contributions if item.owner.scope == "specimen"}
+    return bool(old_forms - {item.id for item in submitted.template_contributions})
+
+
 def save_draft(session, report_id, command, actor):
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
         current = _reconstruct(session, report, _wire(stored))
         _validate_save(session, report, command.draft, current)
         draft = command.draft
-        ids = {item.id for item in draft.case.specimens}
-        if current.sections.diagnosis.strip() and ({item.id for item in current.case.specimens} - ids):
-            draft = draft.model_copy(update={"diagnosis_review_required": bool(draft.sections.diagnosis.strip())})
         previous = {item.id: item for item in current.case.specimens}
         for item in draft.case.specimens:
             before = previous.get(item.id)
@@ -343,6 +401,9 @@ def save_draft(session, report_id, command, actor):
                 if affected:
                     draft = _replace_specimen(draft, item.model_copy(update={"findings_review_required": True}),
                                               diagnosis_review=bool(draft.sections.diagnosis.strip()))
+        draft = draft.model_copy(update={"diagnosis_review_required": bool(draft.sections.diagnosis.strip()) and (
+            draft.diagnosis_review_required or current.diagnosis_review_required or _support_removed(current, draft)
+        )})
         result = _write(session, report, stored, draft, actor)
     return result
 
@@ -364,6 +425,36 @@ def _replace_specimen(draft, replacement, *, diagnosis_review):
         }),
         "diagnosis_review_required": draft.diagnosis_review_required or diagnosis_review,
     })
+
+
+def reset_specimen(session, report_id, specimen_id, command, actor):
+    with session.begin():
+        report, stored = _access(session, report_id, command, actor)
+        draft = _reconstruct(session, report, _wire(stored))
+        specimen = next((item for item in draft.case.specimens if item.id == specimen_id), None)
+        if specimen is None:
+            raise ClinicalError(404, "record_not_found")
+        diagnosis_review = bool(draft.sections.diagnosis.strip()) and _has_findings(draft, specimen)
+        replacement = specimen.model_copy(update={
+            "sections": DraftSpecimenSections(), "expanded_findings": (), "findings_review_required": False,
+        })
+        draft = _replace_specimen(draft, replacement, diagnosis_review=diagnosis_review).model_copy(update={
+            "template_contributions": tuple(
+                item for item in draft.template_contributions
+                if item.owner.scope == "report" or item.owner.specimen_id != specimen_id
+            ),
+        })
+        result = _write(session, report, stored, draft, actor, operation="reset_specimen")
+    return result
+
+
+def acknowledge_diagnosis_review(session, report_id, command, actor):
+    with session.begin():
+        report, stored = _access(session, report_id, command, actor)
+        draft = _reconstruct(session, report, _wire(stored))
+        draft = draft.model_copy(update={"diagnosis_review_required": False})
+        result = _write(session, report, stored, draft, actor, operation="acknowledge_diagnosis_review")
+    return result
 
 
 def promote_specimen(session, report_id, command, actor, timezone):
@@ -411,7 +502,7 @@ def correct_specimen(session, case_id, specimen_id, command, actor, timezone):
             raise ClinicalError(409, "invalid_specimen_ownership")
         draft = _reconstruct(session, report, _wire(stored))
         previous = next(item for item in draft.case.specimens if item.id == specimen_id)
-        changes = specimen_values(
+        changes, exception = specimen_values(
             session, case, command, timezone, identity=specimen_id, identifier=specimen.identifier, allocate=False,
         )
         updated = previous.model_copy(update=changes)
@@ -425,7 +516,8 @@ def correct_specimen(session, case_id, specimen_id, command, actor, timezone):
             setattr(specimen, name, value)
         specimen.modified_at = func.clock_timestamp()
         specimen.modified_by = actor
-        audit(session, actor, "specimen.correct", "specimen", specimen_id, patient=case.patient_id, report=report.id)
+        audit(session, actor, "specimen.correct", "specimen", specimen_id, patient=case.patient_id, report=report.id,
+              details={"chronology_exception": exception} if exception else None)
         result = _write(session, report, stored, _replace_specimen(
             draft, updated, diagnosis_review=changed and bool(draft.sections.diagnosis.strip()),
         ), actor)
