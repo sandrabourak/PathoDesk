@@ -516,6 +516,92 @@ class PostgreSQLSchemaTests(TestCase):
             }), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
+    def test_synthetic_dataset_counts_replay_and_interruption(self):
+        from tempfile import TemporaryDirectory
+
+        from pathodesk.api import library
+        from pathodesk.numbering import valid_accession
+        from pathodesk import synthetic_dataset
+        from pathodesk.synthetic_dataset import populate, provision_organizations
+        from pathodesk.synthetic_plan import build_plan
+
+        with self.persistent_environment() as (owner, actor), TemporaryDirectory() as directory:
+            with owner() as connection:
+                provision_organizations(connection)
+                provision_organizations(connection)
+                archive_templates(connection, library)
+            settings = RuntimeDatabaseSettings.from_environment()
+            runtime = DatabaseRuntime(settings)
+            try:
+                tables = Base.metadata.tables
+                with runtime.session() as session:
+                    before = session.scalar(select(text("count(*)")).select_from(tables["patients"]))
+                # Preserve a separately registered synthetic record.
+                with runtime.session() as session:
+                    existing = clinical_patients.register_patient(session, RegisterPersistentPatient(
+                        first_name="Synthetic", last_name="Existing", birth_date=date(1980, 1, 1),
+                    ), actor, date(2025, 10, 1))
+                index = Path(directory) / "default.json"
+                plan = build_plan(13)
+                manifest = populate(runtime, "test", 13, plan, index, progress=lambda _: None)
+                self.assertIsNotNone(manifest)
+                self.assertIsNone(populate(runtime, "test", 13, plan, index, progress=lambda _: None))
+                self.assertEqual(json.loads(index.read_text(encoding="utf-8"))["state"], "complete")
+                with runtime.session() as session:
+                    for table, count in (("patients", before + 101), ("cases", 250), ("specimens", 600),
+                                         ("reports", 250), ("report_drafts", 250), ("organizations", 5),
+                                         ("report_versions", 0)):
+                        self.assertEqual(session.scalar(select(text("count(*)")).select_from(tables[table])), count, table)
+                    self.assertEqual(session.scalar(select(tables["patients"].c.last_name)
+                                                    .where(tables["patients"].c.id == existing["id"])), "Existing")
+                    accessions = list(session.scalars(select(tables["cases"].c.accession_number)))
+                    self.assertTrue(all(map(valid_accession, accessions)))
+                    self.assertEqual(len(set(accessions)), 250)
+                    case = manifest["patients"][0]["cases"][0]
+                    specimens = list(session.scalars(select(tables["specimens"].c.identifier).join(tables["cases"])
+                                      .where(tables["cases"].c.accession_number == case["accession"])
+                                      .order_by(tables["specimens"].c.position)))
+                    self.assertTrue(specimens[25].endswith("-Z"))
+                    self.assertTrue(specimens[26].endswith("-AA"))
+                    drafts = [ReportDraft.model_validate(payload["draft"]) for payload in
+                              session.scalars(select(tables["report_drafts"].c.payload))]
+                    self.assertTrue(any(item.diagnosis_review_required for item in drafts))
+                    forms = [form for item in drafts for form in item.template_contributions]
+                    self.assertEqual(len(forms), manifest["template_contributions"])
+                    if "g085_general_mucosal_biopsy_gross" in library:
+                        self.assertGreater(len(forms), 0)
+                    self.assertTrue(all(item.signature is None for item in drafts))
+                with TestClient(app, client=("127.0.0.1", 50000)) as client:
+                    url = f"/api/persistent/patients/{manifest['patients'][0]['patient_id']}/cases"
+                    first, rest = client.get(url).json(), client.get(url, params={"offset": 25}).json()
+                    self.assertEqual((len(first), len(rest)), (25, 3))
+                    self.assertEqual(len({case["id"] for case in [*first, *rest]}), 28)
+                partial_index = Path(directory) / "interrupted.json"
+                with patch("pathodesk.synthetic_dataset._write_case", side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        populate(runtime, "test", 904, build_plan(904, 8, 12), partial_index)
+                with self.assertRaisesRegex(ValueError, "interrupted dataset"):
+                    populate(runtime, "test", 904, build_plan(904, 8, 12), partial_index)
+                # An interruption at a case boundary can resume without registering the same patient twice.
+                interrupted_id = json.loads(partial_index.read_text(encoding="utf-8"))["patients"][0]["patient_id"]
+                plan = build_plan(904, 8, 12)
+                original_write = synthetic_dataset._write_case
+
+                def stop_after_case(*args, **kwargs):
+                    if args[5] == 1:
+                        raise KeyboardInterrupt
+                    return original_write(*args, **kwargs)
+
+                with patch("pathodesk.synthetic_dataset._write_case", side_effect=stop_after_case):
+                    with self.assertRaises(KeyboardInterrupt):
+                        populate(runtime, "test", 904, plan, partial_index, resume=True)
+                recovered = json.loads(partial_index.read_text(encoding="utf-8"))
+                self.assertEqual(len(recovered["patients"]), 1)
+                self.assertEqual(recovered["patients"][0]["patient_id"], interrupted_id)
+                self.assertEqual(len(recovered["patients"][0]["cases"]), 1)
+            finally:
+                runtime.close()
+
     @skipUnless(os.environ.get("PATHODESK_TEST_BROWSER") == "1", "Disposable PostgreSQL browser verification not requested")
     def test_persistent_editor_in_browser(self):
         import shutil
