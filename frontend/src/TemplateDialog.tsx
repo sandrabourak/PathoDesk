@@ -133,9 +133,10 @@ function ElementInput({ element, value, update }: {
       onChange={event => update(event.target.value)} />}</Field>;
 }
 
-export function TemplateDialog({ specimen, specimens, section, current, contributions, onClose, onCommit }: {
+export function TemplateDialog({ specimen, specimens, section, current, contributions, onClose, onCommit, archivedPaths }: {
   specimen?: Specimen; specimens: Specimen[]; section: Section; current: string; contributions: TemplateContribution[];
   onClose: () => void; onCommit: (commit: TemplateCommit) => void;
+  archivedPaths?: Record<string, string>;
 }) {
   const [choices, setChoices] = useState<TemplateChoice[] | null>(null);
   const [choice, setChoice] = useState<TemplateChoice | null>(null);
@@ -155,6 +156,7 @@ export function TemplateDialog({ specimen, specimens, section, current, contribu
   const hadPendingInsert = useRef(false);
   const confirmedName = specimen?.template_specimen_name;
   const saved = choice?.saved;
+  const archivedPath = saved ? archivedPaths?.[saved.id] : undefined;
   const context = saved?.context ?? (specimen && confirmedName ? {
     specimenId: specimen.id, specimenIdentifier: specimen.identifier, catalogName: confirmedName,
     specimenType: specimen.specimen_type, anatomicalSource: specimen.anatomical_source,
@@ -206,7 +208,7 @@ export function TemplateDialog({ specimen, specimens, section, current, contribu
     const controller = new AbortController();
     const original = choice.saved;
     const unavailable = original && `The original template version (${original.templateVersion}) is unavailable. Its original applicability cannot be verified. The saved form and report text are preserved.`;
-    api<Template>(`/templates/${choice.templateId}`, { signal: controller.signal }).then(definition => {
+    api<Template>(archivedPath ?? `/templates/${choice.templateId}`, { signal: controller.signal }).then(definition => {
       if (controller.signal.aborted) return;
       if (definition.id !== choice.templateId) {
         setLoadError(unavailable || "The selected template is unavailable.");
@@ -230,7 +232,7 @@ export function TemplateDialog({ specimen, specimens, section, current, contribu
       setTemplate(definition);
     }).catch(error => { if (!controller.signal.aborted) setLoadError(unavailable || errorMessage(error)); });
     return () => controller.abort();
-  }, [choice]);
+  }, [choice, archivedPath]);
 
   const readyTemplate = incompatible ? null : template;
   const { active, values } = activeElements(readyTemplate, optional, inputs);
@@ -242,7 +244,7 @@ export function TemplateDialog({ specimen, specimens, section, current, contribu
     if (!requestId) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      api<{ text: string }>(`/templates/${requestId}/generate`, {
+      api<{ text: string }>(`${archivedPath ?? `/templates/${requestId}`}/generate`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: payload, signal: controller.signal,
       }).then(data => {
         if (!controller.signal.aborted) setResult({ key: requestKey, text: data.text });
@@ -251,7 +253,7 @@ export function TemplateDialog({ specimen, specimens, section, current, contribu
       });
     }, 220);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [payload, requestId, requestKey]);
+  }, [payload, requestId, requestKey, archivedPath]);
 
   const currentResult = result?.key === requestKey ? result : null;
   const preview = manualText ?? currentResult?.text ?? "";

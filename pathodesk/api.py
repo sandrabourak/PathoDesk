@@ -10,6 +10,11 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .__main__ import build_example_report
+from .api_database import database_error, database_lifespan, database_readiness
+from .api_persistent import Database, router as persistent_router
+from . import clinical_drafts, db_models as db
+from .clinical_repository import ClinicalError, record
+from .db_runtime import DatabaseFailure
 from .drafts import RecordedLabel, ReportDraft
 from .models import Label, PathologyReport, RecordModel
 from .patients import (
@@ -22,9 +27,16 @@ from .templates import OutputMode, SpecimenName, Template, TemplateSection, gene
 DECIMAL_INPUT = re.compile(r"[+-]?(?:[0-9]{1,32}(?:\.[0-9]{0,32})?|\.[0-9]{1,32})")
 
 
-app = FastAPI(title="PathoDesk local API")
+app = FastAPI(title="PathoDesk local API", lifespan=database_lifespan)
+app.add_exception_handler(DatabaseFailure, database_error)
+app.add_api_route("/api/health/ready", database_readiness, methods=["GET"])
 library = load_templates()
 session = PatientSession()
+
+
+@app.get("/api/health/live")
+def liveness() -> dict[str, str]:
+    return {"status": "available"}
 
 
 @app.exception_handler(SessionMissing)
@@ -80,7 +92,10 @@ def _decimal(value: object) -> object:
 
 
 def _generated_text(template_id: str, request: TemplateRequest) -> str:
-    template = _template(template_id)
+    return _render_template(_template(template_id), request)
+
+
+def _render_template(template: Template, request: TemplateRequest) -> str:
     if request.template_version != template.version:
         raise HTTPException(409, "The requested template version is unavailable. Reopen the template to check its version.")
     if request.section != template.section:
@@ -259,3 +274,42 @@ def validate_report(report: PathologyReport) -> ValidatedReport:
 @app.post("/api/reports/preview")
 def preview_report(report: PathologyReport) -> dict[str, str]:
     return {"text": render_report(canonical_report(report))}
+
+
+@persistent_router.post("/reports/{report_id}/draft/contributions/{contribution_id}/template/generate")
+def generate_archived_template(report_id: UUID, contribution_id: UUID, request: TemplateRequest, database: Database):
+    template = Template.model_validate(clinical_drafts.archived_definition(database, report_id, contribution_id))
+    return {"text": _render_template(template, request)}
+
+
+@persistent_router.post("/reports/{report_id}/preview")
+def validate_persistent_preview(report_id: UUID, report: PathologyReport, database: Database) -> ValidatedReport:
+    registration = record(database, db.Report, report_id)
+    stored = record(database, db.ReportDraft, report_id)
+    current = clinical_drafts.draft_details(database, registration, stored)["draft"]
+    if (report.id, report.patient.id, report.case_id) != (report_id, current.patient.id, current.case.id):
+        raise ClinicalError(409, "invalid_draft_ownership")
+    registered_case, _, registered_specimens = clinical_drafts._canonical(database, registration)
+    registered_ids = {item.id for item in registered_specimens}
+    if tuple(item.id for item in report.case.specimens if item.id in registered_ids) != tuple(
+        item.id for item in registered_specimens
+    ):
+        raise ClinicalError(409, "registered_specimens_changed")
+    canonical = {item.id: item for item in current.case.specimens if item.id in registered_ids}
+    for item in report.case.specimens:
+        if item.id in canonical:
+            expected = canonical[item.id].model_dump(exclude={"sections", "expanded_findings", "findings_review_required"})
+            if item.model_dump() != expected:
+                raise ClinicalError(409, "canonical_specimen_changed")
+        elif database.get(db.Specimen, item.id) is not None:
+            raise ClinicalError(409, "invalid_specimen_ownership")
+    case = report.case.model_dump()
+    for key in ("accession_number", "requesting_physician", "requesting_service", "date_received"):
+        case[key] = getattr(registered_case, key)
+    patient = {**current.patient.model_dump(), "cases": [case]}
+    return ValidatedReport(report=PathologyReport.model_validate({
+        **report.model_dump(), "patient": patient, "signature": None, "finalized_at": None,
+    }))
+
+
+app.include_router(persistent_router)

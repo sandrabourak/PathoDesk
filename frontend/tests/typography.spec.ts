@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openExample(page: Page) {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
 }
@@ -14,7 +14,7 @@ test("loads the shipped wordmark and fonts for identifiers, measurements and Gre
       externalFonts.push(request.url());
     }
   });
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   const wordmark = page.getByRole("link", { name: "PathoDesk" });
   await expect(wordmark).toHaveText("PathoDesk");
   await expect(wordmark.locator(".pathodesk-logo")).toHaveCSS("font-size", "30px");
@@ -43,7 +43,7 @@ test("loads the shipped wordmark and fonts for identifiers, measurements and Gre
 });
 
 test("serves the approved cell, outlined lockups, favicon and app icons", async ({ page, request }, testInfo) => {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/brand/favicon.svg");
   await expect(page.locator('link[rel="icon"][sizes="any"]')).toHaveAttribute("href", "/brand/favicon.ico");
   await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", "/brand/app-icon-192.png");

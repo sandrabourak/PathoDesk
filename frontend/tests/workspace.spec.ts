@@ -2,7 +2,7 @@ import { newReportForm, registerPatient } from "./patientWorkflow";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openExample(page: Page) {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
 }
@@ -75,7 +75,7 @@ test("template headers reflect the section and current specimen", async ({ page 
 });
 
 test("creates a report, edits two specimens for a registered patient, and previews the complete draft", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await registerPatient(page, "Synthetic", "de l’Étoile 山田", "Anne-Marie", "unknown");
   const creation = await newReportForm(page, "SYN-CASE-05");
   const created = page.waitForResponse(response => response.url().endsWith("/api/reports/drafts") && response.status() === 201);

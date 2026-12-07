@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 for (const service of ["Synthetic referral clinic", ""]) {
   test(`new report validates and prints with ${service ? "a custom" : "an empty"} requesting service`, async ({ page }, testInfo) => {
-    await page.goto("/");
+    await page.goto("/?storage=temporary");
     await registerPatient(page, "Synthetic", service ? "Custom referral" : "Empty referral");
     const creation = await newReportForm(page, "SYN-SERVICE-CASE", "S1");
     await creation.getByRole("button", { name: "Create", exact: true }).click();
@@ -37,7 +37,7 @@ for (const service of ["Synthetic referral clinic", ""]) {
 
 test("A4 preview and PDF share document typography and paginate long findings", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   await page.getByRole("button", { name: "Actions for specimen B" }).click();
   await page.getByRole("button", { name: "Remove specimen" }).click();
@@ -128,7 +128,7 @@ test("a delayed validation cannot make a replacement draft printable", async ({ 
     }
     await route.continue();
   });
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   const example = page.getByRole("button", { name: "Open synthetic example" });
   await example.click();
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic superseded draft.");

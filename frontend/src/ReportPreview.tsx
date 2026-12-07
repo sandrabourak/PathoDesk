@@ -100,7 +100,7 @@ function printString(value: string) {
   return `"${Array.from(value, char => `\\${char.codePointAt(0)!.toString(16)} `).join("")}"`;
 }
 
-export function ReportPreview({ draft, close }: { draft: Draft; close: () => void }) {
+export function ReportPreview({ draft, close, persistent = false }: { draft: Draft; close: () => void; persistent?: boolean }) {
   const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot } | { source: Draft; error: string } | null>(null);
   const [generated] = useState(() => new Intl.DateTimeFormat("en-GB").format(new Date()));
   const current = result?.source === draft ? result : null;
@@ -110,7 +110,8 @@ export function ReportPreview({ draft, close }: { draft: Draft; close: () => voi
   const identifier = `Patient identifier: ${report ? primaryPatientIdentifier(report.patient)?.value ?? "" : ""}`;
   useEffect(() => {
     const controller = new AbortController();
-    post<{ valid: true; report: ReportSnapshot }>("/reports/validate", reportSnapshot(draft), controller.signal)
+    const path = persistent ? `/persistent/reports/${draft.reportId}/preview` : "/reports/validate";
+    post<{ valid: true; report: ReportSnapshot }>(path, reportSnapshot(draft), controller.signal)
       .then(({ valid, report }) => {
         if (controller.signal.aborted) return;
         if (valid !== true || !report) throw new Error("The local API did not return a validated report.");
@@ -118,7 +119,7 @@ export function ReportPreview({ draft, close }: { draft: Draft; close: () => voi
       })
       .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, error: errorMessage(cause) }); });
     return () => controller.abort();
-  }, [draft]);
+  }, [draft, persistent]);
   useEffect(() => {
     const previous = document.title;
     document.title = documentTitle;

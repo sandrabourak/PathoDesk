@@ -1,0 +1,5 @@
+-r requirements.txt
+SQLAlchemy>=2.0,<2.1
+Alembic>=1.16,<2
+psycopg[binary]>=3.2,<4
+tzdata>=2025.1

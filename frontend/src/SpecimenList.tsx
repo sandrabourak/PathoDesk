@@ -57,7 +57,7 @@ function SpecimenActions({ specimen, onAction }: {
 
 export function SpecimenList({ specimens, selectedId, select, onAction }: {
   specimens: Specimen[]; selectedId?: string; select: (id: string) => void;
-  onAction: (id: string, action: SpecimenAction) => void;
+  onAction?: (id: string, action: SpecimenAction) => void;
 }) {
   return <ul className="specimen-list" aria-label="Case specimens">
     {specimens.map(specimen => {
@@ -73,7 +73,7 @@ export function SpecimenList({ specimens, selectedId, select, onAction }: {
           </span>
           {active && <span className="specimen-selected-mark"><Icon name="check" size={14} /></span>}
         </button>
-        <SpecimenActions specimen={specimen} onAction={action => onAction(specimen.id, action)} />
+        {onAction && <SpecimenActions specimen={specimen} onAction={action => onAction(specimen.id, action)} />}
       </li>;
     })}
   </ul>;

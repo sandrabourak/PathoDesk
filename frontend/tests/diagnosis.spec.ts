@@ -23,7 +23,7 @@ test("the same diagnostic template can preserve separate contributions for two s
     await route.fulfill({ response: upstream });
   });
 
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   const diagnosis = page.getByLabel("Diagnosis", { exact: true });
   await diagnosis.fill("");
@@ -81,7 +81,7 @@ test("the same diagnostic template can preserve separate contributions for two s
 });
 
 test("shared Diagnosis review survives save and remains separate from the report text", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   const diagnosis = page.getByLabel("Diagnosis", { exact: true });
   const review = page.getByRole("button", { name: "Acknowledge Diagnosis review" });

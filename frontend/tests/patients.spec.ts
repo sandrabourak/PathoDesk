@@ -3,7 +3,7 @@ import { newReportForm, registerPatient } from "./patientWorkflow";
 
 test("register, review a potential duplicate and search by external identifier", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await page.getByRole("banner").getByRole("button", { name: "New report" }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   let dialog = page.getByRole("dialog", { name: "Register patient" });
@@ -42,7 +42,7 @@ test("register, review a potential duplicate and search by external identifier",
 });
 
 test("saved incomplete reports reopen with their own template selections after patient edits and navigation", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await registerPatient(page, "Synthetic", "Session reports", "Marie");
   const create = async (label: string) => {
     const form = await newReportForm(page, label);

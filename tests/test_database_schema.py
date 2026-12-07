@@ -1,0 +1,1632 @@
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from threading import Barrier
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete, insert, inspect, select, text, update
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.orm import Session, configure_mappers
+from sqlalchemy.schema import CreateIndex, CreateTable, DropSchema
+
+from pathodesk.api import app
+from pathodesk.api_persistent import DEV_ACTOR
+from pathodesk import clinical_cases, clinical_drafts, clinical_patients
+from pathodesk.clinical_archive import archive_templates
+from pathodesk.clinical_commands import RegisterCase, RegisterPersistentPatient, SavePersistentDraft
+from pathodesk.clinical_repository import ClinicalError
+from pathodesk.db_config import RuntimeDatabaseSettings, create_database_engine, laboratory_timezone
+from pathodesk.db_grants import grant_database_access
+from pathodesk.db_integrity import current_issued_version
+from pathodesk.db_models import Base
+from pathodesk.db_numbering import insert_numbered_case, insert_numbered_specimen
+from pathodesk.db_runtime import DatabaseFailure, DatabaseProblem, DatabaseRuntime
+from pathodesk.drafts import DraftSpecimen, ReportDraft
+from pathodesk.numbering import format_accession
+from pathodesk.patients import LAB_SYSTEM
+from pathodesk.templates import Template
+
+
+class SchemaMetadataTests(TestCase):
+    def test_mappers_and_postgresql_ddl_compile(self):
+        configure_mappers()
+        self.assertEqual(len(Base.registry.mappers), 22)
+        dialect = postgresql.dialect()
+        for table in Base.metadata.sorted_tables:
+            with self.subTest(table=table.name):
+                ddl = str(CreateTable(table).compile(dialect=dialect))
+                self.assertIn("PRIMARY KEY", ddl)
+                self.assertNotIn("CASCADE", ddl)
+                for index in table.indexes:
+                    self.assertIn("CREATE INDEX", str(CreateIndex(index).compile(dialect=dialect)))
+        self.assertIsInstance(Base.metadata.tables["report_drafts"].c.payload.type, JSONB)
+        for name, columns in {
+            "accession_counters": ["registration_year"],
+            "report_version_authorizations": ["report_version_id"],
+            "report_drafts": ["report_id"], "editing_locks": ["report_id"],
+            "user_roles": ["user_id", "role_id"], "role_permissions": ["role_id", "permission_id"],
+        }.items():
+            self.assertEqual(list(Base.metadata.tables[name].primary_key.columns.keys()), columns)
+
+    def test_connection_configuration_is_lazy_and_postgresql_only(self):
+        with patch.dict(os.environ, {"PATHODESK_DATABASE_URL": "sqlite:///local.db"}):
+            with self.assertRaisesRegex(ValueError, "postgresql"):
+                create_database_engine()
+        with patch.dict(os.environ, {
+            "PATHODESK_DATABASE_URL": "postgresql+psycopg://pathodesk@127.0.0.1:5432/pathodesk",
+            "PATHODESK_LAB_TIMEZONE": "Europe/Berlin",
+        }):
+            engine = create_database_engine()
+            self.addCleanup(engine.dispose)
+            self.assertTrue(engine.hide_parameters)
+            self.assertEqual(laboratory_timezone().key, "Europe/Berlin")
+
+    def test_scoped_references_compile_as_composite_foreign_keys(self):
+        expected = {
+            "report_drafts": {("report_id", "base_version_id")},
+            "report_versions": {
+                ("case_id", "report_id"),
+                ("report_id", "previous_version_id"),
+                ("report_id", "restored_from_version_id"),
+            },
+            "specimen_findings": {("case_id", "report_version_id"), ("case_id", "specimen_id")},
+        }
+        for name, keys in expected.items():
+            with self.subTest(table=name):
+                constraints = Base.metadata.tables[name].foreign_key_constraints
+                self.assertEqual(
+                    {tuple(fk.column_keys) for fk in constraints if len(fk.column_keys) > 1},
+                    keys,
+                )
+                self.assertTrue(all(fk.ondelete == "RESTRICT" for fk in constraints))
+
+
+@skipUnless(os.environ.get("PATHODESK_TEST_DATABASE_URL"), "No disposable PostgreSQL test URL configured")
+class PostgreSQLSchemaTests(TestCase):
+    def setUp(self):
+        url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        if url.drivername != "postgresql+psycopg":
+            raise ValueError("The schema test requires a PostgreSQL psycopg URL")
+        engine = create_engine(url, hide_parameters=True)
+        self.addCleanup(engine.dispose)
+        self.connection = engine.connect()
+        self.addCleanup(self.connection.close)
+        transaction = self.connection.begin()
+        self.addCleanup(transaction.rollback)
+        self.schema = "pathodesk_test_" + uuid4().hex
+        self.migration = self.config(self.connection, self.schema)
+        command.upgrade(self.migration, "head")
+
+    @staticmethod
+    def config(connection, schema):
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        config.attributes.update(connection=connection, schema=schema)
+        return config
+
+    def test_migration_round_trip_and_schema_consistency(self):
+        connection = self.connection
+        version_table = f'"{self.schema}".alembic_version'
+        tables = {*Base.metadata.tables, "alembic_version"}
+
+        def schema_state():
+            return set(inspect(connection).get_table_names(schema=self.schema))
+
+        def trigger_definitions():
+            return list(connection.scalars(text("""
+                SELECT pg_get_triggerdef(t.oid)
+                FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = :schema AND NOT t.tgisinternal
+                ORDER BY c.relname, t.tgname
+            """), {"schema": self.schema}))
+
+        def functions():
+            return connection.execute(text("""
+                SELECT proname, proconfig
+                FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = :schema ORDER BY proname
+            """), {"schema": self.schema}).all()
+
+        self.assertEqual(schema_state(), tables)
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0002_lab_identifier_sequence")
+        self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
+        command.check(self.migration)
+        information = inspect(connection)
+        columns = information.get_columns("report_drafts", schema=self.schema)
+        self.assertIsInstance(next(column["type"] for column in columns if column["name"] == "payload"), JSONB)
+        self.assertIsInstance(next(column["type"] for column in columns if column["name"] == "report_id"), postgresql.UUID)
+        self.assertEqual(len(information.get_foreign_keys("specimen_findings", schema=self.schema)), 2)
+        self.assertTrue(information.get_indexes("cases", schema=self.schema))
+        triggers = trigger_definitions()
+        self.assertGreater(len(triggers), 40)
+        expected_functions = functions()
+        self.assertEqual(len(expected_functions), 6)
+        self.assertTrue(all(
+            config == [f'search_path="{self.schema}", pg_catalog, pg_temp']
+            for _, config in expected_functions
+        ))
+
+        command.upgrade(self.migration, "head")
+        self.assertEqual(trigger_definitions(), triggers)
+        self.assertEqual(schema_state(), tables)
+        command.downgrade(self.migration, "base")
+        self.assertEqual(schema_state(), {"alembic_version"})
+        self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), [])
+        self.assertIsNone(connection.scalar(text(f"SELECT version_num FROM {version_table}")))
+        self.assertEqual(functions(), [])
+        self.assertEqual(trigger_definitions(), [])
+        command.upgrade(self.migration, "head")
+        self.assertEqual(schema_state(), tables)
+        self.assertEqual(trigger_definitions(), triggers)
+        self.assertEqual(functions(), expected_functions)
+        command.check(self.migration)
+
+    def require_disposable_role(self, role):
+        membership = self.connection.execute(text("""
+            SELECT pg_has_role(current_user, oid, 'SET'), pg_has_role(current_user, oid, 'USAGE')
+            FROM pg_roles WHERE rolname = :role
+        """), {"role": role}).one_or_none()
+        if not membership or not membership[0]:
+            self.skipTest(f"Disposable role {role} or SET membership not provisioned")
+        self.assertFalse(membership[1], f"The test runner must not inherit {role} privileges")
+
+    def check_rejected_sql(self, connection, cases):
+        for expected_state, statement in cases:
+            with self.subTest(sql=statement):
+                with self.assertRaises(DBAPIError) as rejected, connection.begin_nested():
+                    connection.execute(text(statement))
+                self.assertEqual(rejected.exception.orig.sqlstate, expected_state)
+
+    def test_non_owner_application_role(self):
+        role = "pathodesk_test_app"
+        self.require_disposable_role(role)
+        tables = Base.metadata.tables
+        actor, report, version = uuid4(), uuid4(), uuid4()
+        now = datetime.now(timezone.utc)
+        issuance = now + timedelta(minutes=2)
+        with self.committed_schema() as transaction:
+            with transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                for _ in range(2):
+                    grant_database_access(connection, schema=schema, application_role=role)
+                connection.execute(insert(tables["users"]).values(
+                    id=actor, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
+                ))
+
+            with transaction() as connection:
+                connection.execute(text("SET LOCAL ROLE pathodesk_test_app"))
+                self.assertEqual(connection.scalar(text("SELECT current_user")), role)
+                self.assertNotEqual(connection.scalar(text("""
+                    SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = current_schema()
+                """)), role)
+
+                def add(table, **values):
+                    connection.execute(insert(tables[table]).values(**values))
+
+                patient = self.synthetic_patient(connection)
+                add("patient_identifiers", patient_id=patient, system="urn:lab", value="00012")
+                case = insert_numbered_case(connection, now, ZoneInfo("Europe/Berlin"), patient_id=patient)
+                specimen = insert_numbered_specimen(connection, case, position=0)
+                spare = insert_numbered_specimen(connection, case, position=1)
+                add("reports", id=report, case_id=case, status="draft")
+                add("report_drafts", report_id=report, payload={}, format_version=1, revision=1)
+                connection.execute(update(tables["report_drafts"]).values(payload={"editable": True}, revision=2))
+                self.assertEqual(connection.scalar(select(tables["report_drafts"].c.payload)), {"editable": True})
+                connection.execute(delete(tables["report_drafts"]))
+                self.assertIsNone(connection.scalar(select(tables["report_drafts"].c.report_id)))
+                add("editing_locks", report_id=report, user_id=actor, lease_id=uuid4(),
+                    acquired_at=now, renewed_at=now, expires_at=now + timedelta(minutes=5))
+                renewed = now + timedelta(minutes=1)
+                connection.execute(update(tables["editing_locks"]).values(renewed_at=renewed))
+                self.assertEqual(connection.scalar(select(tables["editing_locks"].c.renewed_at)), renewed)
+                connection.execute(delete(tables["editing_locks"]))
+                self.assertIsNone(connection.scalar(select(tables["editing_locks"].c.report_id)))
+                add("report_versions", id=version, report_id=report, case_id=case, version_number=1,
+                    completed_at=now, completed_by=actor, reporting_pathologist_name="Synthetic Pathologist",
+                    patient_snapshot={}, case_snapshot={}, letterhead_snapshot={},
+                    template_contributions_snapshot=[], review_state_snapshot={})
+                add("specimen_findings", report_version_id=version, specimen_id=specimen, case_id=case,
+                    specimen_identifier="A", specimen_name="Synthetic biopsy", position=0)
+                connection.execute(update(tables["report_versions"]).values(sealed_at=now))
+                add("report_version_authorizations", report_version_id=version,
+                    authorized_by=actor, authorized_at=now)
+                self.assertIsNone(connection.scalar(current_issued_version(report)))
+                connection.execute(update(tables["report_version_authorizations"]).values(
+                    issued_by=actor, issued_at=issuance,
+                ))
+                self.assertEqual(connection.scalar(current_issued_version(report)), version)
+                add("audit_events", actor_type="user", actor_id=actor, action="synthetic.issue",
+                    resource_type="report", outcome="success", report_id=report)
+                self.check_rejected_sql(connection, (
+                    ("42501", "CREATE SCHEMA forbidden"),
+                    ("42501", "CREATE TABLE forbidden (id integer)"),
+                    ("42501", "ALTER TABLE reports ADD COLUMN forbidden integer"),
+                    ("42501", "ALTER TABLE reports DISABLE TRIGGER USER"),
+                    ("42501", "CREATE OR REPLACE TRIGGER pathodesk_protected_fields BEFORE UPDATE ON reports "
+                              "FOR EACH ROW EXECUTE FUNCTION pathodesk_protect_fields()"),
+                    ("42501", "SET LOCAL session_replication_role = replica"),
+                    ("42501", "DROP TABLE reports"),
+                    ("42501", "TRUNCATE audit_events"),
+                    ("42501", "UPDATE audit_events SET action = 'rewrite'"),
+                    ("42501", "DELETE FROM audit_events"),
+                    ("42501", "DELETE FROM patients"),
+                    ("42501", "DELETE FROM cases"),
+                    ("42501", "DELETE FROM specimens"),
+                    ("42501", "SELECT * FROM alembic_version"),
+                    ("42501", "UPDATE alembic_version SET version_num = 'rewrite'"),
+                    ("42501", "UPDATE patient_identifiers SET value = 'rewrite'"),
+                    ("23514", "UPDATE cases SET accession_number = 'rewrite'"),
+                    ("23514", "UPDATE specimens SET identifier = 'rewrite'"),
+                    ("23514", "UPDATE cases SET last_specimen_sequence = 0"),
+                    ("23514", "UPDATE accession_counters SET last_sequence = 0"),
+                    ("42501", "UPDATE report_versions SET diagnosis = 'rewrite'"),
+                    ("23514", "UPDATE report_versions SET sealed_at = NULL"),
+                    ("42501", "UPDATE specimen_findings SET specimen_name = 'rewrite'"),
+                    ("42501", "UPDATE report_version_authorizations SET authorized_at = now()"),
+                    ("23514", "UPDATE report_version_authorizations SET issued_at = now()"),
+                    ("42501", "DELETE FROM report_version_authorizations"),
+                ))
+                with self.assertRaises(IntegrityError) as rejected, connection.begin_nested():
+                    add("specimen_findings", report_version_id=version, specimen_id=spare, case_id=case,
+                        specimen_identifier="B", specimen_name="Synthetic biopsy", position=1)
+                self.assertEqual(rejected.exception.orig.sqlstate, "23514")
+                self.assertFalse(connection.scalar(text("""
+                    SELECT has_table_privilege(current_user, 'reports', 'UPDATE WITH GRANT OPTION')
+                """)))
+
+            with transaction() as connection:
+                self.assertEqual(connection.scalar(select(tables["report_versions"].c.sealed_at)), now)
+                self.assertEqual(connection.scalar(select(tables["report_version_authorizations"].c.issued_at)), issuance)
+                self.assertEqual(connection.scalar(select(tables["specimen_findings"].c.specimen_id)), specimen)
+                self.assertEqual(connection.scalar(select(tables["audit_events"].c.action)), "synthetic.issue")
+
+    def test_non_owner_maintenance_role(self):
+        role = "pathodesk_test_maintenance"
+        self.require_disposable_role(role)
+        connection = self.connection
+        patient = self.synthetic_patient(connection)
+        grant_database_access(connection, schema=self.schema,
+                              application_role="pathodesk_test_app", maintenance_role=role)
+        connection.execute(text("SET LOCAL ROLE pathodesk_test_maintenance"))
+        self.assertEqual(connection.scalar(text("SELECT current_user")), role)
+        self.assertEqual(connection.scalar(select(Base.metadata.tables["patients"].c.id)), patient)
+        self.check_rejected_sql(connection, (
+            ("42501", "INSERT INTO patients (id, first_name, last_name, birth_date, revision) "
+                      "SELECT id, first_name, last_name, birth_date, revision FROM patients"),
+            ("42501", "UPDATE patients SET first_name = 'rewrite'"),
+            ("42501", "DELETE FROM patients"),
+            ("42501", "TRUNCATE patients"),
+            ("42501", "CREATE TABLE forbidden (id integer)"),
+            ("42501", "SELECT * FROM alembic_version"),
+        ))
+
+    def test_runtime_connects_with_restricted_login_and_manages_transactions(self):
+        password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
+        if not password:
+            self.skipTest("Disposable runtime login password not supplied")
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual(owner_url.database, "pathodesk_test")
+        application_url = owner_url.set(username="pathodesk_test_app", password=password)
+        actor = uuid4()
+        tables = Base.metadata.tables
+        instant = datetime.now(timezone.utc)
+        berlin = ZoneInfo("Europe/Berlin")
+        with self.committed_schema() as owner_transaction:
+            with owner_transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                grant_database_access(connection, schema=schema, application_role=application_url.username)
+                connection.execute(insert(tables["users"]).values(
+                    id=actor, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
+                ))
+            settings = RuntimeDatabaseSettings(application_url, schema, berlin, pool_size=1, max_overflow=1)
+            runtime = DatabaseRuntime(settings)
+            try:
+                try:
+                    runtime.verify_ready()
+                except DatabaseFailure as failure:
+                    self.fail(f"Runtime readiness failed: {failure.problem} ({failure.sqlstate})")
+                with runtime.session() as first:
+                    first_pid = first.scalar(text("SELECT pg_backend_pid()"))
+                    self.assertEqual(first.execute(text("SELECT session_user, current_user, current_schema()")).one(),
+                                     ("pathodesk_test_app", "pathodesk_test_app", schema))
+                    with runtime.session() as second:
+                        self.assertIsNot(first, second)
+                        second_pid = second.scalar(text("SELECT pg_backend_pid()"))
+                        self.assertNotEqual(second_pid, first_pid)
+                self.assertEqual(runtime.engine.pool.checkedout(), 0)
+                with runtime.session() as reused:
+                    self.assertIn(reused.scalar(text("SELECT pg_backend_pid()")), (first_pid, second_pid))
+                patient = uuid4()
+                with self.assertRaisesRegex(RuntimeError, "force rollback"), runtime.transaction() as session:
+                    session.execute(insert(tables["patients"]).values(
+                        id=patient, first_name="Synthetic", last_name="Rollback", birth_date=date(2000, 1, 1), revision=1,
+                    ))
+                    insert_numbered_case(session.connection(), instant, berlin, patient_id=patient)
+                    raise RuntimeError("force rollback")
+                with runtime.session() as session:
+                    self.assertIsNone(session.scalar(select(tables["patients"].c.id)))
+                    self.assertIsNone(session.scalar(select(tables["accession_counters"].c.last_sequence)))
+                self.assertEqual(runtime.engine.pool.checkedout(), 0)
+
+                report, version = uuid4(), uuid4()
+                with runtime.transaction() as session:
+                    session.execute(insert(tables["patients"]).values(
+                        id=patient, first_name="Synthetic", last_name="Commit", birth_date=date(2000, 1, 1), revision=1,
+                    ))
+                    case = insert_numbered_case(session.connection(), instant, berlin, patient_id=patient)
+                    specimen = insert_numbered_specimen(session.connection(), case, position=0)
+                    session.execute(insert(tables["reports"]).values(id=report, case_id=case, status="completed"))
+                    session.execute(insert(tables["report_versions"]).values(
+                        id=version, report_id=report, case_id=case, version_number=1,
+                        completed_at=instant, completed_by=actor, reporting_pathologist_name="Synthetic Pathologist",
+                        patient_snapshot={}, case_snapshot={}, letterhead_snapshot={},
+                        template_contributions_snapshot=[], review_state_snapshot={},
+                    ))
+                    session.execute(insert(tables["specimen_findings"]).values(
+                        report_version_id=version, specimen_id=specimen, case_id=case,
+                        specimen_identifier="A", specimen_name="Synthetic specimen", position=0,
+                    ))
+                    session.execute(update(tables["report_versions"]).where(
+                        tables["report_versions"].c.id == version,
+                    ).values(sealed_at=instant))
+                with self.assertRaises(DatabaseFailure) as denied, runtime.transaction() as session:
+                    session.execute(text("CREATE TABLE forbidden (id integer)"))
+                self.assertEqual(denied.exception.sqlstate, "42501")
+                with self.assertRaises(DatabaseFailure) as denied, runtime.transaction() as session:
+                    session.execute(update(tables["cases"]).values(accession_number="rewrite"))
+                self.assertEqual(denied.exception.problem, DatabaseProblem.INTEGRITY)
+                with runtime.session() as session:
+                    self.assertEqual(session.scalar(select(tables["report_versions"].c.sealed_at)), instant)
+                    self.assertEqual(session.scalar(select(tables["cases"].c.accession_number)), format_accession(instant.astimezone(berlin).year, 1))
+                self.assertEqual(runtime.engine.pool.checkedout(), 0)
+            finally:
+                runtime.close()
+
+            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+                "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings,
+            ), TestClient(app) as client:
+                self.assertEqual(client.get("/api/health/ready").json(), {
+                    "database": "ready", "database_connectivity": "connected",
+                    "clinical_storage": "temporary_session",
+                    "persistent_api_storage": "disabled",
+                })
+                active = client.app.state.database
+                pool = active.engine.pool
+                self.assertEqual(pool.checkedin(), 1)
+                self.assertEqual(pool.checkedout(), 0)
+                # PostgreSQL may terminate an idle connection. Pre-ping must
+                # replace the broken client before the next readiness request.
+                with self.assertRaises(DatabaseFailure), active.session() as session:
+                    session.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
+                self.assertEqual(client.get("/api/health/ready").json()["database"], "ready")
+            self.assertIsNone(app.state.database)
+            self.assertEqual(pool.checkedin(), 0)
+
+            wrong_schema = RuntimeDatabaseSettings(application_url, "pathodesk_test_missing", berlin)
+            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+                "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=wrong_schema,
+            ), TestClient(app) as client:
+                unavailable = client.get("/api/health/ready")
+                self.assertEqual((unavailable.status_code, unavailable.json()), (503, {
+                    "database": "not_ready", "database_connectivity": "connected",
+                    "clinical_storage": "temporary_session",
+                    "persistent_api_storage": "disabled",
+                }))
+
+    def test_runtime_readiness_rejects_privilege_and_trigger_drift_without_writes(self):
+        password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
+        if not password:
+            self.skipTest("Disposable runtime login password not supplied")
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual(owner_url.database, "pathodesk_test")
+        application_url = owner_url.set(username="pathodesk_test_app", password=password)
+        current_role = "pathodesk_test_app"
+        patients = Base.metadata.tables["patients"]
+
+        with self.committed_schema() as owner_transaction:
+            with owner_transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                grant_database_access(connection, schema=schema, application_role=current_role)
+                self.synthetic_patient(connection)
+                before = connection.execute(select(patients)).all()
+                trigger_definition = connection.scalar(text("""
+                    SELECT pg_get_triggerdef(oid) FROM pg_trigger
+                    WHERE tgrelid = 'audit_events'::regclass AND tgname = 'pathodesk_retain_rows'
+                """))
+            settings = RuntimeDatabaseSettings(application_url, schema, ZoneInfo("Europe/Berlin"))
+            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+                "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings,
+            ), TestClient(app) as client:
+                self.assertEqual(client.get("/api/health/live").status_code, 200)
+                original_ready = client.get("/api/health/ready")
+                self.assertEqual((original_ready.status_code, original_ready.json()), (200, {
+                    "database": "ready", "database_connectivity": "connected",
+                    "clinical_storage": "temporary_session",
+                    "persistent_api_storage": "disabled",
+                }))
+                changes = (
+                    ("REVOKE INSERT ON audit_events FROM", "GRANT INSERT ON audit_events TO"),
+                    ("REVOKE DELETE ON editing_locks FROM", "GRANT DELETE ON editing_locks TO"),
+                    ("REVOKE UPDATE (issued_by) ON report_version_authorizations FROM",
+                     "GRANT UPDATE (issued_by) ON report_version_authorizations TO"),
+                    ("GRANT DELETE ON patients TO", "REVOKE DELETE ON patients FROM"),
+                    ("GRANT UPDATE (diagnosis) ON report_versions TO",
+                     "REVOKE UPDATE (diagnosis) ON report_versions FROM"),
+                    ("GRANT TRUNCATE ON audit_events TO", "REVOKE TRUNCATE ON audit_events FROM"),
+                    ("GRANT SELECT ON alembic_version TO", "REVOKE SELECT ON alembic_version FROM"),
+                    (f'GRANT CREATE ON SCHEMA "{schema}" TO', f'REVOKE CREATE ON SCHEMA "{schema}" FROM'),
+                )
+                statements = [(f"{change} {current_role}", f"{restore} {current_role}") for change, restore in changes]
+                statements.extend((
+                    ("ALTER TABLE cases DISABLE TRIGGER pathodesk_protected_fields",
+                     "ALTER TABLE cases ENABLE TRIGGER pathodesk_protected_fields"),
+                    ("ALTER TABLE report_versions ENABLE REPLICA TRIGGER pathodesk_version_requires_seal",
+                     "ALTER TABLE report_versions ENABLE TRIGGER pathodesk_version_requires_seal"),
+                    ("DROP TRIGGER pathodesk_retain_rows ON audit_events", trigger_definition),
+                ))
+                for change, restore in statements:
+                    with self.subTest(change=change):
+                        with owner_transaction() as connection:
+                            connection.exec_driver_sql(change)
+                        try:
+                            response = client.get("/api/health/ready")
+                            self.assertEqual((response.status_code, response.json()), (503, {
+                                "database": "not_ready", "database_connectivity": "connected",
+                                "clinical_storage": "temporary_session",
+                                "persistent_api_storage": "disabled",
+                            }))
+                        finally:
+                            with owner_transaction() as connection:
+                                connection.exec_driver_sql(restore)
+                self.assertEqual(client.get("/api/health/ready").status_code, 200)
+            with owner_transaction() as connection:
+                self.assertEqual(connection.execute(select(patients)).all(), before)
+
+    @contextmanager
+    def persistent_environment(self):
+        password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
+        if not password:
+            self.skipTest("Disposable runtime login password not supplied")
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual(owner_url.database, "pathodesk_test")
+        app_url = owner_url.set(username="pathodesk_test_app", password=password)
+        actor = uuid4()
+        with self.committed_schema() as owner_transaction:
+            with owner_transaction() as connection:
+                schema = connection.scalar(text("SELECT current_schema()"))
+                grant_database_access(connection, schema=schema, application_role=app_url.username)
+                connection.execute(insert(Base.metadata.tables["users"]).values(
+                    id=actor, username=DEV_ACTOR, first_name="Synthetic", last_name="Development", is_active=True,
+                ))
+            settings = RuntimeDatabaseSettings(app_url, schema, ZoneInfo("Europe/Berlin"))
+            with patch.dict(os.environ, {
+                "PATHODESK_DATABASE_ENABLED": "1", "PATHODESK_PERSISTENT_DEV_ACTOR_ID": str(actor),
+            }), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
+                yield owner_transaction, actor
+
+    @skipUnless(os.environ.get("PATHODESK_PG_BIN"), "Set PATHODESK_PG_BIN to run native PostgreSQL backup recovery")
+    def test_native_backup_recovers_disposable_schema(self):
+        import subprocess
+        from statistics import median
+        from tempfile import TemporaryDirectory
+        from time import perf_counter
+
+        from pathodesk.api import library
+        from pathodesk.clinical_commands import DirectRegisterSpecimen
+        from pathodesk.synthetic_dataset import populate, provision_organizations
+        from pathodesk.synthetic_plan import build_plan
+
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual((owner_url.database, owner_url.username), ("pathodesk_test", "pathodesk_test_runner"))
+        self.assertIn(owner_url.host, ("localhost", "127.0.0.1", "::1"))
+        self.assertFalse(owner_url.query)
+        self.assertIsNone(owner_url.password, "Provide credentials through libpq instead of the backup command.")
+        address = ["-h", owner_url.host, "-p", str(owner_url.port or 5432), "-U", owner_url.username,
+                   "-d", owner_url.database, "-w"]
+        binaries = Path(os.environ["PATHODESK_PG_BIN"])
+        executable_suffix = ".exe" if os.name == "nt" else ""
+
+        def native(program, arguments):
+            result = subprocess.run([str(binaries / (program + executable_suffix)), *address, *arguments],
+                                    capture_output=True, timeout=60, check=False)
+            self.assertEqual(result.returncode, 0, f"{program} failed ({result.returncode}): "
+                             f"{result.stderr.decode(errors='replace')[-1600:]}")
+
+        with self.persistent_environment() as (owner, actor), TemporaryDirectory() as output:
+            settings = RuntimeDatabaseSettings.from_environment()
+            schema = settings.schema
+            self.assertRegex(schema, r"^pathodesk_test_[0-9a-f]{32}$")
+            runtime = DatabaseRuntime(settings)
+            try:
+                with owner() as connection:
+                    provision_organizations(connection)
+                    archive_templates(connection, library)
+                populate(runtime, "test", 81, build_plan(81, 8, 12), Path(output) / "index.json", progress=lambda _: None)
+            finally:
+                runtime.close()
+            tables = Base.metadata.tables
+            with owner() as connection:
+                report, case = connection.execute(select(tables["reports"].c.id, tables["reports"].c.case_id).limit(1)).one()
+                specimen = connection.scalar(select(tables["specimens"].c.id).where(tables["specimens"].c.case_id == case))
+                instant = datetime.now(timezone.utc)
+                version = connection.scalar(insert(tables["report_versions"]).values(
+                    report_id=report, case_id=case, version_number=1, completed_at=instant, completed_by=actor,
+                    reporting_pathologist_name="Synthetic Recovery",
+                    patient_snapshot={"name": "Synthetic snapshot"}, case_snapshot={"case": "Synthetic recovery fixture"},
+                    letterhead_snapshot={}, template_contributions_snapshot=[], review_state_snapshot={},
+                ).returning(tables["report_versions"].c.id))
+                connection.execute(insert(tables["specimen_findings"]).values(
+                    report_version_id=version, specimen_id=specimen, case_id=case, specimen_identifier="A",
+                    specimen_name="Biopsy", position=0, gross_description="Synthetic historical gross findings.",
+                ))
+                connection.execute(update(tables["report_versions"]).where(tables["report_versions"].c.id == version)
+                                   .values(sealed_at=instant))
+                connection.execute(insert(tables["report_version_authorizations"]).values(
+                    report_version_id=version, authorized_at=instant, authorized_by=actor,
+                    issued_at=instant, issued_by=actor,
+                ))
+
+            def inventory(connection):
+                counts = {name: connection.scalar(select(text("count(*)")).select_from(table))
+                          for name, table in tables.items()}
+                sequence = connection.execute(text("SELECT last_value, is_called FROM laboratory_patient_sequence")).one()
+                drafts = connection.execute(select(tables["report_drafts"].c.report_id, tables["report_drafts"].c.payload)
+                                            .order_by(tables["report_drafts"].c.report_id)).all()
+                counters = connection.execute(select(tables["accession_counters"]).order_by(
+                    tables["accession_counters"].c.registration_year)).all()
+                protected = {name: connection.execute(select(tables[name]).order_by(tables[name].c.id)).all()
+                             for name in ("patients", "cases", "specimens", "template_versions", "audit_events", "report_versions")}
+                return counts, sequence, drafts, counters, protected
+
+            with owner() as connection:
+                before = inventory(connection)
+            backup = str(Path(output) / "disposable-schema.dump")
+            native("pg_dump", ["--format=custom", "--no-owner", "--no-privileges", "--schema", schema, "--file", backup])
+            # Only the UUID-named schema created by persistent_environment is replaced.
+            with owner() as connection:
+                connection.execute(DropSchema(schema, cascade=True))
+            native("pg_restore", ["--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", backup])
+            with owner() as connection:
+                self.assertEqual(inventory(connection), before)
+                command.check(self.config(connection, schema))
+                grant_database_access(connection, schema=schema, application_role=settings.url.username)
+            recovered = DatabaseRuntime(settings)
+            try:
+                recovered.verify_ready()
+                with recovered.session() as session:
+                    self.assertEqual(session.scalar(select(tables["specimen_findings"].c.gross_description)),
+                                     "Synthetic historical gross findings.")
+                    self.assertEqual(session.scalar(current_issued_version(report)), version)
+                with recovered.session() as session:
+                    created = clinical_patients.register_patient(session, RegisterPersistentPatient(
+                        first_name="Synthetic", last_name="After Restore", birth_date=date(1981, 1, 1),
+                    ), actor, date(2026, 12, 7))
+                with recovered.session() as session:
+                    registered = clinical_cases.register_case(session, created["id"], RegisterCase(
+                        date_received=date(2025, 10, 1),
+                    ), actor, settings.lab_timezone)
+                    specimen = clinical_drafts.register_specimen(session, registered["id"], DirectRegisterSpecimen(
+                        specimen_name="Synthetic recovery biopsy",
+                    ), actor, settings.lab_timezone)
+                    self.assertTrue(specimen["identifier"].endswith("-A"))
+                operations = {key: [] for key in ("patient", "case", "specimen", "save")}
+
+                def measured(key, operation, *args):
+                    start = perf_counter()
+                    result = operation(*args)
+                    operations[key].append((perf_counter() - start) * 1000)
+                    return result
+
+                with recovered.session() as session:
+                    for number in range(5):
+                        person = measured("patient", clinical_patients.register_patient, session,
+                                          RegisterPersistentPatient(first_name="Synthetic", last_name=f"Timing {number}",
+                                                                    birth_date=date(1980, 1, number + 1)),
+                                          actor, date(2026, 12, 7))
+                        case = measured("case", clinical_cases.register_case, session, person["id"],
+                                        RegisterCase(date_received=date(2025, 10, 1)), actor, settings.lab_timezone)
+                        measured("specimen", clinical_drafts.register_specimen, session, case["id"],
+                                 DirectRegisterSpecimen(specimen_name="Synthetic timing biopsy"), actor, settings.lab_timezone)
+                        report = case["report_id"]
+                        lease = clinical_drafts.acquire_lease(session, report, actor)["lease_id"]
+                        draft = clinical_drafts.create_draft(session, report, actor, lease)
+                        measured("save", clinical_drafts.save_draft, session, report, SavePersistentDraft(
+                            lease_id=lease, revision=draft["revision"], draft=draft["draft"],
+                        ), actor)
+                        clinical_drafts.release_lease(session, report, actor, lease)
+                print("Disposable write timings (ms; 5 samples, median/max): " +
+                      ", ".join(f"{key} {median(values):.1f}/{max(values):.1f}" for key, values in operations.items()))
+            finally:
+                recovered.close()
+
+    def test_synthetic_dataset_counts_replay_and_interruption(self):
+        from tempfile import TemporaryDirectory
+
+        from pathodesk.api import library
+        from pathodesk.numbering import valid_accession
+        from pathodesk import synthetic_dataset
+        from pathodesk.synthetic_dataset import populate, provision_organizations
+        from pathodesk.synthetic_plan import build_plan
+
+        with self.persistent_environment() as (owner, actor), TemporaryDirectory() as directory:
+            with owner() as connection:
+                provision_organizations(connection)
+                provision_organizations(connection)
+                archive_templates(connection, library)
+            settings = RuntimeDatabaseSettings.from_environment()
+            runtime = DatabaseRuntime(settings)
+            try:
+                tables = Base.metadata.tables
+                with runtime.session() as session:
+                    before = session.scalar(select(text("count(*)")).select_from(tables["patients"]))
+                # Preserve a separately registered synthetic record.
+                with runtime.session() as session:
+                    existing = clinical_patients.register_patient(session, RegisterPersistentPatient(
+                        first_name="Synthetic", last_name="Existing", birth_date=date(1980, 1, 1),
+                    ), actor, date(2025, 10, 1))
+                index = Path(directory) / "default.json"
+                plan = build_plan(13)
+                manifest = populate(runtime, "test", 13, plan, index, progress=lambda _: None)
+                self.assertIsNotNone(manifest)
+                self.assertIsNone(populate(runtime, "test", 13, plan, index, progress=lambda _: None))
+                self.assertEqual(json.loads(index.read_text(encoding="utf-8"))["state"], "complete")
+                with runtime.session() as session:
+                    for table, count in (("patients", before + 101), ("cases", 250), ("specimens", 600),
+                                         ("reports", 250), ("report_drafts", 250), ("organizations", 5),
+                                         ("report_versions", 0)):
+                        self.assertEqual(session.scalar(select(text("count(*)")).select_from(tables[table])), count, table)
+                    self.assertEqual(session.scalar(select(tables["patients"].c.last_name)
+                                                    .where(tables["patients"].c.id == existing["id"])), "Existing")
+                    accessions = list(session.scalars(select(tables["cases"].c.accession_number)))
+                    self.assertTrue(all(map(valid_accession, accessions)))
+                    self.assertEqual(len(set(accessions)), 250)
+                    case = manifest["patients"][0]["cases"][0]
+                    specimens = list(session.scalars(select(tables["specimens"].c.identifier).join(tables["cases"])
+                                      .where(tables["cases"].c.accession_number == case["accession"])
+                                      .order_by(tables["specimens"].c.position)))
+                    self.assertTrue(specimens[25].endswith("-Z"))
+                    self.assertTrue(specimens[26].endswith("-AA"))
+                    drafts = [ReportDraft.model_validate(payload["draft"]) for payload in
+                              session.scalars(select(tables["report_drafts"].c.payload))]
+                    self.assertTrue(any(item.diagnosis_review_required for item in drafts))
+                    forms = [form for item in drafts for form in item.template_contributions]
+                    self.assertEqual(len(forms), manifest["template_contributions"])
+                    if "g085_general_mucosal_biopsy_gross" in library:
+                        self.assertGreater(len(forms), 0)
+                    self.assertTrue(all(item.signature is None for item in drafts))
+                with TestClient(app, client=("127.0.0.1", 50000)) as client:
+                    url = f"/api/persistent/patients/{manifest['patients'][0]['patient_id']}/cases"
+                    first, rest = client.get(url).json(), client.get(url, params={"offset": 25}).json()
+                    self.assertEqual((len(first), len(rest)), (25, 3))
+                    self.assertEqual(len({case["id"] for case in [*first, *rest]}), 28)
+                partial_index = Path(directory) / "interrupted.json"
+                with patch("pathodesk.synthetic_dataset._write_case", side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        populate(runtime, "test", 904, build_plan(904, 8, 12), partial_index)
+                with self.assertRaisesRegex(ValueError, "interrupted dataset"):
+                    populate(runtime, "test", 904, build_plan(904, 8, 12), partial_index)
+                # An interruption at a case boundary can resume without registering the same patient twice.
+                interrupted_id = json.loads(partial_index.read_text(encoding="utf-8"))["patients"][0]["patient_id"]
+                plan = build_plan(904, 8, 12)
+                original_write = synthetic_dataset._write_case
+
+                def stop_after_case(*args, **kwargs):
+                    if args[5] == 1:
+                        raise KeyboardInterrupt
+                    return original_write(*args, **kwargs)
+
+                with patch("pathodesk.synthetic_dataset._write_case", side_effect=stop_after_case):
+                    with self.assertRaises(KeyboardInterrupt):
+                        populate(runtime, "test", 904, plan, partial_index, resume=True)
+                recovered = json.loads(partial_index.read_text(encoding="utf-8"))
+                self.assertEqual(len(recovered["patients"]), 1)
+                self.assertEqual(recovered["patients"][0]["patient_id"], interrupted_id)
+                self.assertEqual(len(recovered["patients"][0]["cases"]), 1)
+            finally:
+                runtime.close()
+
+    @skipUnless(os.environ.get("PATHODESK_TEST_BROWSER") == "1", "Disposable PostgreSQL browser verification not requested")
+    def test_persistent_editor_in_browser(self):
+        import shutil
+        import socket
+        import subprocess
+        import threading
+        from time import monotonic, sleep
+
+        import uvicorn
+
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        self.assertIsNotNone(npm, "Node.js and frontend dependencies are required")
+        root = Path(__file__).resolve().parents[1]
+        with self.persistent_environment() as (owner, _), socket.socket() as listener:
+            from pathodesk.api import library
+
+            with owner() as connection:
+                archive_templates(connection, library)
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+            thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            thread.start()
+            try:
+                deadline = monotonic() + 10
+                while thread.is_alive() and not server.started and monotonic() < deadline:
+                    sleep(0.05)
+                self.assertTrue(server.started, "Disposable API did not start")
+                environment = {key: value for key, value in os.environ.items()
+                               if key not in {"PGPASSWORD", "PATHODESK_TEST_RUNTIME_PASSWORD",
+                                              "PATHODESK_TEST_DATABASE_URL", "PATHODESK_DATABASE_URL",
+                                              "PATHODESK_PERSISTENT_DEV_ACTOR_ID"}}
+                environment["PATHODESK_PLAYWRIGHT_DISPOSABLE_API"] = f"http://127.0.0.1:{port}"
+                with socket.socket() as frontend_port:
+                    frontend_port.bind(("127.0.0.1", 0))
+                    environment["PATHODESK_PLAYWRIGHT_WEB_PORT"] = str(frontend_port.getsockname()[1])
+                result = subprocess.run(
+                    [npm, "--prefix", "frontend", "test", "--", "persistentLive.spec.ts"],
+                    env=environment, cwd=root, timeout=100, check=False,
+                )
+                self.assertEqual(result.returncode, 0)
+            finally:
+                server.should_exit = True
+                thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+            with TestClient(app, client=("127.0.0.1", 50000)) as restarted:
+                patients = restarted.get("/api/persistent/patients", params={"given": "Synthetic"}).json()
+                self.assertEqual(len(patients), 1)
+                cases = restarted.get(f"/api/persistent/patients/{patients[0]['id']}/cases").json()
+                self.assertEqual(len(cases), 1)
+                draft = restarted.get(f"/api/persistent/reports/{cases[0]['report_id']}/draft").json()["draft"]
+                self.assertEqual(draft["sections"]["comments"], "Synthetic restart verification 🧪.")
+
+    def test_persistent_registration_revision_and_case_numbering(self):
+        with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            def register(first, birth, identifiers=(), confirmed=()):
+                return client.post("/api/persistent/patients", json={
+                    "first_name": first, "last_name": "López", "birth_date": birth,
+                    "external_identifiers": identifiers, "confirmed_matches": confirmed,
+                })
+
+            external = [{"system": "urn:one", "value": "00012"}, {"system": "urn:two", "value": "00012"}]
+            response = register("Äna  María", "1990-01-01", external)
+            self.assertEqual(response.status_code, 201, response.text)
+            patient = response.json()
+            self.assertEqual(patient["first_name"], "Äna  María")
+            self.assertRegex(patient["identifiers"][0]["value"], r"^LAB-[0-9]{12}-[0-9]$")
+            self.assertEqual(patient["identifiers"][0]["system"], LAB_SYSTEM)
+            same = register("Äna  María", "1990-01-01")
+            self.assertEqual(same.json()["detail"]["code"], "potential_duplicates")
+            self.assertEqual(register("Äna  María", "1990-01-01", confirmed=[patient["id"]]).status_code, 201)
+            duplicate = register("Other", "1991-01-01", external[:1])
+            self.assertEqual(duplicate.json()["detail"], {
+                "code": "identifier_already_registered", "patient_id": patient["id"],
+            })
+            search = client.get("/api/persistent/patients", params={
+                "family": "LÓ", "birth_date": "1990-01-01", "identifier": "001", "namespace": "urn:one",
+            })
+            self.assertEqual([row["id"] for row in search.json()], [patient["id"]])
+            exact = client.get("/api/persistent/patients/by-identifier", params={"system": "urn:two", "value": "00012"})
+            self.assertEqual(exact.json()["id"], patient["id"])
+            path = f"/api/persistent/patients/{patient['id']}"
+            bad_case = client.post(path + "/cases", json={"date_received": "2099-01-01"})
+            self.assertEqual(bad_case.status_code, 422)
+            with owner() as connection:
+                connection.exec_driver_sql("""
+                    CREATE FUNCTION synthetic_reject_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN IF NEW.action = 'case.register' THEN
+                         RAISE EXCEPTION 'synthetic commit failure' USING ERRCODE = '23514';
+                    END IF; RETURN NEW; END $$;
+                """)
+                connection.exec_driver_sql("REVOKE ALL ON FUNCTION synthetic_reject_commit() FROM PUBLIC")
+                connection.exec_driver_sql("""
+                    CREATE CONSTRAINT TRIGGER synthetic_reject_case AFTER INSERT ON audit_events
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION synthetic_reject_commit()
+                """)
+            failed = client.post(path + "/cases", json={"date_received": "2025-01-02"})
+            self.assertEqual(failed.status_code, 409)
+            self.assertNotIn("synthetic commit failure", failed.text)
+            with owner() as connection:
+                for table in ("cases", "reports", "accession_counters"):
+                    self.assertIsNone(connection.scalar(select(Base.metadata.tables[table])))
+                connection.exec_driver_sql("DROP TRIGGER synthetic_reject_case ON audit_events")
+                connection.exec_driver_sql("DROP FUNCTION synthetic_reject_commit()")
+            registered = client.post(path + "/cases", json={"date_received": "2025-01-02"})
+            self.assertEqual(registered.status_code, 201, registered.text)
+            case = registered.json()
+            local_year = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Berlin")).year
+            self.assertEqual(case["accession_number"], format_accession(local_year, 1))
+            second = client.post(path + "/cases", json={"date_received": "2025-01-02", "external_accession": "LAB-000EX"})
+            self.assertEqual(second.status_code, 201, second.text)
+            self.assertEqual(second.json()["accession_number"], "LAB-000EX")
+            correction = client.patch(path, json={"revision": 1, "first_name": "Corrected  Äna"})
+            self.assertEqual(correction.status_code, 200, correction.text)
+            self.assertEqual(correction.json()["revision"], 2)
+            self.assertEqual(client.patch(path, json={"revision": 1, "first_name": "Stale"}).status_code, 409)
+            self.assertEqual(len(client.get(path + "/reports").json()), 2)
+
+    def test_persistent_draft_round_trip_lease_and_template_archive(self):
+        with self.persistent_environment() as (owner, _):
+            template = Template.model_validate({
+                "id": "synthetic_clinical", "version": "1", "label": "Synthetic clinical information",
+                "section": "clinical_information", "source": "Synthetic tests", "clinical_review_status": "Draft",
+                "licensing": "Synthetic",
+                "applicability": {"specimen_types": ["biopsy"], "specimen_names": [{"name": "Synthetic biopsy"}]},
+                "elements": [{"id": "details", "label": "Details", "kind": "text"}],
+                "narrative": [[{"pattern": "{details}"}]],
+            })
+            with owner() as connection:
+                archive_templates(connection, {template.id: template})
+                archive_templates(connection, {template.id: template})
+            with TestClient(app, client=("127.0.0.1", 50000)) as client:
+                patient = client.post("/api/persistent/patients", json={
+                    "first_name": "Synthetic", "last_name": "Patient", "birth_date": "1980-01-01",
+                }).json()
+                response = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={"date_received": "2025-01-02"})
+                self.assertEqual(response.status_code, 201, response.text)
+                case = response.json()
+                report_path = f"/api/persistent/reports/{case['report_id']}"
+                specimen_path = f"/api/persistent/cases/{case['id']}/specimens"
+                for name in ("Synthetic biopsy", "Synthetic excision"):
+                    response = client.post(specimen_path, json={"specimen_name": name})
+                    self.assertEqual(response.status_code, 201, response.text)
+                self.assertTrue(response.json()["identifier"].endswith("-B"))
+                response = client.post(report_path + "/lease")
+                self.assertEqual(response.status_code, 201, response.text)
+                token = {"lease_id": response.json()["lease_id"]}
+                self.assertEqual(client.post(report_path + "/lease").status_code, 409)
+                response = client.post(report_path + "/draft", json=token)
+                self.assertEqual(response.status_code, 201, response.text)
+                draft = response.json()["draft"]
+                specimens = draft["case"]["specimens"]
+                specimens[0]["sections"]["immunohistochemistry"] = "  Negative finding.\n"
+                specimens[0]["expanded_findings"] = ["immunohistochemistry"]
+                specimens[0]["findings_review_required"] = True
+                draft["sections"]["diagnosis"] = "😀 Diagnosis\n"
+                draft["diagnosis_review_required"] = True
+                contribution = str(uuid4())
+                owner_scope = {"scope": "report"} if template.section in ("diagnosis", "clinical_information", "comments") else {
+                    "scope": "specimen", "specimen_id": specimens[0]["id"],
+                }
+                target = draft["sections"] if owner_scope["scope"] == "report" else specimens[0]["sections"]
+                target[template.section] = "😀 Text\n"
+                draft["template_contributions"] = [{
+                    "id": contribution, "report_id": case["report_id"], "template_id": "missing_exact_template",
+                    "template_version": "1", "section": template.section, "owner": owner_scope,
+                    "context": {"specimen_id": specimens[0]["id"], "specimen_identifier": specimens[0]["identifier"],
+                                "catalog_name": "Synthetic biopsy", "specimen_type": None, "anatomical_source": None},
+                    "optional": [], "inputs": {}, "mode": "narrative", "generated_text": "😀",
+                    "inserted_text": "😀", "location": {"kind": "intact", "start": 0, "end": 2},
+                }]
+                save = {**token, "revision": 1, "draft": draft}
+                response = client.put(report_path + "/draft", json=save)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["draft"], draft)
+                self.assertEqual(response.json()["templates"][contribution]["state"], "unavailable")
+                self.assertEqual(client.put(report_path + "/draft", json=save).json()["detail"]["code"], "stale_draft_revision")
+                draft["patient"]["given_names"] = "Overwrite forbidden"
+                denial = client.put(report_path + "/draft", json={**save, "revision": 2})
+                self.assertEqual(denial.json()["detail"]["code"], "canonical_patient_changed")
+                draft["patient"]["given_names"] = "Synthetic"
+                wrong = client.put(report_path + "/draft", json={**save, "revision": 2, "lease_id": str(uuid4())})
+                self.assertEqual(wrong.json()["detail"]["code"], "invalid_or_expired_lease")
+                if owner_scope["scope"] == "report":
+                    contribution = str(uuid4())
+                    draft["template_contributions"][0].update(id=contribution, template_id=template.id,
+                                                               template_version=template.version)
+                    response = client.put(report_path + "/draft", json={**save, "revision": 2})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(client.get(report_path + f"/draft/contributions/{contribution}/template").json()["version"],
+                                     template.version)
+                self.assertEqual(client.get(report_path + "/versions").json(), [])
+                draft_revision = response.json()["revision"]
+                provisional_id = uuid4()
+                provisional = DraftSpecimen(id=provisional_id, specimen_name="Synthetic biopsy")
+                draft["case"]["specimens"].append(provisional.model_dump(mode="json"))
+                response = client.put(report_path + "/draft", json={**token, "revision": draft_revision, "draft": draft})
+                self.assertEqual(response.status_code, 200, response.text)
+                with owner() as connection:
+                    self.assertEqual(connection.scalar(select(Base.metadata.tables["cases"].c.last_specimen_sequence)), 2)
+                response = client.post(report_path + "/draft/specimens", json={
+                    **token, "revision": response.json()["revision"], "provisional_id": str(provisional_id),
+                    "specimen_name": "Synthetic biopsy",
+                })
+                self.assertEqual(response.status_code, 200, response.text)
+                promoted = response.json()["draft"]["case"]["specimens"][-1]
+                self.assertEqual(promoted["id"], str(provisional_id))
+                self.assertTrue(promoted["identifier"].endswith("-C"))
+                order = [specimens[1]["id"], specimens[0]["id"], str(provisional_id)]
+                ordered = client.put(f"/api/persistent/cases/{case['id']}/specimen-order", json={
+                    **token, "revision": response.json()["revision"], "specimen_ids": order,
+                })
+                self.assertEqual(ordered.status_code, 200, ordered.text)
+                draft = ordered.json()["draft"]
+                self.assertEqual([item["id"] for item in draft["case"]["specimens"]], order)
+                self.assertEqual(client.put(report_path + "/lease", json=token).status_code, 200)
+            with TestClient(app, client=("127.0.0.1", 50000)) as restarted:
+                reopened = restarted.get(report_path + "/draft").json()
+                self.assertEqual(reopened["draft"], draft)
+                self.assertEqual(restarted.request("DELETE", report_path + "/draft", json={
+                    **token, "revision": reopened["revision"],
+                }).status_code, 204)
+                self.assertEqual(restarted.get(report_path + "/draft").status_code, 404)
+                self.assertEqual(restarted.get(specimen_path).json()[0]["identifier"], specimens[1]["identifier"])
+
+    def test_persistent_concurrency_and_historical_snapshots(self):
+        timezone_id = ZoneInfo("Europe/Berlin")
+        with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            runtime = app.state.database
+
+            def race(operation):
+                barrier = Barrier(2, timeout=15)
+
+                def worker(slot):
+                    with runtime.engine.connect() as connection:
+                        pid = connection.scalar(text("SELECT pg_backend_pid()"))
+                        connection.rollback()
+                        with Session(connection) as session:
+                            barrier.wait()
+                            try:
+                                return pid, operation(session, slot), None
+                            except ClinicalError as error:
+                                return pid, None, error.detail["code"]
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(worker, range(2)))
+                self.assertEqual(len({item[0] for item in results}), 2)
+                return [item for _, item, code in results if code is None], [code for _, _, code in results if code]
+
+            registrations, conflicts = race(lambda session, slot: clinical_patients.register_patient(
+                session, RegisterPersistentPatient.model_validate({
+                    "first_name": f"Synthetic{slot}", "last_name": "Concurrent", "birth_date": "1980-01-01",
+                    "external_identifiers": [{"system": "urn:race", "value": "00001"}],
+                }), actor, date(2026, 12, 6),
+            ))
+            self.assertEqual(conflicts, ["identifier_already_registered"])
+            patient = registrations[0]
+            cases, conflicts = race(lambda session, _: clinical_cases.register_case(
+                session, patient["id"], RegisterCase(date_received=date(2025, 1, 2)), actor, timezone_id,
+            ))
+            self.assertEqual(conflicts, [])
+            year = datetime.now(timezone.utc).astimezone(timezone_id).year
+            self.assertEqual({row["accession_number"] for row in cases}, {format_accession(year, 1), format_accession(year, 2)})
+            case = cases[0]
+            report_id = case["report_id"]
+            report_path = f"/api/persistent/reports/{report_id}"
+            leases, conflicts = race(lambda session, _: clinical_drafts.acquire_lease(session, report_id, actor))
+            self.assertEqual(conflicts, ["editing_lease_held"])
+            lease = leases[0]["lease_id"]
+            specimen_response = client.post(f"/api/persistent/cases/{case['id']}/specimens", json={
+                "specimen_name": "Synthetic", "lease_id": str(lease),
+            })
+            self.assertEqual(specimen_response.status_code, 201, specimen_response.text)
+            specimen = specimen_response.json()
+            opened = client.post(report_path + "/draft", json={"lease_id": str(lease)}).json()
+            draft = ReportDraft.model_validate(opened["draft"])
+            saved, conflicts = race(lambda session, slot: clinical_drafts.save_draft(
+                session, report_id, SavePersistentDraft(
+                    lease_id=lease, revision=opened["revision"],
+                    draft=draft.model_copy(update={"sections": draft.sections.model_copy(update={"comments": f"  Text {slot}\n"})}),
+                ), actor,
+            ))
+            self.assertEqual(conflicts, ["stale_draft_revision"])
+            self.assertEqual(client.get(report_path + "/draft").json()["draft"]["sections"]["comments"],
+                             saved[0]["draft"].sections.comments)
+            tables = Base.metadata.tables
+            version1, version2 = uuid4(), uuid4()
+            now = datetime.now(timezone.utc)
+            with owner() as connection:
+                # Set server timestamps into the past without violating the lease time constraint.
+                connection.execute(update(tables["editing_locks"]).values(
+                    acquired_at=now - timedelta(minutes=10), renewed_at=now - timedelta(minutes=8),
+                    expires_at=now - timedelta(minutes=3),
+                ))
+                for number, version in ((1, version1), (2, version2)):
+                    connection.execute(insert(tables["report_versions"]).values(
+                        id=version, report_id=report_id, case_id=case["id"], version_number=number,
+                        previous_version_id=None if number == 1 else version1,
+                        completed_by=actor, completed_at=now, reporting_pathologist_name="Synthetic Pathologist",
+                        patient_snapshot={"name": "Historical identity"}, case_snapshot={"accession": case["accession_number"]},
+                        letterhead_snapshot={}, review_state_snapshot={}, template_contributions_snapshot=[],
+                    ))
+                    connection.execute(insert(tables["specimen_findings"]).values(
+                        report_version_id=version, case_id=case["id"], specimen_id=specimen["id"],
+                        specimen_identifier=specimen["identifier"], specimen_name="Historical specimen", position=0,
+                    ))
+                    connection.execute(update(tables["report_versions"]).where(
+                        tables["report_versions"].c.id == version,
+                    ).values(sealed_at=now))
+                connection.execute(insert(tables["report_version_authorizations"]).values(
+                    report_version_id=version1, authorized_at=now, authorized_by=actor,
+                    issued_at=now, issued_by=actor,
+                ))
+            new_lease = client.post(report_path + "/lease")
+            self.assertEqual(new_lease.status_code, 201, new_lease.text)
+            self.assertNotEqual(new_lease.json()["lease_id"], str(lease))
+            self.assertEqual(client.put(report_path + "/lease", json={"lease_id": str(lease)}).status_code, 409)
+            corrected = client.patch(f"/api/persistent/patients/{patient['id']}", json={"revision": 1, "first_name": "Corrected"})
+            self.assertEqual(corrected.status_code, 200, corrected.text)
+            metadata = client.get(report_path).json()
+            self.assertEqual(metadata["latest_completed_version_id"], str(version2))
+            self.assertEqual(metadata["current_issued_version_id"], str(version1))
+            history = client.get(report_path + f"/versions/{version1}").json()
+            self.assertEqual(history["version"]["patient_snapshot"], {"name": "Historical identity"})
+            self.assertEqual(history["specimen_findings"][0]["specimen_name"], "Historical specimen")
+            self.assertEqual(history["authorization"]["issued_by"], str(actor))
+
+    def test_persistent_case_token_and_specimen_registration_coordinate_with_editor(self):
+        with self.persistent_environment() as (owner, _), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            patient = client.post("/api/persistent/patients", json={
+                "first_name": "Synthetic", "last_name": "Coordination", "birth_date": "1980-01-01",
+            }).json()
+            case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={
+                "date_received": "2025-01-02", "requesting_service": "Original service",
+            }).json()
+            case_path = f"/api/persistent/cases/{case['id']}"
+            report_path = f"/api/persistent/reports/{case['report_id']}"
+            specimens_path = case_path + "/specimens"
+            original = {"date_received": "2025-01-02", "expected_modified_at": case["modified_at"]}
+            barrier = Barrier(2, timeout=15)
+
+            def correct(value):
+                barrier.wait()
+                return client.put(case_path, json={**original, "requesting_service": value})
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(correct, ("First correction", "Second correction")))
+            self.assertCountEqual([response.status_code for response in responses], [200, 409])
+            accepted = next(response for response in responses if response.status_code == 200).json()
+            denied = next(response for response in responses if response.status_code == 409).json()
+            self.assertEqual(denied["detail"], {
+                "code": "stale_case_metadata", "modified_at": accepted["modified_at"],
+            })
+            self.assertEqual(client.get(case_path).json()["requesting_service"], accepted["requesting_service"])
+
+            outside = client.post(specimens_path, json={"specimen_name": "First specimen"})
+            self.assertEqual(outside.status_code, 201, outside.text)
+            self.assertTrue(outside.json()["identifier"].endswith("-A"))
+            self.assertIsNone(outside.json()["draft_revision"])
+            token = {"lease_id": client.post(report_path + "/lease").json()["lease_id"]}
+            bypass = client.post(specimens_path, json={"specimen_name": "Denied specimen"})
+            self.assertEqual(bypass.json()["detail"]["code"], "invalid_or_expired_lease")
+            corrected_metadata = {**original, "expected_modified_at": accepted["modified_at"], "requesting_service": "Retained service"}
+            self.assertEqual(client.put(case_path, json=corrected_metadata).json()["detail"]["code"], "invalid_or_expired_lease")
+            before_draft = client.post(specimens_path, json={"specimen_name": "Second specimen", **token})
+            self.assertEqual(before_draft.status_code, 201, before_draft.text)
+            self.assertTrue(before_draft.json()["identifier"].endswith("-B"))
+            working = client.post(report_path + "/draft", json=token).json()
+            working["draft"]["sections"]["clinical_information"] = "  Saved clinical text\n"
+            saved = client.put(report_path + "/draft", json={
+                **token, "revision": working["revision"], "draft": working["draft"],
+            }).json()
+            for context in ({}, {"lease_id": str(uuid4()), "draft_revision": saved["revision"]},
+                            {**token, "draft_revision": working["revision"]}):
+                with self.subTest(context=context):
+                    self.assertEqual(client.post(specimens_path, json={"specimen_name": "Denied", **context}).status_code, 409)
+                    self.assertEqual(client.put(case_path, json={**corrected_metadata, **context}).status_code, 409)
+            with owner() as connection:
+                self.assertEqual(connection.scalar(select(Base.metadata.tables["cases"].c.last_specimen_sequence)), 2)
+
+            case_response = client.put(case_path, json={
+                **corrected_metadata, **token, "draft_revision": saved["revision"],
+            })
+            self.assertEqual(case_response.status_code, 200, case_response.text)
+            self.assertEqual(case_response.json()["draft_revision"], saved["revision"] + 1)
+            self.assertEqual(client.put(report_path + "/draft", json={
+                **token, "revision": saved["revision"], "draft": saved["draft"],
+            }).json()["detail"]["code"], "stale_draft_revision")
+            added = client.post(specimens_path, json={
+                "specimen_name": "Third specimen", **token, "draft_revision": case_response.json()["draft_revision"],
+            })
+            self.assertEqual(added.status_code, 201, added.text)
+            self.assertTrue(added.json()["identifier"].endswith("-C"))
+            opened = client.get(report_path + "/draft").json()
+            self.assertEqual(opened["revision"], added.json()["draft_revision"])
+            self.assertEqual(opened["draft"]["sections"]["clinical_information"], "  Saved clinical text\n")
+            self.assertEqual(opened["draft"]["case"]["requesting_service"], "Retained service")
+            self.assertEqual(len(opened["draft"]["case"]["specimens"]), 3)
+            self.assertEqual(opened["draft"]["case"]["accession_number"], case["accession_number"])
+            self.assertEqual(opened["draft"]["patient"]["id"], patient["id"])
+
+    def test_persistent_reset_requires_explicit_diagnosis_review_acknowledgment(self):
+        with self.persistent_environment(), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            patient = client.post("/api/persistent/patients", json={
+                "first_name": "Synthetic", "last_name": "Reset", "birth_date": "1980-01-01",
+            }).json()
+            case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={"date_received": "2025-01-02"}).json()
+            specimen_path = f"/api/persistent/cases/{case['id']}/specimens"
+            first = client.post(specimen_path, json={"specimen_name": "Reset specimen"}).json()
+            client.post(specimen_path, json={"specimen_name": "Unrelated specimen"}).raise_for_status()
+            report = f"/api/persistent/reports/{case['report_id']}"
+            token = {"lease_id": client.post(report + "/lease").json()["lease_id"]}
+            working = client.post(report + "/draft", json=token).json()
+            payload = working["draft"]
+            first_draft, second_draft = payload["case"]["specimens"]
+            first_draft["sections"]["microscopic_description"] = "Supporting synthetic finding"
+            first_draft["expanded_findings"] = ["immunohistochemistry"]
+            second_draft["sections"]["gross_description"] = "Unrelated finding"
+            payload["sections"]["diagnosis"] = "😀 Diagnosis\n"
+            contribution = {
+                "id": str(uuid4()), "report_id": case["report_id"], "template_id": "unavailable_synthetic",
+                "template_version": "1", "section": "diagnosis", "owner": {"scope": "report"},
+                "context": {"specimen_id": first["id"], "specimen_identifier": first["identifier"],
+                            "catalog_name": "Reset specimen", "specimen_type": None, "anatomical_source": None},
+                "optional": [], "inputs": {}, "mode": "narrative", "generated_text": "😀",
+                "inserted_text": "😀", "location": {"kind": "intact", "start": 0, "end": 2},
+            }
+            payload["template_contributions"] = [contribution]
+
+            def save(revision, draft):
+                response = client.put(report + "/draft", json={**token, "revision": revision, "draft": draft})
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()
+
+            saved = save(working["revision"], payload)
+            first_draft["sections"]["microscopic_description"] = ""
+            self.assertFalse(payload["diagnosis_review_required"])
+            ordinary_save = save(saved["revision"], payload)
+            self.assertTrue(ordinary_save["draft"]["diagnosis_review_required"])
+            still_required = save(ordinary_save["revision"], payload)
+            self.assertTrue(still_required["draft"]["diagnosis_review_required"])
+            acknowledged = client.post(report + "/draft/diagnosis-review/acknowledge", json={
+                **token, "revision": still_required["revision"],
+            })
+            self.assertEqual(acknowledged.status_code, 200, acknowledged.text)
+            self.assertFalse(acknowledged.json()["draft"]["diagnosis_review_required"])
+            first_draft["sections"]["microscopic_description"] = "Restored finding"
+            restored = save(acknowledged.json()["revision"], payload)
+            reset = client.post(report + f"/draft/specimens/{first['id']}/reset", json={
+                **token, "revision": restored["revision"],
+            })
+            self.assertEqual(reset.status_code, 200, reset.text)
+            result = reset.json()
+            draft = result["draft"]
+            self.assertTrue(draft["diagnosis_review_required"])
+            self.assertEqual(draft["sections"]["diagnosis"], "😀 Diagnosis\n")
+            self.assertEqual(draft["template_contributions"], [contribution])
+            self.assertEqual(draft["case"]["specimens"][0]["id"], first["id"])
+            self.assertEqual(draft["case"]["specimens"][0]["identifier"], first["identifier"])
+            self.assertEqual(draft["case"]["specimens"][0]["specimen_name"], first["specimen_name"])
+            self.assertEqual(draft["case"]["specimens"][0]["expanded_findings"], [])
+            self.assertEqual(draft["case"]["specimens"][1], second_draft)
+            self.assertEqual(client.get(report + "/versions").json(), [])
+            draft["sections"]["diagnosis"] = ""
+            draft["template_contributions"][0]["location"] = {"kind": "deleted"}
+            self.assertFalse(save(result["revision"], draft)["draft"]["diagnosis_review_required"])
+
+    def test_persistent_chronology_reason_and_historical_case_snapshot_are_preserved(self):
+        with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            demographic_reason = "Synthetic identity incomplete"
+            patient = client.post("/api/persistent/patients", json={
+                "last_name": "Synthetic", "birth_date": "2000-01-01",
+                "demographic_exceptions": {"first_name": demographic_reason},
+            }).json()
+            case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={
+                "date_received": "2000-01-02", "requesting_service": "Historical service",
+            }).json()
+            case_path = f"/api/persistent/cases/{case['id']}"
+            report = f"/api/persistent/reports/{case['report_id']}"
+            specimen = {"specimen_name": "Synthetic prenatal specimen", "collection_date": "1999-12-29"}
+            self.assertEqual(client.post(case_path + "/specimens", json=specimen).status_code, 422)
+            response = client.post(case_path + "/specimens", json={**specimen, "prenatal_reason": "  Documented exception A  "})
+            self.assertEqual(response.status_code, 201, response.text)
+            first = response.json()
+            self.assertTrue(first["identifier"].endswith("-A"))
+            token = {"lease_id": client.post(report + "/lease").json()["lease_id"]}
+            draft = client.post(report + "/draft", json=token).json()
+            changed = client.put(case_path + f"/specimens/{first['id']}", json={
+                **specimen, **token, "revision": draft["revision"], "collection_date": "1999-12-30",
+                "prenatal_reason": "Documented exception B",
+            })
+            self.assertEqual(changed.status_code, 200, changed.text)
+            exceptions = client.get(f"/api/persistent/specimens/{first['id']}/chronology-exceptions").json()
+            self.assertEqual([(item["operation"], item["reason"], item["actor_id"]) for item in exceptions], [
+                ("specimen.correct", "Documented exception B", str(actor)),
+                ("specimen.register", "  Documented exception A  ", str(actor)),
+            ])
+            self.assertTrue(all(item["occurred_at"] and item["kind"] == "prenatal_collection" for item in exceptions))
+            version = uuid4()
+            now = datetime.now(timezone.utc)
+            tables = Base.metadata.tables
+            with owner() as connection:
+                event = tables["audit_events"]
+                self.assertEqual(connection.scalar(select(event.c.details).where(event.c.action == "patient.register"))["demographic_exceptions"],
+                                 {"first_name": demographic_reason})
+                connection.execute(insert(tables["report_versions"]).values(
+                    id=version, report_id=case["report_id"], case_id=case["id"], version_number=1,
+                    completed_by=actor, completed_at=now, reporting_pathologist_name="Synthetic Pathologist",
+                    patient_snapshot={}, case_snapshot={"requesting_service": "Historical service"},
+                    letterhead_snapshot={}, review_state_snapshot={}, template_contributions_snapshot=[],
+                ))
+                connection.execute(insert(tables["specimen_findings"]).values(
+                    report_version_id=version, case_id=case["id"], specimen_id=first["id"],
+                    specimen_identifier=first["identifier"], specimen_name=first["specimen_name"], position=0,
+                ))
+                connection.execute(update(tables["report_versions"]).where(
+                    tables["report_versions"].c.id == version,
+                ).values(sealed_at=now))
+            updated_case = client.put(case_path, json={
+                **token, "draft_revision": changed.json()["revision"], "expected_modified_at": case["modified_at"],
+                "date_received": "2000-01-02", "requesting_service": "Current service",
+            })
+            self.assertEqual(updated_case.status_code, 200, updated_case.text)
+            history = client.get(report + f"/versions/{version}").json()
+            self.assertEqual(history["version"]["case_snapshot"], {"requesting_service": "Historical service"})
+
+    def add(self, table_name, **values):
+        table = Base.metadata.tables[table_name]
+        self.connection.execute(insert(table).values(**values))
+
+    def reject(self, table, **values):
+        with self.assertRaises(IntegrityError), self.connection.begin_nested():
+            self.add(table, **values)
+
+    def test_clinical_relationships_and_jsonb(self):
+        payload = json.loads((Path(__file__).parent / "fixtures" / "report_draft.json").read_text(encoding="utf-8"))
+        draft = ReportDraft.model_validate(payload)
+        payload = draft.model_dump(mode="json")
+        patient, case, report = draft.patient.id, draft.case.id, draft.id
+        other_case, other_report, other_patient = uuid4(), uuid4(), uuid4()
+        for patient_id in (patient, other_patient):
+            self.add("patients", id=patient_id, first_name="Synthetic", last_name="Example",
+                     birth_date=date(1990, 1, 1), revision=1)
+        self.add("patient_identifiers", patient_id=patient, system="urn:example:mrn", value="00012")
+        self.reject("patient_identifiers", patient_id=other_patient, system="urn:example:mrn", value="00012")
+        self.add("patient_identifiers", patient_id=other_patient, system="urn:other:mrn", value="00012")
+        accession = format_accession(2026, 1)
+        self.reject("cases", patient_id=uuid4(), accession_number=accession)
+        self.add("cases", id=case, patient_id=patient, accession_number=accession)
+        self.reject("cases", patient_id=other_patient, accession_number=accession)
+        self.add("cases", id=other_case, patient_id=patient, accession_number=format_accession(2026, 2))
+        self.add("reports", id=report, case_id=case, status="draft")
+        self.reject("reports", case_id=case, status="draft")
+        self.add("reports", id=other_report, case_id=other_case, status="draft")
+        specimen = draft.case.specimens[0].id
+        self.add("specimens", id=specimen, case_id=case, identifier="A", position=0)
+        self.reject("specimens", case_id=case, identifier="A", position=1)
+        other_specimen = uuid4()
+        self.add("specimens", id=other_specimen, case_id=other_case, identifier="A", position=0)
+        self.add("report_drafts", report_id=report, payload=payload, format_version=1, revision=1)
+        self.reject("report_drafts", report_id=report, payload=payload, format_version=1, revision=2)
+        saved = self.connection.scalar(select(Base.metadata.tables["report_drafts"].c.payload))
+        self.assertEqual(saved, payload)
+        self.assertEqual(ReportDraft.model_validate(saved), draft)
+
+        actor, version = uuid4(), uuid4()
+        self.add("users", id=actor, username="synthetic", first_name="Synthetic", last_name="User", is_active=True)
+        now = datetime.now(timezone.utc)
+        lease = dict(report_id=report, user_id=actor, acquired_at=now, renewed_at=now,
+                     expires_at=now + timedelta(minutes=5))
+        self.add("editing_locks", lease_id=uuid4(), **lease)
+        self.reject("editing_locks", lease_id=uuid4(), **lease)
+        version_values = dict(
+            id=version, report_id=report, case_id=case, version_number=1,
+            reporting_pathologist_name="Synthetic User", completed_by=actor, patient_snapshot={},
+            case_snapshot={}, letterhead_snapshot={}, template_contributions_snapshot=[], review_state_snapshot={},
+        )
+        self.reject("report_versions", **(version_values | {"case_id": other_case}))
+        self.add("report_versions", **version_values)
+        self.reject("report_versions", **(version_values | {"id": uuid4()}))
+        self.reject("report_versions", **(version_values | {
+            "id": uuid4(), "report_id": other_report, "case_id": other_case, "previous_version_id": version,
+        }))
+        self.reject("report_drafts", report_id=other_report, base_version_id=version,
+                    payload=payload, format_version=1, revision=1)
+        self.reject("specimen_findings", report_version_id=version, specimen_id=specimen,
+                    case_id=other_case, specimen_identifier="A", specimen_name="Biopsy", position=0)
+        self.reject("specimen_findings", report_version_id=version, specimen_id=other_specimen,
+                    case_id=case, specimen_identifier="A", specimen_name="Biopsy", position=0)
+        self.add("specimen_findings", report_version_id=version, specimen_id=specimen,
+                 case_id=case, specimen_identifier="A", specimen_name="Biopsy", position=0)
+        with self.assertRaises(IntegrityError), self.connection.begin_nested():
+            specimens = Base.metadata.tables["specimens"]
+            self.connection.execute(delete(specimens).where(specimens.c.id == specimen))
+
+    def test_composite_keys(self):
+        user, role, permission = uuid4(), uuid4(), uuid4()
+        self.add("users", id=user, username="synthetic", first_name="Synthetic", last_name="User", is_active=True)
+        self.add("roles", id=role, name="Synthetic role", is_active=True)
+        self.add("permissions", id=permission, code="synthetic.read")
+        self.add("user_roles", user_id=user, role_id=role)
+        self.reject("user_roles", user_id=user, role_id=role)
+        self.add("role_permissions", role_id=role, permission_id=permission)
+        self.reject("role_permissions", role_id=role, permission_id=permission)
+
+    def test_counter_bounds(self):
+        self.add("accession_counters", registration_year=2026, last_sequence=0)
+        self.add("accession_counters", registration_year=2027, last_sequence=999999)
+        for year, sequence in ((0, 0), (10000, 0), (2028, -1), (2029, 1000000), (2030, None)):
+            self.reject("accession_counters", registration_year=year, last_sequence=sequence)
+        patient = self.synthetic_patient(self.connection)
+        self.reject("cases", patient_id=patient, accession_number="external", last_specimen_sequence=-1)
+
+    @staticmethod
+    def synthetic_patient(connection):
+        return connection.scalar(insert(Base.metadata.tables["patients"]).values(
+            first_name="Synthetic", last_name="Example", birth_date=date(1990, 1, 1), revision=1,
+        ).returning(Base.metadata.tables["patients"].c.id))
+
+    def test_accession_year_collision_exhaustion_and_rollback(self):
+        connection = self.connection
+        patient = self.synthetic_patient(connection)
+        instant = datetime(2025, 12, 31, 23, 30, tzinfo=timezone.utc)
+        berlin = ZoneInfo("Europe/Berlin")
+        cases = Base.metadata.tables["cases"]
+        counters = Base.metadata.tables["accession_counters"]
+        first = format_accession(2026, 1)
+        self.add("cases", patient_id=patient, accession_number=first)
+
+        with connection.begin_nested() as pending:
+            rolled_back = insert_numbered_case(connection, instant, berlin, patient_id=patient)
+            pending.rollback()
+        self.assertIsNone(connection.scalar(select(cases.c.id).where(cases.c.id == rolled_back)))
+        self.assertIsNone(connection.scalar(select(counters.c.last_sequence)))
+
+        for zone, year, expected_sequence in ((berlin, 2026, 2), (berlin, 2026, 3), (ZoneInfo("UTC"), 2025, 1)):
+            case = insert_numbered_case(connection, instant, zone, patient_id=patient)
+            number = connection.scalar(select(cases.c.accession_number).where(cases.c.id == case))
+            self.assertEqual(number, format_accession(year, expected_sequence))
+        self.assertEqual(connection.scalar(select(cases.c.accession_number).where(cases.c.accession_number == first)), first)
+
+        connection.execute(update(counters).where(counters.c.registration_year == 2026).values(last_sequence=999999))
+        with self.assertRaises(OverflowError):
+            insert_numbered_case(connection, instant, berlin, patient_id=patient)
+
+    def test_specimen_collision_alphabetical_boundary_and_rollback(self):
+        connection = self.connection
+        case, patient = uuid4(), self.synthetic_patient(connection)
+        self.add("cases", id=case, patient_id=patient, accession_number="EX-00007", last_specimen_sequence=24)
+        self.add("specimens", case_id=case, identifier="EX-00007-Y", position=0)
+        specimens = Base.metadata.tables["specimens"]
+        with connection.begin_nested() as pending:
+            rolled_back = insert_numbered_specimen(connection, case, position=4)
+            pending.rollback()
+        self.assertIsNone(connection.scalar(select(specimens.c.id).where(specimens.c.id == rolled_back)))
+        for suffix, position in (("Z", 8), ("AA", 1)):
+            specimen = insert_numbered_specimen(connection, case, position=position)
+            self.assertEqual(connection.execute(
+                select(specimens.c.identifier, specimens.c.position).where(specimens.c.id == specimen)
+            ).one(), (f"EX-00007-{suffix}", position))
+        with self.assertRaisesRegex(ValueError, "unknown case"):
+            insert_numbered_specimen(connection, uuid4(), position=0)
+
+    @contextmanager
+    def committed_schema(self):
+        """A disposable namespace visible to multiple independent transactions."""
+        engine = self.connection.engine
+        schema = "pathodesk_test_" + uuid4().hex
+
+        @contextmanager
+        def transaction():
+            with engine.begin() as connection:
+                connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+                connection.execute(text("SET LOCAL lock_timeout TO '15s'"))
+                yield connection
+
+        with engine.begin() as connection:
+            command.upgrade(self.config(connection, schema), "head")
+        try:
+            yield transaction
+        finally:
+            with engine.begin() as connection:
+                connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+            with engine.connect() as connection:
+                self.assertIsNone(connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}))
+
+    def test_concurrent_allocations_and_committed_nonreuse(self):
+        instant = datetime(2026, 4, 1, tzinfo=timezone.utc)
+        berlin = ZoneInfo("Europe/Berlin")
+        cases = Base.metadata.tables["cases"]
+        specimens = Base.metadata.tables["specimens"]
+        counters = Base.metadata.tables["accession_counters"]
+        with self.committed_schema() as transaction:
+            with transaction() as connection:
+                patient = self.synthetic_patient(connection)
+
+            def race(allocate):
+                barrier = Barrier(4, timeout=15)
+
+                def worker(slot):
+                    with transaction() as connection:
+                        pid = connection.scalar(text("SELECT pg_backend_pid()"))
+                        barrier.wait()
+                        identity = allocate(connection, slot)
+                    return pid, identity
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(worker, range(4)))
+                self.assertEqual(len({pid for pid, _ in results}), 4)
+                self.assertEqual(len({identity for _, identity in results}), 4)
+                return results[0][1]
+
+            case = race(lambda conn, _: insert_numbered_case(conn, instant, berlin, patient_id=patient))
+            with transaction() as connection:
+                self.assertEqual(set(connection.scalars(select(cases.c.accession_number))),
+                                 {format_accession(2026, seq) for seq in range(1, 5)})
+                next_case = insert_numbered_case(connection, instant, berlin, patient_id=patient)
+                self.assertEqual(connection.scalar(select(cases.c.last_specimen_sequence).where(cases.c.id == next_case)), 0)
+                self.assertEqual(connection.scalar(select(counters.c.last_sequence)), 5)
+
+            first_specimen = race(lambda conn, slot: insert_numbered_specimen(conn, case, position=slot))
+            with transaction() as connection:
+                accession = connection.scalar(select(cases.c.accession_number).where(cases.c.id == case))
+                self.assertEqual(set(connection.scalars(select(specimens.c.identifier))),
+                                 {f"{accession}-{suffix}" for suffix in "ABCD"})
+                connection.execute(update(specimens).where(specimens.c.id == first_specimen).values(
+                    removed_at=instant,
+                ))
+            with transaction() as connection:
+                new_specimen = insert_numbered_specimen(connection, case, position=0)
+                self.assertEqual(connection.scalar(
+                    select(specimens.c.identifier).where(specimens.c.id == new_specimen)
+                ), f"{accession}-E")
+
+    def test_permanent_identity_and_demographic_exceptions(self):
+        connection = self.connection
+        tables = Base.metadata.tables
+        patient, case, specimen = uuid4(), uuid4(), uuid4()
+        self.reject("patients", id=patient, revision=1)
+        self.add("patients", id=patient, revision=1, demographic_exceptions={
+            "first_name": "Identity unavailable", "last_name": "Identity unavailable",
+            "birth_date": "Date unavailable",
+        })
+        self.add("patient_identifiers", patient_id=patient, system="urn:lab", value="00012")
+        self.add("cases", id=case, patient_id=patient, accession_number="EX-00007", last_specimen_sequence=1)
+        self.add("specimens", id=specimen, case_id=case, identifier="EX-00007-A", position=0)
+        self.add("accession_counters", registration_year=2026, last_sequence=3)
+        for statement in (
+            update(tables["patients"]).values(id=uuid4()),
+            update(tables["patients"]).values(created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+            update(tables["patient_identifiers"]).values(value="00013"),
+            update(tables["cases"]).values(accession_number="other"),
+            update(tables["cases"]).values(last_specimen_sequence=0),
+            update(tables["specimens"]).values(identifier="other"),
+            update(tables["accession_counters"]).values(last_sequence=2),
+            *(delete(tables[name]) for name in ("patients", "patient_identifiers", "cases", "specimens", "accession_counters")),
+        ):
+            with self.assertRaises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)
+        self.reject("specimens", case_id=case, identifier="EX-00007-A", position=1)
+        connection.execute(update(tables["patients"]).values(
+            first_name="Synthetic", last_name="Corrected", birth_date=date(2000, 1, 1),
+            demographic_exceptions={}, revision=2,
+        ))
+        connection.execute(update(tables["specimens"]).values(position=2))
+
+    def test_sealing_issuance_and_repeated_amendments(self):
+        tables = Base.metadata.tables
+        instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        case, report, specimen, spare_specimen, user = (uuid4() for _ in range(5))
+        versions = tables["report_versions"]
+        findings = tables["specimen_findings"]
+        auth = tables["report_version_authorizations"]
+        reports = tables["reports"]
+        drafts = tables["report_drafts"]
+        with self.committed_schema() as transaction:
+            with transaction() as connection:
+                patient = self.synthetic_patient(connection)
+                connection.execute(insert(tables["cases"]).values(id=case, patient_id=patient, accession_number="000-EX"))
+                connection.execute(insert(reports).values(id=report, case_id=case, status="draft"))
+                connection.execute(insert(tables["specimens"]), [
+                    dict(id=specimen, case_id=case, identifier="A", position=0),
+                    dict(id=spare_specimen, case_id=case, identifier="B", position=1),
+                ])
+                connection.execute(insert(tables["users"]).values(
+                    id=user, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
+                ))
+                for status in ("draft", "in_progress", "completed", "finalized", "amendment_in_progress", "amended", "cancelled"):
+                    connection.execute(update(reports).values(status=status))
+                with self.assertRaises(IntegrityError), connection.begin_nested():
+                    connection.execute(update(reports).values(status="unsupported"))
+
+            def version_values(number, predecessor=None):
+                return dict(report_id=report, case_id=case, version_number=number, completed_by=user,
+                            reporting_pathologist_name="Synthetic User", patient_snapshot={}, case_snapshot={},
+                            letterhead_snapshot={}, template_contributions_snapshot=[], review_state_snapshot={},
+                            completed_at=instant, previous_version_id=predecessor,
+                            amendment_reason="Synthetic amendment" if predecessor else None)
+
+            with self.assertRaises(IntegrityError), transaction() as connection:
+                connection.execute(insert(versions).values(**version_values(1)))
+
+            def create_version(connection, number, predecessor=None):
+                version = connection.scalar(insert(versions).values(
+                    **version_values(number, predecessor),
+                ).returning(versions.c.id))
+                with self.assertRaises(IntegrityError), connection.begin_nested():
+                    connection.execute(update(versions).where(versions.c.id == version).values(sealed_at=instant))
+                connection.execute(insert(findings).values(
+                    report_version_id=version, specimen_id=specimen, case_id=case,
+                    specimen_identifier="A", specimen_name="Biopsy", position=0,
+                ))
+                connection.execute(update(versions).where(versions.c.id == version).values(sealed_at=instant))
+                return version
+
+            def authorize(connection, version):
+                connection.execute(insert(auth).values(
+                    report_version_id=version, authorized_at=instant, authorized_by=user,
+                ))
+
+            def issue(connection, version, offset):
+                connection.execute(update(auth).where(auth.c.report_version_id == version).values(
+                    issued_at=instant + timedelta(minutes=offset), issued_by=user,
+                ))
+
+            with transaction() as connection:
+                original = create_version(connection, 1)
+                self.assertIsNone(connection.scalar(current_issued_version(report)))
+                authorize(connection, original)
+                self.assertIsNone(connection.scalar(current_issued_version(report)))
+                issue(connection, original, 1)
+                connection.execute(update(reports).values(status="finalized"))
+
+            with transaction() as connection:
+                connection.execute(update(reports).values(status="amendment_in_progress"))
+                connection.execute(insert(drafts).values(
+                    report_id=report, base_version_id=original, payload={}, format_version=1, revision=1,
+                ))
+                connection.execute(update(drafts).values(payload={"editable": True}, revision=2))
+                self.assertEqual(connection.scalar(current_issued_version(report)), original)
+                for statement in (
+                    update(versions).values(diagnosis="rewrite"),
+                    delete(versions),
+                    update(findings).values(gross_description="rewrite"),
+                    delete(findings),
+                    insert(findings).values(report_version_id=original, specimen_id=spare_specimen, case_id=case,
+                                            specimen_identifier="B", specimen_name="Biopsy", position=1),
+                    update(auth).values(issued_at=instant + timedelta(minutes=2)),
+                    delete(auth),
+                ):
+                    with self.assertRaises(IntegrityError), connection.begin_nested():
+                        connection.execute(statement)
+                # Abandon only the working copy and return to the previous issued status.
+                connection.execute(delete(drafts))
+                connection.execute(update(reports).values(status="finalized"))
+                self.assertEqual(connection.scalar(current_issued_version(report)), original)
+
+            predecessor = original
+            for number in (2, 3):
+                with transaction() as connection:
+                    connection.execute(update(reports).values(status="amendment_in_progress"))
+                    amendment = create_version(connection, number, predecessor)
+                    authorize(connection, amendment)
+                    self.assertEqual(connection.scalar(current_issued_version(report)), predecessor)
+                    issue(connection, amendment, number)
+                    connection.execute(update(reports).values(status="amended"))
+                    predecessor = amendment
+            with transaction() as connection:
+                connection.execute(update(reports).values(status="cancelled"))
+                self.assertEqual(connection.scalar(current_issued_version(report)), predecessor)
+                self.assertEqual(list(connection.scalars(select(versions.c.version_number).order_by(versions.c.version_number))), [1, 2, 3])
+                self.assertEqual(connection.scalar(select(auth.c.issued_by).where(auth.c.report_version_id == original)), user)
+                self.assertEqual(connection.scalar(select(tables["cases"].c.accession_number)), "000-EX")
+                self.assertEqual(connection.execute(select(reports.c.id, reports.c.case_id)).one(), (report, case))
+
+    def test_template_and_audit_history(self):
+        connection = self.connection
+        tables = Base.metadata.tables
+        template = uuid4()
+        self.add("templates", id=template, template_key="synthetic", is_active=True)
+        for version in ("1", "2"):
+            self.add("template_versions", template_id=template, version=version, label="Synthetic",
+                     section="diagnosis", definition={}, content_hash=version, source="Synthetic",
+                     clinical_review_status="draft", licensing="Synthetic")
+        self.add("audit_events", actor_type="system", action="synthetic.test", resource_type="report", outcome="success")
+        for statement in (
+            update(tables["template_versions"]).values(definition={"changed": True}),
+            delete(tables["template_versions"]),
+            update(tables["audit_events"]).values(action="changed"),
+            delete(tables["audit_events"]),
+        ):
+            with self.assertRaises(IntegrityError), connection.begin_nested():
+                connection.execute(statement)

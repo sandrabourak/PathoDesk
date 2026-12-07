@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 test("case and specimen fields stay independent and only populated findings print", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  await page.goto("/");
+  await page.goto("/?storage=temporary");
   await registerPatient(page, "Synthetic", "Clinical fields");
   const creation = await newReportForm(page, "SYN-FIELDS-C");
   await creation.getByRole("button", { name: "Create", exact: true }).click();

@@ -1,0 +1,104 @@
+"""Strict request contracts for the persistent clinical API."""
+
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field, StrictStr, field_validator
+
+from .drafts import CalendarDate, DraftPatientIdentifier, ReportDraft
+from .models import AdministrativeSex, PatientName, RecordModel
+
+
+class PatientDemographics(RecordModel):
+    first_name: PatientName | None = None
+    middle_names: PatientName | None = None
+    last_name: PatientName | None = None
+    birth_date: CalendarDate | None = None
+    administrative_gender: AdministrativeSex | None = None
+    street_address: StrictStr | None = None
+    address_line_2: StrictStr | None = None
+    postal_code: StrictStr | None = None
+    city: StrictStr | None = None
+    region: StrictStr | None = None
+    country: StrictStr | None = None
+    telephone: StrictStr | None = None
+    email: StrictStr | None = None
+    comments: StrictStr | None = None
+    demographic_exceptions: dict[str, StrictStr] = Field(default_factory=dict)
+
+    @field_validator("first_name", "last_name")
+    @classmethod
+    def reject_blank_names(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("Provide a name or an explicit null with an exception reason")
+        return value
+
+
+class RegisterPersistentPatient(PatientDemographics):
+    external_identifiers: tuple[DraftPatientIdentifier, ...] = ()
+    confirmed_matches: tuple[UUID, ...] = ()
+
+
+class CorrectPatient(PatientDemographics):
+    revision: int = Field(strict=True, ge=1)
+    add_identifiers: tuple[DraftPatientIdentifier, ...] = ()
+    confirmed_matches: tuple[UUID, ...] = ()
+
+
+class CaseMetadata(RecordModel):
+    date_received: CalendarDate
+    requesting_physician: StrictStr | None = None
+    requesting_service: StrictStr | None = None
+    organization_id: UUID | None = None
+
+
+class RegisterCase(CaseMetadata):
+    external_accession: StrictStr | None = None
+
+
+class EditingContext(RecordModel):
+    lease_id: UUID | None = None
+    draft_revision: int | None = Field(default=None, strict=True, ge=1)
+
+
+class CorrectCase(CaseMetadata, EditingContext):
+    expected_modified_at: AwareDatetime
+
+
+class SpecimenMetadata(RecordModel):
+    specimen_name: StrictStr
+    collection_date: CalendarDate | None = None
+    fixative_preservation: StrictStr | None = None
+    specimen_type: StrictStr | None = None
+    anatomical_source: StrictStr | None = None
+    template_specimen_name: StrictStr | None = None
+    prenatal_reason: StrictStr | None = None
+
+
+class RegisterSpecimen(SpecimenMetadata):
+    external_identifier: StrictStr | None = None
+
+
+class DirectRegisterSpecimen(RegisterSpecimen, EditingContext):
+    pass
+
+
+class DraftAccess(RecordModel):
+    lease_id: UUID
+    revision: int = Field(strict=True, ge=1)
+
+
+class SavePersistentDraft(DraftAccess):
+    draft: ReportDraft
+    confirm_provisional_identity_changes: tuple[UUID, ...] = ()
+
+
+class PromoteSpecimen(DraftAccess, RegisterSpecimen):
+    provisional_id: UUID
+
+
+class CorrectSpecimen(DraftAccess, SpecimenMetadata):
+    confirm_identity_change: bool = False
+
+
+class SpecimenOrder(DraftAccess):
+    specimen_ids: tuple[UUID, ...]

@@ -1,6 +1,6 @@
 # PathoDesk logical primary and foreign keys
 
-Phase 7, Step 4 defines logical keys for the 20 table candidates in the [data dictionary](database-data-dictionary.md). The [conceptual ERD](database-erd.md) and its five approved decisions govern this design. Physical constraints, database technology and implementation remain deferred.
+Phase 7, Step 4 defines logical keys for the 20 tables in the [data dictionary](database-data-dictionary.md). The [conceptual ERD](database-erd.md) and its five approved decisions govern this design. The [Step 8 schema foundation](database-schema.md) records their PostgreSQL implementation.
 
 ## Key inventory
 
@@ -43,6 +43,10 @@ Each foreign key targets the named table's primary key. **Required**, **optional
 
 Simple foreign keys establish the target row's existence. The logical rules also require same-report and same-case membership, minimum child counts, and workflow-dependent attribution. The future physical design must choose enforcement mechanisms that preserve those rules through concurrent writes.
 
+The approved physical additions use `accession_counters.registration_year` as a standalone integer primary key and `cases.last_specimen_sequence` as a non-key column. The approved `report_versions.case_id` and `specimen_findings.case_id` columns participate in restrictive composite foreign keys described in the [schema foundation](database-schema.md). These foreign keys enforce same-case relationships directly in PostgreSQL.
+
+The integrity foundation adds `report_version_authorizations.report_version_id` as a shared PK/FK to `report_versions.id`. Its required `authorized_by` and optional `issued_by` reference `users.id`. These FKs use restrictive deletion. The other added integrity columns are non-key fields.
+
 ## Embedded and historical references
 
 - `template_contribution` remains embedded. Its UUID identifies the contribution within the report and may recur across distinct historical representations. Its report reference must match the enclosing draft or version. Specimen-scoped ownership must resolve within that representation's specimen scope. Original applicability context remains historical provenance even after the specimen leaves the active draft.
@@ -50,4 +54,4 @@ Simple foreign keys establish the target row's existence. The logical rules also
 - `resource_type` and `resource_id` in change history, audit events and deletion requests identify resources across different tables. They are typed logical references. A single foreign key cannot target them all. The optional fixed audit links to a patient or report use the foreign keys listed above. Group and correlation identifiers serve their history and audit purposes without a separate parent table in this design.
 - Working-draft specimen removal keeps the canonical specimen identity available for completed findings. Deactivation and retirement preserve user and template identities. Future referential actions must protect immutable snapshots, report-owned contribution provenance and audit history. Permanent deletion and retention policies are deferred.
 
-Business identifier formats and uniqueness scopes, physical key enforcement, constraint names, indexes, deletion actions and migrations remain later work.
+See the schema foundation for implemented identifier allocation, uniqueness, named constraints and indexes. Registration integration, migrations and permanent deletion workflows remain later work.
