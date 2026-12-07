@@ -58,7 +58,7 @@ This is the authoritative requirements reference. Stable identifiers refer to re
 - **DB-09 · Implemented foundation.** The [persistent clinical API](database-persistence.md) supports local synthetic registration, canonical retrieval and correction, lease-controlled working drafts, exact template archives and historical reads.
 - **DB-10 · Implemented locally.** The [normal editor startup](gui.md#everyday-postgresql-startup) requires ready PostgreSQL persistence. Missing or unavailable storage blocks clinical operations. Temporary sessions require explicit selection and remain separate. Draft saves preserve the working copy and use server-issued leases and revisions. The editor must retain unsaved input on conflicts and must request confirmation before discarding it.
 
-The [Step 14 database verification matrix](database-verification.md#requirement-verification-matrix) records the current evidence and deferred capabilities. Formal Phase 7 acceptance remains with the project owner.
+The [Step 14 database verification matrix](database-verification.md#requirement-verification-matrix) records the evidence and deferred capabilities. The project owner accepted Phase 7 on 2026-12-07.
 - **REC-09 · Approved.** Allocate new durable laboratory patient identifiers from a dedicated PostgreSQL sequence, using `LAB-` plus twelve decimal digits and a Damm check digit in the existing laboratory namespace. Preserve issued laboratory and external identifiers. Publish new identifiers after commit and allow gaps from rolled-back allocations.
 
 The [conceptual ERD](database-erd.md) records the approved architecture for durable persistence.

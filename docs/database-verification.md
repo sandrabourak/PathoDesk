@@ -1,6 +1,6 @@
 # Phase 7 database acceptance
 
-Step 14 verifies the local synthetic deployment. Formal Phase 7 closure requires project-owner acceptance. PostgreSQL 19.0 ran on Windows over IPv4 loopback. The ordinary editor used `pathodesk_app` in database and schema `pathodesk` with laboratory timezone `Europe/Berlin`. Destructive tests used UUID-named disposable schemas in `pathodesk_test` and the separate restricted `pathodesk_test_app` login. Browser checks used the installed Microsoft Edge through Playwright.
+Step 14 verifies the local synthetic deployment. The project owner accepted the verification and closed Phase 7 on 2026-12-07. PostgreSQL 19.0 ran on Windows over IPv4 loopback. The ordinary editor used `pathodesk_app` in database and schema `pathodesk` with laboratory timezone `Europe/Berlin`. Destructive tests used UUID-named disposable schemas in `pathodesk_test` and the separate restricted `pathodesk_test_app` login. Browser checks used the installed Microsoft Edge through Playwright.
 
 ## Requirement verification matrix
 
@@ -82,11 +82,11 @@ The fixture removed the temporary dump and disposable schema. It used the existi
 
 The backend skip is the optional `pathodesk_test_maintenance` login and SET membership. The ordinary Playwright skip is the restricted PostgreSQL browser fixture, which passed in the live backend run. TypeScript, Vite production build and Git whitespace checks passed. The PostgreSQL listener remained at `127.0.0.1:5432`. The isolated inventory was zero before and after each suite.
 
-The first backup attempt exposed a missing required case ID in the test fixture. Correcting the fixture allowed backup and recovery to complete without database changes. No blocking database integrity defect remained in the executed checks. Management-role verification is optional and still unexecuted. Performance evidence is local and small-scale. A new complete Windows reboot and the project owner's final acceptance remain outside the executed checks for this round.
+The first backup attempt exposed a missing required case ID in the test fixture. Correcting the fixture allowed backup and recovery to complete without database changes. No blocking database integrity defect remained in the executed checks. Management-role verification is optional and still unexecuted. Performance evidence is local and small-scale. Step 14 relied on the previously accepted Windows restart check.
 
 ## Manual acceptance checklist
 
 1. Start PathoDesk with `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .scriptsStart-PathoDesk.ps1`. Enter the restricted application password and confirm **PostgreSQL storage**.
 2. Find Michael Élodie Anne Scott and use **Load more reports**. Open the mapping case listed in the [local scenario index guide](synthetic-dataset.md). Select specimen AA and preview the unsigned report.
 3. Use a separate, clearly identified synthetic acceptance draft if testing changes. Save, leave the editor, restart both servers from a fresh terminal, and reopen the same draft. Compare the identifiers, exact text and saved form. The earlier full Windows restart is already on record.
-4. Confirm acceptance before closing Phase 7. Keep the synthetic development data and its ignored scenario index.
+4. Keep the synthetic development data and its ignored scenario index for later regression checks.

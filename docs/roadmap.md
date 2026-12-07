@@ -34,7 +34,7 @@ The phase and step labels below track database design within the project roadmap
 | 11 | Implement persistent clinical services | Completed for the separate local PostgreSQL API |
 | 12 | Integrate the report editor with persistent clinical services | Completed, including the project owner's Windows restart check |
 | 13 | Populate and verify a reproducible synthetic clinical dataset | Completed in the local development database |
-| 14 | Verify database persistence, relationships, integrity and recovery | Verification passed. Formal Phase 7 acceptance pending |
+| 14 | Verify database persistence, relationships, integrity and recovery | Completed and accepted by the project owner on 2026-12-07 |
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records Step 8. The [migration guide](database-migrations.md) records migration commands and privileges. The [database runtime guide](database-runtime.md) describes the connection layer. The [persistent clinical API](database-persistence.md) records Step 11 and the requirements for editor integration.
 
