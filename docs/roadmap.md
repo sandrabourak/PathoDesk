@@ -34,12 +34,15 @@ The phase and step labels below track database design within the project roadmap
 | 11 | Implement persistent clinical services | Completed for the separate local PostgreSQL API |
 | 12 | Integrate the report editor with persistent clinical services | Completed, including the project owner's Windows restart check |
 | 13 | Populate and verify a reproducible synthetic clinical dataset | Completed in the local development database |
+| 14 | Verify database persistence, relationships, integrity and recovery | Verification passed. Formal Phase 7 acceptance pending |
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records Step 8. The [migration guide](database-migrations.md) records migration commands and privileges. The [database runtime guide](database-runtime.md) describes the connection layer. The [persistent clinical API](database-persistence.md) records Step 11 and the requirements for editor integration.
 
 ## Architecture and tooling
 
 The [synthetic dataset guide](synthetic-dataset.md) documents the generator, its recovery procedure and the local scenario index.
+
+The [database verification report](database-verification.md) records Step 14 evidence, remaining limitations and the manual acceptance checklist.
 
 - Diagnosis is report-wide and retains specimen context on confirmed diagnostic template contributions. Future multi-section generation may create several independent contributions from one confirmed interaction. Date received stays case-level while specimen receipt dates remain a possible extension.
 - The future lifecycle must distinguish an editable draft, finalized clinical report, amendment in progress and amended finalized report. Finalized content remains recoverable and changes through a repeatable amendment workflow. The relationship between marking done, clinical version creation, finalization, signing and release remains a lifecycle design decision. Future authorization must evaluate unresolved Diagnosis and specimen findings reviews.

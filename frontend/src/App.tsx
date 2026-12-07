@@ -685,7 +685,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       setCanonicalCase(info);
       if (keepWorkingCopy) setNeedsReload(false);
       else applyPersistentDraft(record);
-      if (formRecovery === "committed") setModal(null);
+      const promotionConfirmed = modal === "registerSpecimen" && info.specimens.some(item => item.id === selectedId);
+      if (formRecovery === "committed" || promotionConfirmed) {
+        setModal(null);
+        if (promotionConfirmed) setSavedNotice(true);
+      }
       setFormRecovery(undefined);
       setReviewedReport(undefined);
     } catch (cause) {

@@ -37,6 +37,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Reporting pathologist").fill("Synthetic Pathologist");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key !== "pathodesk.report-reading-size"))).toEqual([]);
   const secondSession = await browser.newContext();
   try {
     const reader = await secondSession.newPage();

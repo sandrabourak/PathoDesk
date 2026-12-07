@@ -516,6 +516,141 @@ class PostgreSQLSchemaTests(TestCase):
             }), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
+    @skipUnless(os.environ.get("PATHODESK_PG_BIN"), "Set PATHODESK_PG_BIN to run native PostgreSQL backup recovery")
+    def test_native_backup_recovers_disposable_schema(self):
+        import subprocess
+        from statistics import median
+        from tempfile import TemporaryDirectory
+        from time import perf_counter
+
+        from pathodesk.api import library
+        from pathodesk.clinical_commands import DirectRegisterSpecimen
+        from pathodesk.synthetic_dataset import populate, provision_organizations
+        from pathodesk.synthetic_plan import build_plan
+
+        owner_url = make_url(os.environ["PATHODESK_TEST_DATABASE_URL"])
+        self.assertEqual((owner_url.database, owner_url.username), ("pathodesk_test", "pathodesk_test_runner"))
+        self.assertIn(owner_url.host, ("localhost", "127.0.0.1", "::1"))
+        self.assertFalse(owner_url.query)
+        self.assertIsNone(owner_url.password, "Provide credentials through libpq instead of the backup command.")
+        address = ["-h", owner_url.host, "-p", str(owner_url.port or 5432), "-U", owner_url.username,
+                   "-d", owner_url.database, "-w"]
+        binaries = Path(os.environ["PATHODESK_PG_BIN"])
+        executable_suffix = ".exe" if os.name == "nt" else ""
+
+        def native(program, arguments):
+            result = subprocess.run([str(binaries / (program + executable_suffix)), *address, *arguments],
+                                    capture_output=True, timeout=60, check=False)
+            self.assertEqual(result.returncode, 0, f"{program} failed ({result.returncode}): "
+                             f"{result.stderr.decode(errors='replace')[-1600:]}")
+
+        with self.persistent_environment() as (owner, actor), TemporaryDirectory() as output:
+            settings = RuntimeDatabaseSettings.from_environment()
+            schema = settings.schema
+            self.assertRegex(schema, r"^pathodesk_test_[0-9a-f]{32}$")
+            runtime = DatabaseRuntime(settings)
+            try:
+                with owner() as connection:
+                    provision_organizations(connection)
+                    archive_templates(connection, library)
+                populate(runtime, "test", 81, build_plan(81, 8, 12), Path(output) / "index.json", progress=lambda _: None)
+            finally:
+                runtime.close()
+            tables = Base.metadata.tables
+            with owner() as connection:
+                report, case = connection.execute(select(tables["reports"].c.id, tables["reports"].c.case_id).limit(1)).one()
+                specimen = connection.scalar(select(tables["specimens"].c.id).where(tables["specimens"].c.case_id == case))
+                instant = datetime.now(timezone.utc)
+                version = connection.scalar(insert(tables["report_versions"]).values(
+                    report_id=report, case_id=case, version_number=1, completed_at=instant, completed_by=actor,
+                    reporting_pathologist_name="Synthetic Recovery",
+                    patient_snapshot={"name": "Synthetic snapshot"}, case_snapshot={"case": "Synthetic recovery fixture"},
+                    letterhead_snapshot={}, template_contributions_snapshot=[], review_state_snapshot={},
+                ).returning(tables["report_versions"].c.id))
+                connection.execute(insert(tables["specimen_findings"]).values(
+                    report_version_id=version, specimen_id=specimen, case_id=case, specimen_identifier="A",
+                    specimen_name="Biopsy", position=0, gross_description="Synthetic historical gross findings.",
+                ))
+                connection.execute(update(tables["report_versions"]).where(tables["report_versions"].c.id == version)
+                                   .values(sealed_at=instant))
+                connection.execute(insert(tables["report_version_authorizations"]).values(
+                    report_version_id=version, authorized_at=instant, authorized_by=actor,
+                    issued_at=instant, issued_by=actor,
+                ))
+
+            def inventory(connection):
+                counts = {name: connection.scalar(select(text("count(*)")).select_from(table))
+                          for name, table in tables.items()}
+                sequence = connection.execute(text("SELECT last_value, is_called FROM laboratory_patient_sequence")).one()
+                drafts = connection.execute(select(tables["report_drafts"].c.report_id, tables["report_drafts"].c.payload)
+                                            .order_by(tables["report_drafts"].c.report_id)).all()
+                counters = connection.execute(select(tables["accession_counters"]).order_by(
+                    tables["accession_counters"].c.registration_year)).all()
+                protected = {name: connection.execute(select(tables[name]).order_by(tables[name].c.id)).all()
+                             for name in ("patients", "cases", "specimens", "template_versions", "audit_events", "report_versions")}
+                return counts, sequence, drafts, counters, protected
+
+            with owner() as connection:
+                before = inventory(connection)
+            backup = str(Path(output) / "disposable-schema.dump")
+            native("pg_dump", ["--format=custom", "--no-owner", "--no-privileges", "--schema", schema, "--file", backup])
+            # Only the UUID-named schema created by persistent_environment is replaced.
+            with owner() as connection:
+                connection.execute(DropSchema(schema, cascade=True))
+            native("pg_restore", ["--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", backup])
+            with owner() as connection:
+                self.assertEqual(inventory(connection), before)
+                command.check(self.config(connection, schema))
+                grant_database_access(connection, schema=schema, application_role=settings.url.username)
+            recovered = DatabaseRuntime(settings)
+            try:
+                recovered.verify_ready()
+                with recovered.session() as session:
+                    self.assertEqual(session.scalar(select(tables["specimen_findings"].c.gross_description)),
+                                     "Synthetic historical gross findings.")
+                    self.assertEqual(session.scalar(current_issued_version(report)), version)
+                with recovered.session() as session:
+                    created = clinical_patients.register_patient(session, RegisterPersistentPatient(
+                        first_name="Synthetic", last_name="After Restore", birth_date=date(1981, 1, 1),
+                    ), actor, date(2026, 12, 7))
+                with recovered.session() as session:
+                    registered = clinical_cases.register_case(session, created["id"], RegisterCase(
+                        date_received=date(2025, 10, 1),
+                    ), actor, settings.lab_timezone)
+                    specimen = clinical_drafts.register_specimen(session, registered["id"], DirectRegisterSpecimen(
+                        specimen_name="Synthetic recovery biopsy",
+                    ), actor, settings.lab_timezone)
+                    self.assertTrue(specimen["identifier"].endswith("-A"))
+                operations = {key: [] for key in ("patient", "case", "specimen", "save")}
+
+                def measured(key, operation, *args):
+                    start = perf_counter()
+                    result = operation(*args)
+                    operations[key].append((perf_counter() - start) * 1000)
+                    return result
+
+                with recovered.session() as session:
+                    for number in range(5):
+                        person = measured("patient", clinical_patients.register_patient, session,
+                                          RegisterPersistentPatient(first_name="Synthetic", last_name=f"Timing {number}",
+                                                                    birth_date=date(1980, 1, number + 1)),
+                                          actor, date(2026, 12, 7))
+                        case = measured("case", clinical_cases.register_case, session, person["id"],
+                                        RegisterCase(date_received=date(2025, 10, 1)), actor, settings.lab_timezone)
+                        measured("specimen", clinical_drafts.register_specimen, session, case["id"],
+                                 DirectRegisterSpecimen(specimen_name="Synthetic timing biopsy"), actor, settings.lab_timezone)
+                        report = case["report_id"]
+                        lease = clinical_drafts.acquire_lease(session, report, actor)["lease_id"]
+                        draft = clinical_drafts.create_draft(session, report, actor, lease)
+                        measured("save", clinical_drafts.save_draft, session, report, SavePersistentDraft(
+                            lease_id=lease, revision=draft["revision"], draft=draft["draft"],
+                        ), actor)
+                        clinical_drafts.release_lease(session, report, actor, lease)
+                print("Disposable write timings (ms; 5 samples, median/max): " +
+                      ", ".join(f"{key} {median(values):.1f}/{max(values):.1f}" for key, values in operations.items()))
+            finally:
+                recovered.close()
+
     def test_synthetic_dataset_counts_replay_and_interruption(self):
         from tempfile import TemporaryDirectory
 
@@ -1284,7 +1419,7 @@ class PostgreSQLSchemaTests(TestCase):
             yield transaction
         finally:
             with engine.begin() as connection:
-                connection.execute(DropSchema(schema, cascade=True))
+                connection.execute(DropSchema(schema, cascade=True, if_exists=True))
             with engine.connect() as connection:
                 self.assertIsNone(connection.scalar(text("SELECT to_regnamespace(:schema)"), {"schema": schema}))
 

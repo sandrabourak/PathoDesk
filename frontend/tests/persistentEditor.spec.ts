@@ -59,6 +59,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   let stale = false;
   let unavailable = false;
   let specimenAttempts = 0;
+  let promotionAttempts = 0;
   let leaseRenewals = 0;
   let failRenewal = false;
   let caseTimestamp = registeredCase.modified_at;
@@ -86,6 +87,16 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
     }
     if (path === `/cases/${caseId}/specimens` && method === "POST") {
       specimenAttempts++;
+      return route.abort("connectionreset");
+    }
+    if (path === `/reports/${report}/draft/specimens` && method === "POST") {
+      promotionAttempts++;
+      const { provisional_id } = route.request().postDataJSON();
+      const previous = saved.draft.case.specimens.find(item => item.id === provisional_id)!;
+      const promoted = { ...previous, identifier: "C" };
+      registeredCase.specimens.push(promoted);
+      saved = { ...saved, revision: saved.revision + 1, draft: { ...saved.draft, case: { ...saved.draft.case,
+        specimens: saved.draft.case.specimens.map(item => item.id === provisional_id ? promoted : item) } } };
       return route.abort("connectionreset");
     }
     if (path === `/cases/${caseId}/specimens/${specimens[0].id}` && method === "PUT")
@@ -156,6 +167,23 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await expect(correction.getByRole("combobox", { name: "Specimen name" })).toHaveValue("Synthetic direct specimen");
   await correction.getByRole("button", { name: "Cancel" }).click();
   expect(specimenAttempts).toBe(1);
+  await page.getByRole("button", { name: "Add specimen", exact: true }).click();
+  await page.getByRole("button", { name: "Add provisional specimen" }).click();
+  const name = page.getByRole("combobox", { name: "Specimen name" });
+  await name.fill("Synthetic promotion recovery");
+  await name.press("Tab");
+  await page.getByLabel("Gross description", { exact: true }).fill("Synthetic findings before promotion.");
+  await page.getByRole("button", { name: "Register this specimen" }).click();
+  const promotion = page.getByRole("dialog");
+  await promotion.getByRole("button", { name: "Register specimen", exact: true }).click();
+  await expect(promotion.getByText(/may already have succeeded/)).toBeVisible();
+  await expect(promotion.getByRole("button", { name: "Register specimen", exact: true })).toBeDisabled();
+  await promotion.getByRole("button", { name: "Retrieve current case and draft" }).click();
+  await promotion.getByRole("button", { name: "I reviewed the current details" }).click();
+  await expect(promotion).toBeHidden();
+  await expect(page.getByLabel("Specimen identifier")).toHaveValue("C");
+  await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue("Synthetic findings before promotion.");
+  expect(promotionAttempts).toBe(1);
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic saved content.");
   await page.getByRole("button", { name: "Save draft" }).click();
