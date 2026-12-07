@@ -53,7 +53,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
       throw new ApiError(messages[code] ?? code.replaceAll("_", " "), response.status, data.detail);
     }
     if (Array.isArray(data?.detail)) {
-      throw new Error(data.detail.map((issue: { loc: (string | number)[]; msg: string }) => {
+      throw new ApiError(data.detail.map((issue: { loc: (string | number)[]; msg: string }) => {
         const field = issue.loc.at(-1);
         const labels: Record<string, string> = {
           given_names: "First name", family_name: "Last name", first_name: "First name", last_name: "Last name",
@@ -67,7 +67,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
         const message = issue.msg.replace(/^Value error, /, "")
           .replace("String should have at least 1 character", "Enter a value");
         return field && field !== "body" ? `${labels[field] ?? String(field).replaceAll("_", " ")}: ${message}` : message;
-      }).join("\n"));
+      }).join("\n"), response.status, data.detail);
     }
     throw new ApiError("The local API could not complete this request. Check that the backend is running and try again.",
       response.status, data?.detail);

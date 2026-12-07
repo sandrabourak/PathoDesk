@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { registerPatient } from "./patientWorkflow";
 
 test.skip(!process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API, "Requires a migrated disposable PostgreSQL browser fixture");
 
@@ -7,8 +6,18 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   const suffix = Date.now();
   await page.goto("/?storage=persistent");
   await expect(page.getByText("PostgreSQL storage.")).toBeVisible();
-  await registerPatient(page, "Synthetic", `Browser ${suffix}`);
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByLabel("First name", { exact: true }).fill("Synthetic");
+  await page.getByLabel("Last name", { exact: true }).fill(`Browser ${suffix}`);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const patientForm = page.getByRole("dialog", { name: "Register patient" });
+  await patientForm.getByRole("button", { name: "Confirm First name" }).click();
+  await patientForm.getByRole("button", { name: "Confirm Last name" }).click();
+  await patientForm.getByLabel("Date of birth", { exact: true }).fill("29.02.1980");
+  await patientForm.getByRole("button", { name: "Register patient", exact: true }).click();
   await expect(page.getByText(/^LAB-\d{12}-\d$/)).toBeVisible();
+  await expect(page.getByText("29.02.1980", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create new report", exact: true }).click();
   const form = page.getByRole("dialog", { name: "New report" });
   await form.getByLabel("Date received").fill("2025-04-04");

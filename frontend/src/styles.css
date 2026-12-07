@@ -165,7 +165,12 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
 .form-stack { display: grid; gap: var(--space-3); }
 .field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .field { display: grid; gap: var(--space-2); min-width: 0; }
-.field > label, legend { font-size: var(--size-label); font-weight: var(--weight-medium); color: var(--navy); }
+.field-control { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.field-control > button { flex-shrink: 0; }
+.field-error { color: var(--danger); margin: 0; font-size: var(--size-label); }
+.field [aria-invalid="true"] { border-color: var(--danger); }
+.patient-calendar { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.field > label, .field-label, legend { font-size: var(--size-label); font-weight: var(--weight-medium); color: var(--navy); }
 .field :is(input, textarea, select), .report-field textarea {
   display: block; width: 100%; min-width: 0; min-height: var(--touch-size); border: 1px solid var(--input-line);
   padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--white); color: var(--text-primary); font-size: var(--size-ui); font-weight: var(--weight-regular);

@@ -53,9 +53,21 @@ export function Modal({ title, subtitle, close, size = "", children, initialFocu
   );
 }
 
-export function Field({ label, children }: { label: string; children: ReactElement<{ id?: string }> }) {
-  const id = useId();
-  return <div className="field"><label htmlFor={id}>{label}</label>{cloneElement(children, { id })}</div>;
+export function Field({ label, children, required, conditional, error, action, fieldId }: {
+  label: string; children: ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
+  required?: boolean; conditional?: boolean; error?: string; action?: ReactNode; fieldId?: string;
+}) {
+  const generated = useId();
+  const id = fieldId ?? generated;
+  const control = error
+    ? cloneElement(children, { id, "aria-invalid": true, "aria-describedby": [children.props["aria-describedby"], id + "-error"].filter(Boolean).join(" ") })
+    : cloneElement(children, { id });
+  const caption = <label htmlFor={id}>{label}</label>;
+  return <div className="field">
+    {required || conditional ? <div className="field-label">{caption}<span aria-hidden="true"> {required ? "*" : "†"}</span></div> : caption}
+    {action ? <div className="field-control">{control}{action}</div> : control}
+    {error && <p className="field-error" id={id + "-error"} role="alert">{error}</p>}
+  </div>;
 }
 
 export function ErrorText({ message }: { message: string }) {

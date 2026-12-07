@@ -78,6 +78,14 @@ For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.
 
 Acknowledging a specimen or Diagnosis review does not authorize or sign a report. The editor supports working drafts and local synthetic use. Production authentication, authorization, issuance and registered specimen cancellation remain out of scope. The educational template catalog is clinically unvalidated. Private G085 files need an authorized local copy.
 
+### Register a patient
+
+Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Editing a confirmed value clears its tick. A single mixed search, such as the temporary editor's search, stays visible as a reference and does not fill identity fields. Optional capitalization suggestions require a click and leave compound names and existing intentional capitalization editable.
+
+Enter **Date of birth** as `DD.MM.YYYY` or use **Calendar**. A complete ISO date pasted into the field is also accepted and displays as `DD.MM.YYYY`. The API still receives `YYYY-MM-DD` and stores a calendar date. A partial date cannot stand in for a known date. In PostgreSQL mode, a dagger marks demographics that can be omitted for an explicit reason. Use the inline link to enter that reason at the bottom of the form. An asterisk marks a required field. Temporary mode requires the three identity fields and does not store demographic exceptions.
+
+Review invalid fields in place and retry after correcting them. Existing patient and report data are independent. The patient breadcrumb shows the current patient, and the report breadcrumb shows the current report accession.
+
 ### Editing and preview details
 
 The template picker uses the selected specimen and report section. Type part of a name such as `gastric bi`, then confirm a catalog suggestion with the mouse or keyboard. The template dialog keeps report-owned forms tied to their original specimen context. Removing a provisional specimen or resetting specimen findings leaves shared content intact. A meaningful specimen identity change can require review before using the retained findings.

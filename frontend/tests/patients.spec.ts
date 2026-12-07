@@ -1,6 +1,31 @@
 import { expect, test } from "@playwright/test";
 import { newReportForm, registerPatient } from "./patientWorkflow";
 
+test("temporary registration keeps ambiguous search text as a reference and requires manually entered identity", async ({ page }) => {
+  await page.goto("/?storage=temporary");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByLabel("Search patients").fill("Ana María von der Leyen");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const form = page.getByRole("dialog");
+  const first = form.getByLabel("First name", { exact: true });
+  await expect(form.getByText("Search reference Ana María von der Leyen")).toBeVisible();
+  await expect(first).toHaveValue("");
+  await expect(form.getByLabel("Last name", { exact: true })).toHaveValue("");
+  await expect(form.getByRole("button", { name: /Confirm First name/ })).toHaveCount(0);
+  await form.getByRole("button", { name: "Register patient", exact: true }).click();
+  await expect(first).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByText("First name is required.")).toBeVisible();
+  await first.fill("McDonald");
+  const cancel = form.getByRole("button", { name: "Cancel", exact: true });
+  page.once("dialog", dialog => dialog.dismiss());
+  await cancel.click();
+  await expect(first).toHaveValue("McDonald");
+  page.once("dialog", dialog => dialog.accept());
+  await cancel.click();
+  await expect(form).toBeHidden();
+});
+
 test("register, review a potential duplicate and search by external identifier", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/?storage=temporary");
@@ -81,11 +106,13 @@ test("saved incomplete reports reopen with their own template selections after p
   await comments.fill("Synthetic second report only.");
   await save();
   await registerPatient(page, "Synthetic", "Separate session patient");
+  await expect(page.locator(".breadcrumb")).toHaveText("Patients Synthetic Separate session patient");
   await create("SYN-NAV-C");
   await expect(comments).toHaveValue("");
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Marie Claire Session reports" }).click();
   await page.getByRole("button", { name: "Open report SYN-NAV-A" }).click();
+  await expect(page.locator(".breadcrumb")).toHaveText("Reports SYN-NAV-A");
   await expect(comments).toHaveValue("Synthetic first report only.");
   await expect(page.getByLabel("Full patient name")).toHaveValue("Synthetic Marie Claire Session reports");
   await gross.click();

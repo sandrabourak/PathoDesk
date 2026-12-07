@@ -16,6 +16,7 @@ import { Logo } from "./Logo";
 import { ReportPreview } from "./ReportPreview";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
+import type { RegistrationSuggestion } from "./patientRegistration";
 
 type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
   | "correctCase" | "registerSpecimen" | "directSpecimen" | "correctSpecimen" | "discardDraft" | null;
@@ -430,6 +431,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [draft, setDraft] = useState<Draft | null>(initialDraft);
   const [view, setView] = useState<"reports" | "search" | "patient">("reports");
   const [patient, setPatient] = useState<PatientRecord>();
+  const [registrationSuggestion, setRegistrationSuggestion] = useState<RegistrationSuggestion>();
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [revision, setRevision] = useState<number>();
   const [savedNotice, setSavedNotice] = useState(false);
@@ -966,8 +968,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     </div></header>
     <main className="workspace" id="workspace">
       <div className="workspace-heading">
-        <div><p className="breadcrumb">Reports{draft && <><Icon name="chevron" size={13} /> {draft.accession}</>}</p>
-          <h1>{view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) : draft ? "Report editor" : "Reports"}</h1>
+        <div><p className="breadcrumb">{view === "reports" ? <>Reports{draft &&
+          <><Icon name="chevron" size={13} /> {draft.accession}</>}</> : <>Patients{view === "patient" && patient &&
+          <><Icon name="chevron" size={13} /> {patientName(patient) || patient.laboratory_identifier}</>}</>}</p>
+          <h1>{view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
+            : draft ? "Report editor" : "Reports"}</h1>
           {view === "reports" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : `Accession ${draft.accession}`}</p>}
         </div>
         {view === "reports" && draft && <div className="workspace-actions"><span className="draft-label">Draft</span>
@@ -983,7 +988,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           : storage === "temporary" ? <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p>
           : <p>{storage === "checking" ? "Checking storage readiness…" : "Persistent storage is unavailable. Start PathoDesk with the Windows launcher, then retry."}
             {storage === "unavailable" && <button className="button secondary compact" onClick={() => setStorage("checking")}>Retry connection</button>}</p>}</div>
-      {view === "search" && <PatientSearch persistent={persistent} select={openPatient} register={() => setModal("register")} />}
+      {view === "search" && <PatientSearch persistent={persistent} select={openPatient} register={suggestion => {
+        setRegistrationSuggestion(suggestion);
+        setModal("register");
+      }} />}
       {view === "patient" && patient && <PatientRecordView patient={patient} reports={reports} edit={() => setModal("editPatient")}
         create={openNew} open={openReport} back={() => setView("search")} busy={busy}
         loadMore={persistent && moreCases ? () => void perform(async () => {
@@ -1051,6 +1059,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setMoreCases(current.length === casePageSize);
       })} />}
     {(modal === "register" || modal === "editPatient") && <PatientForm patient={modal === "editPatient" ? patient : undefined}
+      suggestion={modal === "register" ? registrationSuggestion : undefined}
       close={close} saved={id => openPatient(id, persistent
         ? modal === "register" ? "The patient was registered." : "The patient correction was saved."
         : undefined)} select={openPatient} persistent={persistent} />}

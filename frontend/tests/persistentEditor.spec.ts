@@ -1,5 +1,76 @@
 import { expect, test } from "@playwright/test";
 
+test("registration confirms structured search suggestions and validates dates and demographic reasons inline", async ({ page }) => {
+  const patient = "10000000-0000-4000-8000-000000000091";
+  let submissions = 0;
+  const record = { id: patient, first_name: "Ana-María", last_name: "von der Leyen", birth_date: null,
+    identifiers: [], revision: 1 };
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", async route => {
+    if (route.request().method() === "POST") {
+      submissions++;
+      expect(route.request().postDataJSON()).toMatchObject({ first_name: "Ana-María", last_name: "von der Leyen",
+        birth_date: null, demographic_exceptions: { birth_date: "Date unavailable in referral." } });
+      if (submissions === 1) return route.fulfill({ status: 422, json: {
+        detail: { code: "invalid_request", issues: [{ code: "string_pattern_mismatch", path: ["body", "first_name"] }] },
+      } });
+      return route.fulfill({ json: record });
+    }
+    return route.fulfill({ json: route.request().url().endsWith(patient) ? record : [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByLabel("First name", { exact: true }).fill("ana");
+  await page.getByLabel("Last name", { exact: true }).fill("von der Leyen");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const form = page.getByRole("dialog");
+  const submit = form.getByRole("button", { name: "Register patient", exact: true });
+  const first = form.getByLabel("First name", { exact: true });
+  const birth = form.getByLabel("Date of birth", { exact: true });
+  const confirm = form.getByRole("button", { name: "Confirm First name" });
+  await expect(first).toHaveValue("ana");
+  await expect(form.getByLabel("Last name", { exact: true })).toHaveValue("von der Leyen");
+  await form.getByRole("button", { name: "Use Ana" }).click();
+  await expect(first).toHaveValue("Ana");
+  await confirm.click();
+  await first.fill("Ana-María");
+  await expect(confirm).toHaveAttribute("aria-pressed", "false");
+  await form.getByRole("button", { name: "Confirm Last name" }).click();
+  for (const date of ["31.02.1980", "29.02.1900", "12.05.20220", "12.05.2090"]) {
+    await birth.fill(date);
+    await submit.click();
+    await expect(birth).toHaveAttribute("aria-invalid", "true");
+  }
+  await birth.fill("29.02.1980");
+  await submit.click();
+  await expect(birth).not.toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByText("Confirm First name before registering.")).toBeVisible();
+  await confirm.click();
+  await birth.fill("");
+  await submit.click();
+  await form.getByRole("button", { name: "Add reason for missing Date of birth" }).click();
+  const reason = form.getByLabel("Reason for missing Date of birth", { exact: true });
+  await expect(reason).toBeFocused();
+  await reason.fill("Date unavailable in referral.");
+  await birth.fill("29.02.1980");
+  await expect(reason).toHaveCount(0);
+  await birth.fill("");
+  await submit.click();
+  await expect(reason).toHaveValue("");
+  await reason.fill("Date unavailable in referral.");
+  expect(submissions).toBe(0);
+  await submit.click();
+  await expect(first).toHaveAttribute("aria-invalid", "true");
+  await expect(first).toHaveValue("Ana-María");
+  await expect(form.getByText("Enter a valid First name.")).toBeVisible();
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "Ana-María von der Leyen" })).toBeVisible();
+  expect(submissions).toBe(2);
+});
+
 test("configured but unavailable storage never opens the temporary clinical workflow", async ({ page }) => {
   await page.route("**/api/health/ready", route => route.fulfill({
     status: 503, json: { database: "not_ready", persistent_api_storage: "postgresql" },

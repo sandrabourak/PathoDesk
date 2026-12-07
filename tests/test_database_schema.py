@@ -799,6 +799,10 @@ class PostgreSQLSchemaTests(TestCase):
                 })
 
             external = [{"system": "urn:one", "value": "00012"}, {"system": "urn:two", "value": "00012"}]
+            for value in ("20220-05-12", "1980-02-30", "2090-05-12", None):
+                rejected = register("Synthetic invalid date", value)
+                self.assertEqual(rejected.status_code, 422)
+                self.assertEqual(rejected.json()["detail"]["issues"][0]["path"][-1], "birth_date")
             response = register("Äna  María", "1990-01-01", external)
             self.assertEqual(response.status_code, 201, response.text)
             patient = response.json()
