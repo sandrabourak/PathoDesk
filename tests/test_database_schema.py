@@ -893,7 +893,7 @@ class PostgreSQLSchemaTests(TestCase):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
             path = "/api/persistent/patients"
             legacy_id = uuid4()
-            legacy_number = "LAB-000000000108-6"
+            legacy_number = "LAB-000000000105-5"
             with owner() as connection:
                 connection.execute(insert(Base.metadata.tables["patients"]).values(
                     id=legacy_id, first_name="Synthetic", last_name="Historical", birth_date=date(1970, 1, 1),
@@ -914,13 +914,13 @@ class PostgreSQLSchemaTests(TestCase):
                                                     "birth_date": "1981-01-01"})
                 self.assertEqual(exhausted.status_code, 409)
                 self.assertEqual(exhausted.json()["detail"]["code"], "laboratory_identifier_sequence_exhausted")
-            for value in (legacy_number, "lab-000108-6", "1086", "108 6", "000108-6"):
+            for value in (legacy_number, "lab-000105-5", "105", "000105", "LAB-000105", "LAB-000105-"):
                 historical = client.get(path, params={"laboratory_identifier": value})
                 self.assertEqual([row["id"] for row in historical.json()], [str(legacy_id)], value)
                 self.assertEqual(historical.json()[0]["identifiers"][0]["value"], legacy_number)
-            for value in ("108", "108-7", "1087", "LAB-000108-", "", "bad value"):
+            for value in ("10", "105-9", "1059", "LAB-000105-9", "", "bad value"):
                 self.assertEqual(client.get(path, params={"laboratory_identifier": value}).json(), [], value)
-            self.assertEqual(client.get(path, params={"identifier": "000108"}).json(), [])
+            self.assertEqual(client.get(path, params={"identifier": "000105"}).json(), [])
             self.assertEqual(client.get(path + f"/{legacy_id}").json()["identifiers"][0]["value"], legacy_number)
             with owner() as connection:
                 self.assertEqual(connection.scalar(select(func.count()).select_from(Base.metadata.tables["patients"])), 3)

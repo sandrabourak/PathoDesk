@@ -4,7 +4,7 @@ import type { SerializedReportDraft } from "./draftSerialization";
 import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
 import { ErrorText, Field, Icon, Modal } from "./ui";
 import { PatientBirthDate } from "./PatientBirthDate";
-import { LaboratorySearchInput, type LaboratorySearchValue } from "./LaboratorySearchInput";
+import { LaboratorySearchInput, padLaboratorySequence, type LaboratorySearchValue } from "./LaboratorySearchInput";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
 import { calendarDate, capitalizePatientName, displayPatientDate, patientFieldErrors, requiredDemographics,
   requiredKeys, todayCalendar, type RegistrationSuggestion, type RequiredDemographic } from "./patientRegistration";
@@ -112,9 +112,11 @@ export function PatientSearch({ select, register, persistent = false }: {
   const [birthError, setBirthError] = useState("");
   const [externalOpen, setExternalOpen] = useState(false);
   const externalId = useId();
+  const activeSearch = useRef<AbortController | null>(null);
   const today = todayCalendar(persistent);
   useEffect(() => {
     const controller = new AbortController();
+    activeSearch.current = controller;
     setPatients(null);
     setError("");
     const query = new URLSearchParams(submitted.query);
@@ -131,6 +133,9 @@ export function PatientSearch({ select, register, persistent = false }: {
   return <section className="panel patient-panel" aria-label="Patient search">
     <form className="form-stack" onSubmit={event => {
       event.preventDefault();
+      activeSearch.current?.abort();
+      setPatients(null);
+      setError("");
       const query = new URLSearchParams();
       for (const [key, value] of new FormData(event.currentTarget)) {
         if (key !== "birth_date" && String(value).trim()) query.set(key, String(value).trim());
@@ -139,14 +144,16 @@ export function PatientSearch({ select, register, persistent = false }: {
         const date = calendarDate(birth);
         const invalidDate = birth && !date ? "Enter a valid Date of birth in DD.MM.YYYY format."
           : date && date > today ? "Date of birth cannot be in the future." : "";
-        const invalidLaboratory = laboratory.malformed ? "Enter a laboratory sequence and checksum."
-          : Boolean(laboratory.sequence) !== Boolean(laboratory.checksum)
-            ? "Enter both the laboratory sequence and its checksum." : "";
+        const invalidLaboratory = laboratory.malformed ? "Enter a valid laboratory patient number." : "";
         setBirthError(invalidDate);
         setLaboratoryError(invalidLaboratory);
         if (invalidDate || invalidLaboratory) return;
         if (date) query.set("birth_date", date);
-        if (laboratory.sequence) query.set("laboratory_identifier", `${laboratory.sequence}-${laboratory.checksum}`);
+        if (laboratory.sequence) {
+          const padded = padLaboratorySequence(laboratory);
+          setLaboratory(padded);
+          query.set("laboratory_identifier", padded.sequence + (padded.checksum ? "-" + padded.checksum : ""));
+        }
       }
       setSubmitted({ query, offset: 0 });
     }}>
@@ -157,7 +164,7 @@ export function PatientSearch({ select, register, persistent = false }: {
           onChange={value => { setBirth(value); setBirthError(""); }} onInvalid={setBirthError} />
         <LaboratorySearchInput value={laboratory} error={laboratoryError} onChange={value => {
           setLaboratory(value);
-          setLaboratoryError(value.malformed ? "Enter a laboratory sequence and checksum." : "");
+          setLaboratoryError(value.malformed ? "Enter a valid laboratory patient number." : "");
         }} />
         <button type="button" className="patient-inline-action" aria-expanded={externalOpen} aria-controls={externalId}
           onClick={() => setExternalOpen(previous => !previous)}>

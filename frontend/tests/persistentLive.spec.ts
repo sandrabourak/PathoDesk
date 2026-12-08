@@ -66,11 +66,11 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
     await reader.goto(new URL("/?storage=persistent", page.url()).href);
     await expect(reader.getByText("PostgreSQL storage.")).toBeVisible();
     await reader.getByRole("button", { name: "Patients" }).click();
-    const [, sequence, checksum] = laboratoryNumber.split("-");
-    await reader.getByRole("textbox", { name: "Laboratory sequence" }).pressSequentially(sequence);
-    await reader.getByRole("textbox", { name: "Laboratory checksum" }).fill(checksum);
+    const [, sequence] = laboratoryNumber.split("-");
+    const laboratorySearch = reader.getByRole("textbox", { name: "Laboratory patient number" });
     await reader.getByLabel("Date of birth", { exact: true }).pressSequentially("29021980");
-    await reader.getByRole("button", { name: "Search", exact: true }).click();
+    await laboratorySearch.pressSequentially(String(Number(sequence)));
+    await laboratorySearch.press("Enter");
     await reader.getByRole("button", { name: `Synthetic Élodie Browser ${suffix}`, exact: true }).click();
     await expect(reader.getByText("17 Imaginary Lane", { exact: true })).toBeVisible();
     await expect(reader.getByText("+49 123 456", { exact: true })).toBeVisible();

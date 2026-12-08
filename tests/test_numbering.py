@@ -10,10 +10,14 @@ from pathodesk.numbering import (
 
 class NumberingTests(TestCase):
     def test_exact_laboratory_search_formats(self):
-        expected = ("LAB-000108-6", "LAB-000000000108-6")
-        for value in ("LAB-000000000108-6", "LAB-000108-6", "lab-000108-6", "108-6", "1086", "108 6", "000108-6"):
+        expected = ("LAB-000105-5", "LAB-000000000105-5")
+        for value in ("LAB-000000000105-5", "LAB-000105-5", "lab-000105-5", "105-5", "000105-5"):
             self.assertEqual(laboratory_search_candidates(value), expected, value)
-        for value in ("108", "108-7", "1087", "LAB-000108", "108--6", "108-", "LAB-000000-0"):
+        for value in ("105", "000105", "LAB-000105", "LAB-000105-"):
+            candidates = laboratory_search_candidates(value)
+            self.assertEqual(len(candidates), 20)
+            self.assertTrue(set(expected).issubset(candidates), value)
+        for value in ("10", "105-9", "1059", "105--5", "LAB-000000-0"):
             self.assertTrue(set(laboratory_search_candidates(value)).isdisjoint(expected), value)
         historical = "1000001"
         check = damm_check_digit(historical.zfill(12))

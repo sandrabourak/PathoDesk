@@ -54,17 +54,19 @@ def valid_lab_identifier(value: str) -> bool:
 
 
 def laboratory_search_candidates(query: str) -> tuple[str, ...]:
-    """Resolve complete input to exact indexed values without supplying a check digit."""
+    """Build exact lookup keys for either durable width and the requested checksum."""
     compact = re.sub(r"\s+", "", query)
-    match = re.fullmatch(r"(?:LAB-?)?([0-9]{1,12})-?([0-9])", compact, re.IGNORECASE | re.ASCII)
+    match = re.fullmatch(r"(?:LAB-?)?([0-9]{1,12})(?:-([0-9])?)?", compact, re.IGNORECASE | re.ASCII)
     if match is None:
         return ()
     digits, check = match.groups()
     sequence = int(digits)
     if sequence == 0:
         return ()
-    candidates = (f"LAB-{sequence:0{width}d}-{check}" for width in (6, 12) if sequence < 10**width)
-    return tuple(value for value in candidates if valid_lab_identifier(value))
+    # Exact keys preserve index use. An omitted checksum accepts any stored suffix.
+    return tuple(f"LAB-{sequence:0{width}d}-{digit}"
+                 for width in (6, 12) if sequence < 10**width
+                 for digit in (check if check is not None else "0123456789"))
 
 
 def registration_year(registered_at: datetime, timezone: ZoneInfo) -> int:

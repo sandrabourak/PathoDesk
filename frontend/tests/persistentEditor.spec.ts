@@ -39,62 +39,67 @@ test("identifier search presents all matches with authority context and supports
   await expect(page.getByText("urn:synthetic:historical")).toHaveCount(0);
 });
 
-test("laboratory search pads short input, preserves pasted legacy digits and sends complete filters", async ({ page }) => {
+test("laboratory search submits an exact sequence without requiring a checksum", async ({ page }) => {
   const patient = { id: "10000000-0000-4000-8000-000000000091", first_name: "Synthetic", last_name: "North",
     birth_date: "1980-02-29", identifiers: [
-      { system: "https://pathodesk.example/laboratory-patient", value: "LAB-000000000108-6" },
+      { system: "https://pathodesk.example/laboratory-patient", value: "LAB-000000000105-5" },
     ] };
+  const unrelated = { ...patient, id: "10000000-0000-4000-8000-000000000092", last_name: "South" };
   const requests: URLSearchParams[] = [];
+  let releasePrevious: () => void = () => {};
+  const previous = new Promise<void>(resolve => { releasePrevious = resolve; });
   await page.route("**/api/health/ready", route => route.fulfill({
     json: { database: "ready", persistent_api_storage: "postgresql" },
   }));
-  await page.route("**/api/persistent/patients?*", route => {
+  await page.route("**/api/persistent/patients?*", async route => {
     const query = new URL(route.request().url()).searchParams;
     requests.push(query);
     const identifier = query.get("laboratory_identifier");
-    return route.fulfill({ json: identifier?.endsWith("-6") ? [patient] : [] });
+    if (identifier === "000999") await previous;
+    const matches = ["000105", "000105-5", "000000000105-5"];
+    await route.fulfill({ json: identifier === null || identifier === "000999" ? [unrelated]
+      : matches.includes(identifier) ? [patient] : [] }).catch(() => {});
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Patients" }).click();
+  const field = page.getByRole("textbox", { name: "Laboratory patient number" });
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toBeVisible();
+  await field.pressSequentially("105");
+  await field.press("Enter");
+  await expect(field).toHaveValue("000105-");
+  await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+  expect(requests.at(-1)?.get("laboratory_identifier")).toBe("000105");
+
+  await field.fill("999");
+  await field.press("Enter");
+  await expect.poll(() => requests.at(-1)?.get("laboratory_identifier")).toBe("000999");
+  await field.fill("105-9");
+  await field.press("Enter");
   await expect(page.getByText("No matching patients.")).toBeVisible();
-  const sequence = page.getByRole("textbox", { name: "Laboratory sequence" });
-  const checksum = page.getByRole("textbox", { name: "Laboratory checksum" });
-  const search = page.getByRole("button", { name: "Search", exact: true });
-  await sequence.pressSequentially("108");
-  await search.click();
-  await expect(page.getByText("Enter both the laboratory sequence and its checksum.")).toBeVisible();
-  expect(requests).toHaveLength(1);
-  await sequence.focus();
-  await sequence.press("Tab");
-  await expect(checksum).toBeFocused();
-  await expect(sequence).toHaveValue("000108");
-  await checksum.fill("7");
-  await search.click();
-  await expect(page.getByText("No matching patients.")).toBeVisible();
-  await checksum.fill("6");
-  await page.getByLabel("First name", { exact: true }).fill("synt");
+  releasePrevious();
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+
+  await field.fill("");
+  await field.pressSequentially("0001055");
+  await expect(field).toHaveValue("000105-5");
   await page.getByLabel("Date of birth", { exact: true }).pressSequentially("29021980");
-  await search.click();
+  await field.press("Enter");
   await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
   expect(requests.at(-1)?.get("birth_date")).toBe("1980-02-29");
-  expect(requests.at(-1)?.get("given")).toBe("synt");
-  expect(requests.at(-1)?.get("laboratory_identifier")).toBe("000108-6");
-  await sequence.fill("");
-  await sequence.pressSequentially("000108");
-  await expect(checksum).toBeFocused();
-  for (const text of ["LAB-000000000108-6", "1086"]) {
-    await sequence.evaluate((input, pasted) => {
+  for (const text of ["LAB-000000000105-5", "0001055"]) {
+    await field.evaluate((input, pasted) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text", pasted);
       input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
     }, text);
-    await expect(sequence).toHaveValue(text.startsWith("LAB") ? "000000000108" : "000108");
-    await expect(checksum).toHaveValue("6");
+    await expect(field).toHaveValue(text.startsWith("LAB") ? "000000000105-5" : "000105-5");
+    await field.press("Enter");
+    await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
   }
-  await sequence.press("End");
-  await sequence.press("Backspace");
-  await sequence.press("8");
-  await expect(sequence).toHaveValue("000108");
+  await field.press("End");
+  await field.press("Backspace");
+  await expect(field).toHaveValue("000105-");
 });
 
 test("registration confirms structured search suggestions and validates dates and demographic reasons inline", async ({ page }) => {

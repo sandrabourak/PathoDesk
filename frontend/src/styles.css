@@ -452,19 +452,34 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   display: inline-flex;
   justify-self: start;
   align-items: center;
-  gap: var(--space-1);
   max-width: 100%;
   padding-inline: var(--space-2);
   border: 1px solid var(--input-line);
   border-radius: var(--radius-control);
   background: var(--white);
   color: var(--navy);
+  font-family: monospace;
+  font-size: var(--size-ui);
   font-variant-numeric: tabular-nums;
 }
+.laboratory-search-digits { position: relative; min-width: 0; }
+.laboratory-search-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  white-space: pre;
+  pointer-events: none;
+  color: var(--placeholder);
+}
+.laboratory-search-placeholder span { visibility: hidden; }
 .laboratory-search-input input {
   width: auto;
   border: 0;
   background: transparent;
-  padding-inline: var(--space-1);
+  padding-inline: 0;
+  font: inherit;
 }
+.laboratory-search-input:focus-within { outline: 2px solid var(--blue-action); outline-offset: 1px; }
+.field .laboratory-search-input input:focus-visible { outline: none; }
 .laboratory-search-input:has([aria-invalid="true"]) { border-color: var(--danger); }
