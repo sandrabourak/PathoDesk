@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import type { SerializedReportDraft } from "./draftSerialization";
-import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
+import { administrativeSexLabels, laboratoryIdentifierSystem, type AdministrativeSex, type Identifier } from "./report";
 import { ErrorText, Field, Icon, Modal } from "./ui";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
 import { calendarDate, capitalizePatientName, displayPatientDate, maskPatientDate, patientFieldErrors, requiredDemographics,
@@ -32,7 +32,30 @@ type DuplicateCandidate = { id: string; first_name: string; last_name: string; b
 type PatientSummary = {
   id: string; display_name: string; laboratory_identifier: string; birth_date: string;
   administrative_gender: AdministrativeSex | null; report_count?: number;
+  external_identifiers?: Identifier[];
 };
+
+type IssuingAuthority = { system: string; name: string };
+
+function useIssuingAuthorities() {
+  const [authorities, setAuthorities] = useState<IssuingAuthority[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<IssuingAuthority[]>("/issuing-authorities", { signal: controller.signal }).then(setAuthorities, () => {
+      if (!controller.signal.aborted) {
+        setAuthorities([]);
+        setFailed(true);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+  return { authorities, failed };
+}
+
+function authorityName(system: string, authorities: IssuingAuthority[] | null) {
+  return authorities?.find(entry => entry.system === system)?.name ?? "Issuing authority unavailable";
+}
 
 function summary(patient: PatientRecord): PatientSummary {
   return { ...patient, display_name: patientName(patient) || patient.laboratory_identifier };
@@ -53,14 +76,24 @@ function displayDate(date: string): string {
   return date.slice(0, 10).split("-").reverse().join("/");
 }
 
-function PatientMatchesList({ patients, select, disabled }: {
+function PatientMatchesList({ patients, select, disabled, authorities = null, identifierQuery }: {
   patients: PatientSummary[]; select: (id: string) => void; disabled?: boolean;
+  authorities?: IssuingAuthority[] | null; identifierQuery?: URLSearchParams;
 }) {
   return <ul className="patient-results">{patients.map(patient => <li key={patient.id}>
     <button type="button" className="button secondary" disabled={disabled} onClick={() => select(patient.id)}>{patient.display_name}</button>
     <p>{patient.laboratory_identifier} · {displayPatientDate(patient.birth_date)}
       {patient.administrative_gender && ` · ${administrativeSexLabels[patient.administrative_gender]}`}
       {patient.report_count !== undefined && ` · ${patient.report_count} ${patient.report_count === 1 ? "report" : "reports"}`}</p>
+    {identifierQuery && patient.external_identifiers?.filter(item => {
+      const system = identifierQuery.get("namespace");
+      const value = identifierQuery.get("identifier") ?? identifierQuery.get("q");
+      if (system && item.system !== system) return false;
+      if (!value) return Boolean(system);
+      if (identifierQuery.get("exact")) return item.value === value;
+      return identifierQuery.has("q") ? item.value.toLowerCase().includes(value.toLowerCase()) : item.value.includes(value);
+    }).map(item => <p key={JSON.stringify([item.system, item.value])}>
+      {authorityName(item.system, authorities)} · {item.value}</p>)}
   </li>)}</ul>;
 }
 
@@ -70,6 +103,7 @@ export function PatientSearch({ select, register, persistent = false }: {
   const [submitted, setSubmitted] = useState({ query: new URLSearchParams(), offset: 0 });
   const [patients, setPatients] = useState<PatientSummary[] | null>(null);
   const [error, setError] = useState("");
+  const { authorities } = useIssuingAuthorities();
   useEffect(() => {
     const controller = new AbortController();
     setPatients(null);
@@ -99,7 +133,11 @@ export function PatientSearch({ select, register, persistent = false }: {
           <Field label="Last name"><input name="family" /></Field></div>
         <Field label="Date of birth"><input type="date" name="birth_date" /></Field>
         <div className="field-pair"><Field label="Patient identifier"><input name="identifier" /></Field>
-          <Field label="Identifier namespace"><input name="namespace" /></Field></div>
+          <Field label="Issuing institution or system"><select name="namespace">
+            <option value="">All issuing authorities</option>
+            <option value={laboratoryIdentifierSystem}>PathoDesk laboratory</option>
+            {authorities?.map(item => <option key={item.system} value={item.system}>{item.name}</option>)}
+          </select></Field></div>
         <label><input type="checkbox" name="exact" value="true" /> Exact identifier</label>
       </> : <Field label="Search patients"><input name="q" type="search" placeholder="Name, identifier or date of birth (YYYY-MM-DD)" /></Field>}
       <div className="workspace-actions"><button className="button primary">Search</button>
@@ -115,7 +153,8 @@ export function PatientSearch({ select, register, persistent = false }: {
     <ErrorText message={error} />
     {!patients && !error && <p role="status">Searching patients…</p>}
     {patients?.length === 0 && <p role="status">No matching patients.</p>}
-    {patients && <PatientMatchesList patients={patients} select={select} />}
+    {patients && <PatientMatchesList patients={patients} select={select} authorities={authorities}
+      identifierQuery={submitted.query} />}
     {persistent && patients && <div className="workspace-actions">
       {submitted.offset > 0 && <button className="button secondary" onClick={() =>
         setSubmitted({ ...submitted, offset: submitted.offset - 25 })}>Previous page</button>}
@@ -130,7 +169,8 @@ export function PatientRecordView({ patient, reports, edit, create, open, back, 
   open: (id: string) => void; back: () => void;
   loadMore?: () => void; busy?: boolean;
 }) {
-  const detail = [[ "Patient identifier", patient.laboratory_identifier ], ["Date of birth", displayPatientDate(patient.birth_date)],
+  const { authorities } = useIssuingAuthorities();
+  const detail = [[ "Laboratory patient number", patient.laboratory_identifier ], ["Date of birth", displayPatientDate(patient.birth_date)],
     ["Sex (administrative)", patient.administrative_gender && administrativeSexLabels[patient.administrative_gender]],
     ...demographics.map(([key, label]) => [label, patient[key]]), ["Patient comments", patient.comments]];
   return <div className="form-stack">
@@ -141,7 +181,7 @@ export function PatientRecordView({ patient, reports, edit, create, open, back, 
       <dl className="patient-details">{detail.map(([label, value]) => value && <div key={label}>
         <dt>{label}</dt><dd>{value}</dd></div>)}
         {patient.external_identifiers.map(item => <div key={JSON.stringify([item.system, item.value])}>
-          <dt>External identifier · {item.system}</dt><dd>{item.value}</dd></div>)}
+          <dt>External patient number · {authorityName(item.system, authorities)}</dt><dd>{item.value}</dd></div>)}
       </dl>
     </section>
     <section className="panel patient-panel" aria-label="Pathology reports">
@@ -185,7 +225,8 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     demographics.map(([key]) => [key, patient?.[key] ?? ""]),
   ));
   const [expandedContacts, setExpandedContacts] = useState<Record<string, boolean>>({});
-  const [expandedAuthorities, setExpandedAuthorities] = useState<Record<string, boolean>>({});
+  const { authorities, failed: authorityLoadFailed } = useIssuingAuthorities();
+  const [showAuthorityHelp, setShowAuthorityHelp] = useState(false);
   const automaticNames = useRef<Partial<Record<PatientNameField, string>>>({});
   const [reasons, setReasons] = useState(patient?.demographic_exceptions ?? {});
   const [reviewedNames, setReviewedNames] = useState<Partial<Record<"first_name" | "last_name", boolean>>>({});
@@ -269,8 +310,8 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
         invalid[key] = "Confirm " + requiredDemographics[key] + " before registering.";
     }
     identifiers.forEach(({ system, value }, index) => {
-      if (!system.trim()) invalid[`identifier_${index}_system`] = `Identifier namespace ${index + 1} is required.`;
-      if (!value.trim()) invalid[`identifier_${index}_value`] = `External identifier ${index + 1} is required.`;
+      if (!system.trim()) invalid[`identifier_${index}_system`] = "Select the issuing institution or system.";
+      if (!value.trim()) invalid[`identifier_${index}_value`] = "Enter the external patient number.";
     });
     const email = form.querySelector<HTMLInputElement>('input[name="email"]');
     if (email?.validity.typeMismatch) invalid.email = "Enter a valid Email.";
@@ -311,6 +352,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
         setRegisteredId(detail.patient_id);
         setError("This identifier already belongs to a registered patient.");
       }
+      else if (detail?.code === "issuing_authorities_unavailable") setError(errorMessage(cause));
       else if (persistent && !patient && uncertainWrite(cause)) {
         const query = new URLSearchParams();
         const identifier = identifiers[0];
@@ -506,27 +548,31 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
         </fieldset>
         <fieldset className="patient-fields patient-optional form-stack" disabled={pending} aria-label="External identifiers">
           {identifiers.map((item, index) => {
-            const permanent = persistent && Boolean(patient && index < patient.external_identifiers.length);
+            const permanent = Boolean(patient && index < patient.external_identifiers.length);
             return <div className="form-stack" key={item.key}>
-              <Field label={`External identifier ${index + 1}`} required error={fieldErrors[`identifier_${index}_value`]}><input required readOnly={permanent} value={item.value}
-                onChange={event => identifierChange(item.key, "value", event.target.value)} /></Field>
-              <details open={Boolean(expandedAuthorities[item.key] || fieldErrors[`identifier_${index}_system`])}
-                onToggle={event => {
-                  const open = event.currentTarget.open;
-                  setExpandedAuthorities(previous => ({ ...previous, [item.key]: open }));
-                }}>
-                <summary>Issuing authority details</summary>
-                <Field label={`Identifier namespace ${index + 1}`} required error={fieldErrors[`identifier_${index}_system`]}><input required
-                  readOnly={permanent} value={item.system} onChange={event => identifierChange(item.key, "system", event.target.value)} /></Field>
-              </details>
+              {permanent ? <p>{authorityName(item.system, authorities)}</p> :
+                <Field label={`Issuing institution or system ${index + 1}`} required error={fieldErrors[`identifier_${index}_system`]}>
+                  <select required value={item.system} onChange={event => identifierChange(item.key, "system", event.target.value)}>
+                    <option value="">Select an issuing authority</option>
+                    {authorities?.map(entry => <option key={entry.system} value={entry.system}>{entry.name}</option>)}
+                  </select>
+                </Field>}
+              <Field label={`External patient number ${index + 1}`} required={!permanent} error={fieldErrors[`identifier_${index}_value`]}>
+                <input required={!permanent} readOnly={permanent} value={item.value}
+                  onChange={event => identifierChange(item.key, "value", event.target.value)} />
+              </Field>
               {!permanent && <button type="button" className="patient-inline-action" onClick={() => {
                 setIdentifiers(previous => previous.filter(entry => entry.key !== item.key)); changed();
               }}>Remove external identifier {index + 1}</button>}
             </div>;
           })}
-          <button type="button" className="patient-inline-action" onClick={() => {
+          <button type="button" className="patient-inline-action" disabled={authorities === null} onClick={() => {
+            if (!authorities?.length) { setShowAuthorityHelp(true); return; }
             setIdentifiers(previous => [...previous, { key: crypto.randomUUID(), system: "", value: "" }]);
           }}><Icon name="plus" size={16} />Add external identifier</button>
+          {showAuthorityHelp && <p className="fine-print" role="status">{authorityLoadFailed
+            ? "The issuing authority directory is unavailable. You can continue without an external identifier."
+            : "Configure an issuing authority before adding an external identifier. You can continue without one."}</p>}
         </fieldset>
         <div className="patient-optional">
           {contactGroups.map(([group, fields]) => {
@@ -563,7 +609,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
               .map(([key, label]) => <div key={key}><dt>{label}</dt>
                 <dd>Previously {latest[key] || "blank"} · Current {review.record?.[key] || "blank"}</dd></div>)}
             {review.record.external_identifiers.map(item => <div key={JSON.stringify(item)}>
-              <dt>{item.system}</dt><dd>{item.value}</dd></div>)}
+              <dt>{authorityName(item.system, authorities)}</dt><dd>{item.value}</dd></div>)}
           </dl>}
           {review && <button type="button" className="button secondary" disabled={pending} onClick={() => {
             if (review.record) setLatest(review.record);

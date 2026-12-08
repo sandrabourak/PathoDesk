@@ -128,10 +128,8 @@ test("register, review a potential duplicate and search by external identifier",
   await expect(dialog.getByRole("alert")).toContainText("Date of birth");
   await dialog.getByLabel("Date of birth").fill("1980-05-12");
   await dialog.getByRole("button", { name: "Add external identifier" }).click();
-  await expect(dialog.getByLabel("Identifier namespace 1")).toBeHidden();
-  await dialog.getByText("Issuing authority details").click();
-  await dialog.getByLabel("Identifier namespace 1").fill("urn:synthetic:workflow");
-  await dialog.getByLabel("External identifier 1").fill("000071");
+  await dialog.getByLabel("Issuing institution or system 1").selectOption({ label: "Synthetic Workflow Hospital" });
+  await dialog.getByLabel("External patient number 1").fill("000071");
   await dialog.getByRole("button", { name: "Register patient" }).click();
   await expect(page.getByText("No reports for this patient.")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

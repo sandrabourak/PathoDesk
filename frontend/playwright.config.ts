@@ -17,7 +17,10 @@ export default defineConfig({
   },
   webServer: process.env.PATHODESK_PLAYWRIGHT_EXTERNAL_SERVERS === "1" ? undefined : [
     ...liveApi ? [] : [{ command: `"${python}" -m uvicorn pathodesk.api:app --host 127.0.0.1 --port ${apiPort}`, cwd: "..",
-      url: `http://127.0.0.1:${apiPort}/api/templates` }],
+      url: `http://127.0.0.1:${apiPort}/api/templates`,
+      env: { PATHODESK_ISSUING_AUTHORITIES: JSON.stringify([
+        { system: "urn:synthetic:workflow", name: "Synthetic Workflow Hospital" },
+      ]) } }],
     { command: "npm run dev -- --bypass-lock", url: baseURL,
       env: { PATHODESK_WEB_PORT: String(webPort), PATHODESK_API_PORT: String(apiPort) } },
   ],

@@ -19,6 +19,9 @@ _DAMM = (
     "2581436790",
 )
 _ACCESSION = re.compile(r"([0-9]{4})-([0-9]{6})-([0-9])")
+_LAB_IDENTIFIER = re.compile(r"LAB-([0-9]{6}|[0-9]{12})-([0-9])")
+LAB_SYSTEM = "https://pathodesk.example/laboratory-patient"
+MAX_LAB_SEQUENCE = 999_999
 MAX_ANNUAL_SEQUENCE = 999_999
 
 
@@ -30,6 +33,24 @@ def damm_check_digit(digits: str) -> str:
     for digit in digits:
         interim = _DAMM[int(interim)][int(digit)]
     return interim
+
+
+def format_lab_identifier(sequence: int) -> str:
+    if type(sequence) is not int or sequence < 1:
+        raise ValueError("Laboratory patient sequence starts at 1")
+    if sequence > MAX_LAB_SEQUENCE:
+        raise OverflowError("Laboratory patient sequence exhausted")
+    digits = f"{sequence:06d}"
+    return f"LAB-{digits}-{damm_check_digit(digits)}"
+
+
+def valid_lab_identifier(value: str) -> bool:
+    """Validate a newly issued or historical durable laboratory number."""
+    match = _LAB_IDENTIFIER.fullmatch(value)
+    if match is None:
+        return False
+    digits, check_digit = match.groups()
+    return int(digits) > 0 and damm_check_digit(digits) == check_digit
 
 
 def registration_year(registered_at: datetime, timezone: ZoneInfo) -> int:

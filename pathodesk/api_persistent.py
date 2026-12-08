@@ -23,6 +23,7 @@ from .clinical_commands import (
 from .clinical_repository import ClinicalError, case_specimens, fields, record, report_for_case
 from .db_integrity import current_issued_version
 from .drafts import CalendarDate
+from .issuing_authorities import require_configured_authorities
 from .models import RecordModel
 
 
@@ -88,6 +89,7 @@ def organizations(session: Database, limit: int = Query(25, ge=1, le=100), offse
 
 @router.post("/patients", status_code=201)
 def register_patient(command: RegisterPersistentPatient, session: Database, actor: Actor, request: Request):
+    require_configured_authorities(command.external_identifiers)
     with session.begin():
         today = cases.local_date(session, laboratory(request))
     return patients.register_patient(session, command, actor, today)
@@ -116,6 +118,7 @@ def patient_details(patient_id: UUID, session: Database):
 
 @router.patch("/patients/{patient_id}")
 def correct_patient(patient_id: UUID, command: CorrectPatient, session: Database, actor: Actor, request: Request):
+    require_configured_authorities(command.add_identifiers)
     with session.begin():
         today = cases.local_date(session, laboratory(request))
     return patients.correct_patient(session, patient_id, command, actor, today)

@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
@@ -16,10 +17,11 @@ from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
 from .db_runtime import DatabaseFailure
 from .drafts import RecordedLabel, ReportDraft
+from .issuing_authorities import IssuingAuthority, issuing_authorities, require_configured_authorities
 from .models import Label, PathologyReport, RecordModel
 from .patients import (
     CreateReport, PatientMatches, PatientSession, PatientSummary, RegisterPatient, RegisteredPatient,
-    ReportSummary, SaveReport, SessionConflict, SessionMissing, StoredReport, UpdatePatient,
+    ReportSummary, SaveReport, SessionConflict, SessionIdentifierConflict, SessionMissing, StoredReport, UpdatePatient,
 )
 from .reporting import render_report
 from .templates import OutputMode, SpecimenName, Template, TemplateSection, generate_text, load_templates
@@ -49,7 +51,18 @@ def record_conflict(_: Request, error: SessionConflict) -> JSONResponse:
     detail = str(error)
     if isinstance(error, PatientMatches):
         detail = {"code": "potential_duplicates", "matches": [item.model_dump(mode="json") for item in error.matches]}
+    elif isinstance(error, SessionIdentifierConflict):
+        detail = {"code": "identifier_already_registered", "patient_id": str(error.patient_id)}
     return JSONResponse(status_code=409, content={"detail": detail})
+
+
+@app.exception_handler(ClinicalError)
+def clinical_error(_: Request, error: ClinicalError) -> JSONResponse:
+    return JSONResponse(status_code=error.status, content=jsonable_encoder({"detail": error.detail}))
+
+
+app.add_api_route("/api/issuing-authorities", issuing_authorities, methods=["GET"],
+                  response_model=tuple[IssuingAuthority, ...])
 
 
 def specimen_catalog(templates: dict[str, Template]) -> list[SpecimenName]:
@@ -178,6 +191,7 @@ def create_draft(request: CreateReport) -> StoredReport:
 
 @app.post("/api/patients", status_code=201)
 def register_patient(request: RegisterPatient) -> RegisteredPatient:
+    require_configured_authorities(request.external_identifiers)
     return session.register(request)
 
 
@@ -193,6 +207,8 @@ def get_patient(patient_id: UUID) -> RegisteredPatient:
 
 @app.put("/api/patients/{patient_id}")
 def update_patient(patient_id: UUID, request: UpdatePatient) -> RegisteredPatient:
+    current = session.patient(patient_id).external_identifiers
+    require_configured_authorities(tuple(item for item in request.external_identifiers if item not in current))
     return session.update_patient(patient_id, request)
 
 

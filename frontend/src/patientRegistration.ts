@@ -64,7 +64,7 @@ export function patientFieldErrors(cause: unknown, additional: Record<string, st
       const index = path[external] === "add_identifiers" ? addedIndexes[position] : position;
       if (index === undefined) { form = true; continue; }
       fields["identifier_" + index + "_" + field] = "Enter a valid " +
-        (field === "system" ? "Identifier namespace " : "External identifier ") + (index + 1) + ".";
+        (field === "system" ? "issuing authority for external patient number " : "external patient number ") + (index + 1) + ".";
     } else if (typeof normalized === "string" && Object.hasOwn(labels, normalized)) {
       const label = labels[normalized];
       fields[normalized] = issue.code === "demographic_required" ? "Enter " + label + " or supply a reason."

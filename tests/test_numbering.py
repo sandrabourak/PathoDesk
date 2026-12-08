@@ -3,12 +3,21 @@ from unittest import TestCase
 from zoneinfo import ZoneInfo
 
 from pathodesk.numbering import (
-    damm_check_digit, format_accession, format_specimen_identifier,
-    registration_year, specimen_suffix, valid_accession,
+    damm_check_digit, format_accession, format_lab_identifier, format_specimen_identifier,
+    registration_year, specimen_suffix, valid_accession, valid_lab_identifier,
 )
 
 
 class NumberingTests(TestCase):
+    def test_laboratory_number_width_checksum_and_capacity(self):
+        self.assertEqual(format_lab_identifier(572), "LAB-000572-4")
+        for value in (format_lab_identifier(1), format_lab_identifier(999999), "LAB-000000000572-4"):
+            self.assertTrue(valid_lab_identifier(value))
+        for value in ("LAB-000572-5", "LAB-000000-0", "LAB-1000000-1"):
+            self.assertFalse(valid_lab_identifier(value))
+        with self.assertRaises(OverflowError):
+            format_lab_identifier(1_000_000)
+
     def test_published_vector_and_leading_zeroes(self):
         # Published example, also reproduced in python-stdnum's Damm doctest.
         self.assertEqual(damm_check_digit("572"), "4")

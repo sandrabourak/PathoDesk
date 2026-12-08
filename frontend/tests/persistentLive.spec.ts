@@ -24,11 +24,11 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await patientForm.getByRole("button", { name: "Email", exact: true }).click();
   await patientForm.getByRole("textbox", { name: "Email" }).fill("browser@example.invalid");
   await patientForm.getByRole("button", { name: "Add external identifier" }).click();
-  await patientForm.getByText("Issuing authority details").click();
-  await patientForm.getByLabel("Identifier namespace 1").fill("urn:synthetic:browser");
-  await patientForm.getByLabel("External identifier 1").fill(`000${suffix}`);
+  await patientForm.getByLabel("Issuing institution or system 1").selectOption({ label: "Synthetic Browser Hospital" });
+  await patientForm.getByLabel("External patient number 1").fill(`000${suffix}`);
   await patientForm.getByRole("button", { name: "Register patient", exact: true }).click();
-  await expect(page.getByText(/^LAB-\d{12}-\d$/)).toBeVisible();
+  await expect(page.getByText(/^LAB-\d{6}-\d$/)).toBeVisible();
+  const laboratoryNumber = await page.getByText(/^LAB-\d{6}-\d$/).innerText();
   await expect(page.getByText("29.02.1980", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Create new report", exact: true }).click();
   const form = page.getByRole("dialog", { name: "New report" });
@@ -36,6 +36,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await form.getByLabel("Requesting service").fill("Synthetic service");
   await form.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
+  await expect(page.getByLabel("Patient identifier")).toHaveValue(laboratoryNumber);
   const accession = await page.getByLabel("Accession number").inputValue();
   expect(accession).toBeTruthy();
   await page.getByRole("button", { name: "Add specimen", exact: true }).click();
@@ -70,6 +71,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
     await expect(reader.getByText("+49 123 456", { exact: true })).toBeVisible();
     await expect(reader.getByText("browser@example.invalid", { exact: true })).toBeVisible();
     await expect(reader.getByText(`000${suffix}`, { exact: true })).toBeVisible();
+    await expect(reader.getByText("External patient number · Synthetic Browser Hospital", { exact: true })).toBeVisible();
     await reader.getByRole("button", { name: `Open report ${accession}` }).click();
     await expect(reader.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
     await expect(reader.getByLabel("Microscopic description", { exact: true })).toHaveAttribute("readonly", "");
@@ -79,6 +81,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   }
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
+  await expect(preview.getByText(laboratoryNumber, { exact: true })).toBeVisible();
   await expect(preview.getByText("Synthetic fragment 🧪.")).toBeVisible();
   await expect(preview.getByText("Synthetic service")).toBeVisible();
   await preview.getByRole("button", { name: "Back to report" }).click();

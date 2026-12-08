@@ -1,5 +1,43 @@
 import { expect, test } from "@playwright/test";
 
+test("identifier search presents all matches with authority context and supports narrowing", async ({ page }) => {
+  const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "Synthetic", last_name: "North",
+    birth_date: "1980-01-01", identifiers: [
+      { system: "https://pathodesk.example/laboratory-patient", value: "LAB-000000000572-4" },
+      { system: "urn:synthetic:north", value: "00017" },
+      { system: "urn:synthetic:historical", value: "OLD-17" },
+    ] };
+  const second = { ...first, id: "10000000-0000-4000-8000-000000000092", last_name: "South",
+    identifiers: [{ system: "urn:synthetic:south", value: "00017" }] };
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/issuing-authorities", route => route.fulfill({ json: [
+    { system: "urn:synthetic:north", name: "Synthetic North Hospital" },
+    { system: "urn:synthetic:south", name: "Synthetic South Hospital" },
+  ] }));
+  await page.route("**/api/persistent/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/cases")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith(first.id)) return route.fulfill({ json: first });
+    return route.fulfill({ json: url.searchParams.get("namespace") === "urn:synthetic:north" ? [first] : [first, second] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByLabel("Patient identifier").fill("00017");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Synthetic North Hospital · 00017", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synthetic South Hospital · 00017", { exact: true })).toBeVisible();
+  await page.getByLabel("Issuing institution or system").selectOption({ label: "Synthetic North Hospital" });
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Synthetic North", exact: true }).click();
+  await expect(page.getByText("LAB-000000000572-4", { exact: true })).toBeVisible();
+  await expect(page.getByText("External patient number · Issuing authority unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByText("OLD-17", { exact: true })).toBeVisible();
+  await expect(page.getByText("urn:synthetic:historical")).toHaveCount(0);
+});
+
 test("registration confirms structured search suggestions and validates dates and demographic reasons inline", async ({ page }) => {
   const patient = "10000000-0000-4000-8000-000000000091";
   let submissions = 0;
@@ -8,6 +46,7 @@ test("registration confirms structured search suggestions and validates dates an
   await page.route("**/api/health/ready", route => route.fulfill({
     json: { database: "ready", persistent_api_storage: "postgresql" },
   }));
+  await page.route("**/api/issuing-authorities", route => route.fulfill({ json: [] }));
   await page.route("**/api/persistent/**", async route => {
     if (route.request().method() === "POST") {
       submissions++;
@@ -27,6 +66,9 @@ test("registration confirms structured search suggestions and validates dates an
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: "Add external identifier" }).click();
+  await expect(form.getByText(/Configure an issuing authority/)).toBeVisible();
+  await expect(form.getByLabel(/External patient number/)).toHaveCount(0);
   const submit = form.getByRole("button", { name: "Register patient", exact: true });
   const first = form.getByLabel("First name", { exact: true });
   const birth = form.getByLabel("Date of birth", { exact: true });

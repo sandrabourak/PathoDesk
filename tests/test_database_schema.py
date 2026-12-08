@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete, insert, inspect, select, text, update
+from sqlalchemy import create_engine, delete, func, insert, inspect, select, text, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
@@ -34,7 +34,7 @@ from pathodesk.db_models import Base
 from pathodesk.db_numbering import insert_numbered_case, insert_numbered_specimen
 from pathodesk.db_runtime import DatabaseFailure, DatabaseProblem, DatabaseRuntime
 from pathodesk.drafts import DraftSpecimen, ReportDraft
-from pathodesk.numbering import format_accession
+from pathodesk.numbering import format_accession, format_lab_identifier, valid_lab_identifier
 from pathodesk.patients import LAB_SYSTEM
 from pathodesk.templates import Template
 
@@ -513,6 +513,12 @@ class PostgreSQLSchemaTests(TestCase):
             settings = RuntimeDatabaseSettings(app_url, schema, ZoneInfo("Europe/Berlin"))
             with patch.dict(os.environ, {
                 "PATHODESK_DATABASE_ENABLED": "1", "PATHODESK_PERSISTENT_DEV_ACTOR_ID": str(actor),
+                "PATHODESK_ISSUING_AUTHORITIES": json.dumps([
+                    {"system": "urn:one", "name": "Synthetic Hospital MRN"},
+                    {"system": "urn:two", "name": "Synthetic Hospital EHR"},
+                    {"system": "urn:race", "name": "Synthetic Concurrent System"},
+                    {"system": "urn:synthetic:browser", "name": "Synthetic Browser Hospital"},
+                ]),
             }), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
@@ -785,6 +791,8 @@ class PostgreSQLSchemaTests(TestCase):
             with TestClient(app, client=("127.0.0.1", 50000)) as restarted:
                 patients = restarted.get("/api/persistent/patients", params={"given": "Synthetic"}).json()
                 self.assertEqual(len(patients), 1)
+                self.assertEqual(patients[0]["identifiers"][0]["value"], format_lab_identifier(1))
+                self.assertEqual(patients[0]["identifiers"][1]["system"], "urn:synthetic:browser")
                 cases = restarted.get(f"/api/persistent/patients/{patients[0]['id']}/cases").json()
                 self.assertEqual(len(cases), 1)
                 draft = restarted.get(f"/api/persistent/reports/{cases[0]['report_id']}/draft").json()["draft"]
@@ -807,7 +815,8 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual(response.status_code, 201, response.text)
             patient = response.json()
             self.assertEqual(patient["first_name"], "Äna  María")
-            self.assertRegex(patient["identifiers"][0]["value"], r"^LAB-[0-9]{12}-[0-9]$")
+            self.assertRegex(patient["identifiers"][0]["value"], r"^LAB-[0-9]{6}-[0-9]$")
+            self.assertTrue(valid_lab_identifier(patient["identifiers"][0]["value"]))
             self.assertEqual(patient["identifiers"][0]["system"], LAB_SYSTEM)
             same = register("Äna  María", "1990-01-01")
             self.assertEqual(same.json()["detail"]["code"], "potential_duplicates")
@@ -822,6 +831,15 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual([row["id"] for row in search.json()], [patient["id"]])
             exact = client.get("/api/persistent/patients/by-identifier", params={"system": "urn:two", "value": "00012"})
             self.assertEqual(exact.json()["id"], patient["id"])
+            distinct = register("Other", "1991-01-01", [{"system": "urn:race", "value": "00012"}])
+            self.assertEqual(distinct.status_code, 201, distinct.text)
+            ambiguous = client.get("/api/persistent/patients", params={"identifier": "00012", "exact": True})
+            self.assertEqual({row["id"] for row in ambiguous.json()}, {patient["id"], distinct.json()["id"]})
+            for system, code in ((LAB_SYSTEM, "laboratory_identifier_reserved"),
+                                 ("urn:unknown", "issuing_authority_not_configured")):
+                refused = register("Unconfigured", "1992-01-01", [{"system": system, "value": "00012"}])
+                self.assertEqual(refused.status_code, 422)
+                self.assertEqual(refused.json()["detail"]["code"], code)
             path = f"/api/persistent/patients/{patient['id']}"
             bad_case = client.post(path + "/cases", json={"date_received": "2099-01-01"})
             self.assertEqual(bad_case.status_code, 422)
@@ -858,6 +876,37 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual(correction.json()["revision"], 2)
             self.assertEqual(client.patch(path, json={"revision": 1, "first_name": "Stale"}).status_code, 409)
             self.assertEqual(len(client.get(path + "/reports").json()), 2)
+
+    def test_laboratory_number_progression_legacy_and_exhaustion(self):
+        with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            path = "/api/persistent/patients"
+            legacy_id = uuid4()
+            legacy_number = "LAB-000000000572-4"
+            with owner() as connection:
+                connection.execute(insert(Base.metadata.tables["patients"]).values(
+                    id=legacy_id, first_name="Synthetic", last_name="Historical", birth_date=date(1970, 1, 1),
+                    created_by=actor, modified_by=actor, revision=1,
+                ))
+                connection.execute(insert(Base.metadata.tables["patient_identifiers"]).values(
+                    patient_id=legacy_id, system=LAB_SYSTEM, value=legacy_number, created_by=actor,
+                ))
+                connection.exec_driver_sql("SELECT setval('laboratory_patient_sequence', 999998, false)")
+
+            for sequence in (999998, 999999):
+                admitted = client.post(path, json={"first_name": "Synthetic", "last_name": str(sequence),
+                                                   "birth_date": "1980-01-01"})
+                self.assertEqual(admitted.status_code, 201, admitted.text)
+                self.assertEqual(admitted.json()["identifiers"][0]["value"], format_lab_identifier(sequence))
+            for _ in range(2):
+                exhausted = client.post(path, json={"first_name": "Synthetic", "last_name": "Capacity",
+                                                    "birth_date": "1981-01-01"})
+                self.assertEqual(exhausted.status_code, 409)
+                self.assertEqual(exhausted.json()["detail"]["code"], "laboratory_identifier_sequence_exhausted")
+            historical = client.get(path, params={"identifier": legacy_number, "exact": True})
+            self.assertEqual([row["id"] for row in historical.json()], [str(legacy_id)])
+            self.assertEqual(historical.json()[0]["identifiers"][0]["value"], legacy_number)
+            with owner() as connection:
+                self.assertEqual(connection.scalar(select(func.count()).select_from(Base.metadata.tables["patients"])), 3)
 
     def test_persistent_draft_round_trip_lease_and_template_archive(self):
         with self.persistent_environment() as (owner, _):
@@ -998,6 +1047,15 @@ class PostgreSQLSchemaTests(TestCase):
             ))
             self.assertEqual(conflicts, ["identifier_already_registered"])
             patient = registrations[0]
+            others, conflicts = race(lambda session, slot: clinical_patients.register_patient(
+                session, RegisterPersistentPatient.model_validate({
+                    "first_name": "Synthetic", "last_name": "Parallel", "birth_date": f"1982-01-0{slot + 1}",
+                }), actor, date(2026, 12, 6),
+            ))
+            self.assertEqual(conflicts, [])
+            laboratory_numbers = {row["identifiers"][0]["value"] for row in [patient, *others]}
+            self.assertEqual(len(laboratory_numbers), 3)
+            self.assertTrue(all(valid_lab_identifier(value) for value in laboratory_numbers))
             cases, conflicts = race(lambda session, _: clinical_cases.register_case(
                 session, patient["id"], RegisterCase(date_received=date(2025, 1, 2)), actor, timezone_id,
             ))

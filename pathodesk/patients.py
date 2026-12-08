@@ -9,8 +9,7 @@ from pydantic import AwareDatetime, Field, StrictStr, field_validator
 
 from .drafts import CalendarDate, DraftCase, DraftPatient, DraftPatientIdentifier, DraftSpecimen, ReportDraft
 from .models import AdministrativeSex, Label, PatientIdentifier, PatientName, RecordModel
-
-LAB_SYSTEM = "https://pathodesk.example/laboratory-patient"
+from .numbering import LAB_SYSTEM
 
 
 class PatientDetails(RecordModel):
@@ -116,6 +115,7 @@ class PatientSummary(RecordModel):
     birth_date: date
     administrative_gender: AdministrativeSex | None
     report_count: int
+    external_identifiers: tuple[PatientIdentifier, ...] = ()
 
 
 class SessionConflict(ValueError):
@@ -124,6 +124,11 @@ class SessionConflict(ValueError):
 
 class SessionMissing(KeyError):
     pass
+
+
+class SessionIdentifierConflict(SessionConflict):
+    def __init__(self, patient_id: UUID):
+        self.patient_id = patient_id
 
 
 class PatientMatches(SessionConflict):
@@ -149,6 +154,8 @@ class PatientSession:
         self._specimen_owners: dict[UUID, UUID] = {}
         self._registrations: dict[UUID, tuple[RegisterPatient, UUID]] = {}
         self._creations: dict[UUID, tuple[CreateReport, UUID]] = {}
+        # A visible process token keeps temporary numbers distinct across sessions
+        # and distinguishable from the six- and twelve-digit durable forms.
         self._number_prefix = uuid4().hex[:12].upper()
         self._next_number = 1
 
@@ -168,7 +175,14 @@ class PatientSession:
         return PatientSummary(id=patient.id, display_name=f"{snapshot.given_names} {snapshot.family_name}",
                               laboratory_identifier=patient.laboratory_identifier, birth_date=patient.birth_date,
                               administrative_gender=patient.administrative_gender,
-                              report_count=sum(report.draft.patient.id == patient.id for report in self._reports.values()))
+                              report_count=sum(report.draft.patient.id == patient.id for report in self._reports.values()),
+                              external_identifiers=patient.external_identifiers)
+
+    def _check_external_identifiers(self, identifiers, patient_id=None):
+        pairs = {(item.system, item.value) for item in identifiers}
+        for patient in self._patients.values():
+            if patient.id != patient_id and any((item.system, item.value) in pairs for item in patient.external_identifiers):
+                raise SessionIdentifierConflict(patient.id)
 
     def search(self, query: str) -> list[PatientSummary]:
         with self._lock:
@@ -195,6 +209,7 @@ class PatientSession:
                     raise SessionConflict("Registration request was already used.")
                 return self.patient(replay[1])
             self._check_matches(request, request.confirmed_matches)
+            self._check_external_identifiers(request.external_identifiers)
             now = datetime.now(timezone.utc)
             patient = RegisteredPatient(**request.model_dump(exclude={"request_id", "confirmed_matches"}),
                                         id=uuid4(), laboratory_identifier=self._laboratory_identifier(),
@@ -211,11 +226,19 @@ class PatientSession:
             if identity(patient) != identity(request):
                 self._check_matches(request, request.confirmed_matches, patient_id)
             changes = request.model_dump(include=set(PatientDetails.model_fields), exclude_unset=True)
-            data = {**patient.model_dump(), **changes}
-            if all(getattr(patient, key) == getattr(request, key) for key in changes):
+            if "external_identifiers" in changes:
+                # The session update endpoint receives the full list. Existing
+                # associations remain permanent, just as in persistent mode.
+                additions = tuple(item for item in request.external_identifiers if item not in patient.external_identifiers)
+                self._check_external_identifiers(additions, patient_id)
+                changes["external_identifiers"] = tuple(
+                    item.model_dump() for item in (*patient.external_identifiers, *additions)
+                )
+            previous = patient.model_dump()
+            if all(previous[key] == value for key, value in changes.items()):
                 return patient
             updated = RegisteredPatient.model_validate(
-                {**data, "modified_at": datetime.now(timezone.utc), "revision": patient.revision + 1}
+                {**previous, **changes, "modified_at": datetime.now(timezone.utc), "revision": patient.revision + 1}
             )
             self._patients[patient_id] = updated
             return updated

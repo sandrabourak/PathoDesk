@@ -69,7 +69,7 @@ For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.
 
 ## Work with persistent records
 
-- Use **Patients** to search by name, date of birth or identifier. Registration needs names and birth date or an explicit reason for missing data. Review identifier matches or demographic duplicates before proceeding. PostgreSQL issues the permanent laboratory identifier in the form `LAB-` plus twelve digits and a Damm check digit. Existing identifiers stay unchanged.
+- Use **Patients** to search by name, date of birth, laboratory patient number or external patient number. Select an issuing authority to narrow identifier searches. When the same external number matches different authorities, review the authority, demographics and laboratory number before choosing a patient. Registration needs names and birth date or an explicit reason for missing data. PostgreSQL issues new permanent numbers in the form `LAB-NNNNNN-C` with six sequence digits and a calculated Damm check digit. Previously issued numbers keep their stored format.
 - Choose **Create new report** from a patient record. Provide the required case receipt date and any referral details. The server issues the accession and creates the case and report together. Use **Load more reports** for additional cases.
 - Use **Add specimen** to register one directly or record provisional findings before registering it. Registration assigns the permanent specimen identifier, normally the accession followed by an alphabetical suffix. Promotion preserves the provisional specimen UUID and its findings. Use the correction and reorder actions to manage registered metadata. Reset clears draft findings. Provisional specimens support removal and undo. Registered specimens remain associated with the case.
 - Select a specimen name from the catalog to enable applicable templates. A custom name supports manual reporting. Review the generated text before inserting it, and choose **Append** or **Replace** when available. Saved forms reopen with their original archived definition when available. If inserted text has been edited or deleted, review its replacement location explicitly.
@@ -82,7 +82,22 @@ Acknowledging a specimen or Diagnosis review does not authorize or sign a report
 
 Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Editing a confirmed value clears its tick. A single mixed search, such as the temporary editor's search, stays visible as a reference. Ordinary lowercase names capitalize when you leave the field. Compound names, surname particles and existing capitalization retain their spelling.
 
-Enter the date of birth as DD.MM.YYYY or use the calendar icon. You can also paste a complete ISO date. When a required demographic is unavailable, record the reason at the end of the persistent registration form. Expand **Address**, **Telephone** or **Email** as needed. Collapsing a row keeps its values. For a known external identifier, select **Add external identifier** and use **Issuing authority details** to supply its established namespace. A clinical issuing-authority selector is pending the dedicated patient identification work.
+Enter the date of birth as DD.MM.YYYY or use the calendar icon. You can also paste a complete ISO date. When a required demographic is unavailable, record the reason at the end of the persistent registration form. Expand **Address**, **Telephone** or **Email** as needed. Collapsing a row keeps its values. For a known external identifier, select **Add external identifier**, choose its established issuing institution or system, and enter the number as issued, including leading zeroes.
+
+### Configure external issuing authorities
+
+Set `PATHODESK_ISSUING_AUTHORITIES` in the same PowerShell session before running the normal launcher. This example uses a fictional hospital with two distinct systems.
+
+```powershell
+$env:PATHODESK_ISSUING_AUTHORITIES = @'
+[
+  {"system":"urn:synthetic:sample-hospital:mrn","name":"Synthetic Sample Hospital — MRN"},
+  {"system":"urn:synthetic:sample-hospital:ehr","name":"Synthetic Sample Hospital — EHR"}
+]
+'@
+```
+
+For an installation, use each issuing system's confirmed canonical URI and a distinct human-readable label. Keep the mapping with the installation configuration and start PathoDesk from that environment. An unset directory leaves external identifier entry unavailable while registration remains usable. Historical identifiers with an unavailable authority keep their original number and namespace. Patient screens show **Issuing authority unavailable**.
 
 Enter **Date of birth** as `DD.MM.YYYY` or use **Calendar**. A complete ISO date pasted into the field is also accepted and displays as `DD.MM.YYYY`. The API still receives `YYYY-MM-DD` and stores a calendar date. A partial date cannot stand in for a known date. In PostgreSQL mode, a dagger marks demographics that can be omitted for an explicit reason. Use the inline link to enter that reason at the bottom of the form. An asterisk marks a required field. Temporary mode requires the three identity fields and does not store demographic exceptions.
 

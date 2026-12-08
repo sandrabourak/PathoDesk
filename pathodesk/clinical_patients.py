@@ -11,8 +11,8 @@ from . import db_models as db
 from .clinical_commands import PatientDemographics
 from .clinical_repository import ClinicalError, audit, fields, identifier_owner, identifiers, patient_projection, record
 from .drafts import DraftPatientIdentifier
-from .patients import LAB_SYSTEM, matching_name
-from .numbering import damm_check_digit
+from .patients import matching_name
+from .numbering import LAB_SYSTEM, format_lab_identifier
 from .workflow_validation import validate_patient_registration
 
 
@@ -101,8 +101,11 @@ def _allocate_lab_identifier(session):
         if error.orig.sqlstate == "2200H":
             raise ClinicalError(409, "laboratory_identifier_sequence_exhausted") from None
         raise
-    digits = f"{value:012d}"
-    return DraftPatientIdentifier(system=LAB_SYSTEM, value=f"LAB-{digits}-{damm_check_digit(digits)}")
+    try:
+        identifier = format_lab_identifier(value)
+    except OverflowError:
+        raise ClinicalError(409, "laboratory_identifier_sequence_exhausted") from None
+    return DraftPatientIdentifier(system=LAB_SYSTEM, value=identifier)
 
 
 def register_patient(session, command, actor, today):
