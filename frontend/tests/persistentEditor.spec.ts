@@ -24,7 +24,8 @@ test("identifier search presents all matches with authority context and supports
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Patients" }).click();
-  await page.getByLabel("Patient identifier").fill("00017");
+  await page.getByRole("button", { name: "Search external identifiers" }).click();
+  await page.getByLabel("External patient number").fill("00017");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByText("Synthetic North Hospital · 00017", { exact: true })).toBeVisible();
   await expect(page.getByText("Synthetic South Hospital · 00017", { exact: true })).toBeVisible();
@@ -36,6 +37,64 @@ test("identifier search presents all matches with authority context and supports
   await expect(page.getByText("External patient number · Issuing authority unavailable", { exact: true })).toBeVisible();
   await expect(page.getByText("OLD-17", { exact: true })).toBeVisible();
   await expect(page.getByText("urn:synthetic:historical")).toHaveCount(0);
+});
+
+test("laboratory search pads short input, preserves pasted legacy digits and sends complete filters", async ({ page }) => {
+  const patient = { id: "10000000-0000-4000-8000-000000000091", first_name: "Synthetic", last_name: "North",
+    birth_date: "1980-02-29", identifiers: [
+      { system: "https://pathodesk.example/laboratory-patient", value: "LAB-000000000108-6" },
+    ] };
+  const requests: URLSearchParams[] = [];
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/patients?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    requests.push(query);
+    const identifier = query.get("laboratory_identifier");
+    return route.fulfill({ json: identifier?.endsWith("-6") ? [patient] : [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await expect(page.getByText("No matching patients.")).toBeVisible();
+  const sequence = page.getByRole("textbox", { name: "Laboratory sequence" });
+  const checksum = page.getByRole("textbox", { name: "Laboratory checksum" });
+  const search = page.getByRole("button", { name: "Search", exact: true });
+  await sequence.pressSequentially("108");
+  await search.click();
+  await expect(page.getByText("Enter both the laboratory sequence and its checksum.")).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await sequence.focus();
+  await sequence.press("Tab");
+  await expect(checksum).toBeFocused();
+  await expect(sequence).toHaveValue("000108");
+  await checksum.fill("7");
+  await search.click();
+  await expect(page.getByText("No matching patients.")).toBeVisible();
+  await checksum.fill("6");
+  await page.getByLabel("First name", { exact: true }).fill("synt");
+  await page.getByLabel("Date of birth", { exact: true }).pressSequentially("29021980");
+  await search.click();
+  await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
+  expect(requests.at(-1)?.get("birth_date")).toBe("1980-02-29");
+  expect(requests.at(-1)?.get("given")).toBe("synt");
+  expect(requests.at(-1)?.get("laboratory_identifier")).toBe("000108-6");
+  await sequence.fill("");
+  await sequence.pressSequentially("000108");
+  await expect(checksum).toBeFocused();
+  for (const text of ["LAB-000000000108-6", "1086"]) {
+    await sequence.evaluate((input, pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text", pasted);
+      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, text);
+    await expect(sequence).toHaveValue(text.startsWith("LAB") ? "000000000108" : "000108");
+    await expect(checksum).toHaveValue("6");
+  }
+  await sequence.press("End");
+  await sequence.press("Backspace");
+  await sequence.press("8");
+  await expect(sequence).toHaveValue("000108");
 });
 
 test("registration confirms structured search suggestions and validates dates and demographic reasons inline", async ({ page }) => {

@@ -12,7 +12,7 @@ from .clinical_commands import PatientDemographics
 from .clinical_repository import ClinicalError, audit, fields, identifier_owner, identifiers, patient_projection, record
 from .drafts import DraftPatientIdentifier
 from .patients import matching_name
-from .numbering import LAB_SYSTEM, format_lab_identifier
+from .numbering import LAB_SYSTEM, format_lab_identifier, laboratory_search_candidates
 from .workflow_validation import validate_patient_registration
 
 
@@ -38,7 +38,7 @@ def find_identifier(session, system, value):
     return patient_details(session, record(session, db.Patient, identity))
 
 
-def search_patients(session, *, given, family, birth_date, identifier, namespace, exact, limit, offset):
+def search_patients(session, *, given, family, birth_date, laboratory_identifier, identifier, namespace, exact, limit, offset):
     patient, identity = db.Patient, db.PatientIdentifier
     statement = select(patient)
     for column, value in ((func.concat_ws(" ", patient.first_name, patient.middle_names), given),
@@ -47,10 +47,25 @@ def search_patients(session, *, given, family, birth_date, identifier, namespace
             statement = statement.where(func.lower(column).contains(value.lower(), autoescape=True))
     if birth_date is not None:
         statement = statement.where(patient.birth_date == birth_date)
+    # Older callers may explicitly select the reserved namespace using the
+    # original identifier filter. It follows the same strict matching rules.
+    if namespace == LAB_SYSTEM and identifier is not None:
+        if laboratory_identifier is not None:
+            return []
+        laboratory_identifier, identifier, namespace = identifier, None, None
+    if laboratory_identifier is not None:
+        candidates = laboratory_search_candidates(laboratory_identifier)
+        if not candidates:
+            return []
+        statement = statement.where(exists(select(identity.id).where(
+            identity.patient_id == patient.id, identity.system == LAB_SYSTEM, identity.value.in_(candidates),
+        )))
     if identifier is not None or namespace is not None:
         matching = select(identity.id).where(identity.patient_id == patient.id)
         if namespace is not None:
             matching = matching.where(identity.system == namespace)
+        else:
+            matching = matching.where(identity.system != LAB_SYSTEM)
         if identifier is not None:
             matching = matching.where(identity.value == identifier if exact else identity.value.contains(identifier, autoescape=True))
         statement = statement.where(exists(matching))

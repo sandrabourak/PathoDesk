@@ -421,10 +421,10 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   background: var(--danger-soft);
 }
 .patient-modal .field:has([aria-invalid="true"]) :is(.field-label, label) { color: var(--danger); }
-.patient-modal .patient-date, .patient-modal .patient-date .field-control { position: relative; }
-.patient-modal .patient-date input[name="birth_date"] { padding-inline-end: 2.75rem; }
-.patient-modal .patient-calendar { top: 50%; inset-inline-end: 0; }
-.patient-modal .patient-calendar-button {
+.patient-date, .patient-date .field-control { position: relative; }
+.patient-date input[name="birth_date"] { padding-inline-end: 2.75rem; }
+.patient-date .patient-calendar { top: 50%; inset-inline-end: 0; }
+.patient-date .patient-calendar-button {
   position: absolute;
   inset-inline-end: var(--space-1);
 }
@@ -448,3 +448,23 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
 .patient-inline-action:hover { text-decoration: underline; }
 .patient-inline-action small { color: var(--text-secondary); font-weight: var(--weight-regular); }
 .patient-contact-fields:not([hidden]) { display: grid; gap: var(--space-2); padding-block: var(--space-1) var(--space-2); }
+.laboratory-search-input {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  background: var(--white);
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+.laboratory-search-input input {
+  width: auto;
+  border: 0;
+  background: transparent;
+  padding-inline: var(--space-1);
+}
+.laboratory-search-input:has([aria-invalid="true"]) { border-color: var(--danger); }

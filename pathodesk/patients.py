@@ -190,10 +190,10 @@ class PatientSession:
             def matches(patient: RegisteredPatient) -> bool:
                 summary = self._summary(patient)
                 values = (summary.display_name, f"{patient.first_name} {patient.last_name}",
-                          patient.laboratory_identifier,
                           patient.birth_date.isoformat(), *(item.value for item in patient.external_identifiers),
                           *(f"{item.system}|{item.value}" for item in patient.external_identifiers))
-                return any(needle in matching_name(value) for value in values)
+                return needle == matching_name(patient.laboratory_identifier) or any(
+                    needle in matching_name(value) for value in values)
             return [self._summary(patient) for patient in self._patients.values() if matches(patient)]
 
     def _check_matches(self, details: PatientDetails, confirmed: tuple[UUID, ...], exclude: UUID | None = None):

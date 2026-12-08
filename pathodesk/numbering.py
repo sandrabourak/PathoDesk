@@ -53,6 +53,20 @@ def valid_lab_identifier(value: str) -> bool:
     return int(digits) > 0 and damm_check_digit(digits) == check_digit
 
 
+def laboratory_search_candidates(query: str) -> tuple[str, ...]:
+    """Resolve complete input to exact indexed values without supplying a check digit."""
+    compact = re.sub(r"\s+", "", query)
+    match = re.fullmatch(r"(?:LAB-?)?([0-9]{1,12})-?([0-9])", compact, re.IGNORECASE | re.ASCII)
+    if match is None:
+        return ()
+    digits, check = match.groups()
+    sequence = int(digits)
+    if sequence == 0:
+        return ()
+    candidates = (f"LAB-{sequence:0{width}d}-{check}" for width in (6, 12) if sequence < 10**width)
+    return tuple(value for value in candidates if valid_lab_identifier(value))
+
+
 def registration_year(registered_at: datetime, timezone: ZoneInfo) -> int:
     if registered_at.utcoffset() is None:
         raise ValueError("Registration requires a timezone-aware timestamp")

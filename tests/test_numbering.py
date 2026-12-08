@@ -4,11 +4,21 @@ from zoneinfo import ZoneInfo
 
 from pathodesk.numbering import (
     damm_check_digit, format_accession, format_lab_identifier, format_specimen_identifier,
-    registration_year, specimen_suffix, valid_accession, valid_lab_identifier,
+    laboratory_search_candidates, registration_year, specimen_suffix, valid_accession, valid_lab_identifier,
 )
 
 
 class NumberingTests(TestCase):
+    def test_exact_laboratory_search_formats(self):
+        expected = ("LAB-000108-6", "LAB-000000000108-6")
+        for value in ("LAB-000000000108-6", "LAB-000108-6", "lab-000108-6", "108-6", "1086", "108 6", "000108-6"):
+            self.assertEqual(laboratory_search_candidates(value), expected, value)
+        for value in ("108", "108-7", "1087", "LAB-000108", "108--6", "108-", "LAB-000000-0"):
+            self.assertTrue(set(laboratory_search_candidates(value)).isdisjoint(expected), value)
+        historical = "1000001"
+        check = damm_check_digit(historical.zfill(12))
+        self.assertEqual(laboratory_search_candidates(f"{historical}-{check}"),
+                         (f"LAB-{historical.zfill(12)}-{check}",))
     def test_laboratory_number_width_checksum_and_capacity(self):
         self.assertEqual(format_lab_identifier(572), "LAB-000572-4")
         for value in (format_lab_identifier(1), format_lab_identifier(999999), "LAB-000000000572-4"):

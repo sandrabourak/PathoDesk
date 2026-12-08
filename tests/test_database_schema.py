@@ -831,10 +831,22 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual([row["id"] for row in search.json()], [patient["id"]])
             exact = client.get("/api/persistent/patients/by-identifier", params={"system": "urn:two", "value": "00012"})
             self.assertEqual(exact.json()["id"], patient["id"])
-            distinct = register("Other", "1991-01-01", [{"system": "urn:race", "value": "00012"}])
+            distinct = register("Other", "1991-01-01", [
+                {"system": "urn:race", "value": "00012"}, {"system": "urn:race", "value": "A-00/β"},
+            ])
             self.assertEqual(distinct.status_code, 201, distinct.text)
             ambiguous = client.get("/api/persistent/patients", params={"identifier": "00012", "exact": True})
             self.assertEqual({row["id"] for row in ambiguous.json()}, {patient["id"], distinct.json()["id"]})
+            punctuation = client.get("/api/persistent/patients", params={
+                "identifier": "A-00/β", "namespace": "urn:race", "exact": True,
+            })
+            self.assertEqual([row["id"] for row in punctuation.json()], [distinct.json()["id"]])
+            combined = client.get("/api/persistent/patients", params={
+                "given": "äNA  mArÍA", "family": "LÓ", "birth_date": "1990-01-01",
+                "laboratory_identifier": patient["identifiers"][0]["value"],
+                "identifier": "00012", "namespace": "urn:two",
+            })
+            self.assertEqual([row["id"] for row in combined.json()], [patient["id"]])
             for system, code in ((LAB_SYSTEM, "laboratory_identifier_reserved"),
                                  ("urn:unknown", "issuing_authority_not_configured")):
                 refused = register("Unconfigured", "1992-01-01", [{"system": system, "value": "00012"}])
@@ -881,7 +893,7 @@ class PostgreSQLSchemaTests(TestCase):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:
             path = "/api/persistent/patients"
             legacy_id = uuid4()
-            legacy_number = "LAB-000000000572-4"
+            legacy_number = "LAB-000000000108-6"
             with owner() as connection:
                 connection.execute(insert(Base.metadata.tables["patients"]).values(
                     id=legacy_id, first_name="Synthetic", last_name="Historical", birth_date=date(1970, 1, 1),
@@ -902,9 +914,14 @@ class PostgreSQLSchemaTests(TestCase):
                                                     "birth_date": "1981-01-01"})
                 self.assertEqual(exhausted.status_code, 409)
                 self.assertEqual(exhausted.json()["detail"]["code"], "laboratory_identifier_sequence_exhausted")
-            historical = client.get(path, params={"identifier": legacy_number, "exact": True})
-            self.assertEqual([row["id"] for row in historical.json()], [str(legacy_id)])
-            self.assertEqual(historical.json()[0]["identifiers"][0]["value"], legacy_number)
+            for value in (legacy_number, "lab-000108-6", "1086", "108 6", "000108-6"):
+                historical = client.get(path, params={"laboratory_identifier": value})
+                self.assertEqual([row["id"] for row in historical.json()], [str(legacy_id)], value)
+                self.assertEqual(historical.json()[0]["identifiers"][0]["value"], legacy_number)
+            for value in ("108", "108-7", "1087", "LAB-000108-", "", "bad value"):
+                self.assertEqual(client.get(path, params={"laboratory_identifier": value}).json(), [], value)
+            self.assertEqual(client.get(path, params={"identifier": "000108"}).json(), [])
+            self.assertEqual(client.get(path + f"/{legacy_id}").json()["identifiers"][0]["value"], legacy_number)
             with owner() as connection:
                 self.assertEqual(connection.scalar(select(func.count()).select_from(Base.metadata.tables["patients"])), 3)
 

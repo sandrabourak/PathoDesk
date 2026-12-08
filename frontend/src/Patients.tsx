@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import type { SerializedReportDraft } from "./draftSerialization";
-import { administrativeSexLabels, laboratoryIdentifierSystem, type AdministrativeSex, type Identifier } from "./report";
+import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
 import { ErrorText, Field, Icon, Modal } from "./ui";
+import { PatientBirthDate } from "./PatientBirthDate";
+import { LaboratorySearchInput, type LaboratorySearchValue } from "./LaboratorySearchInput";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
-import { calendarDate, capitalizePatientName, displayPatientDate, maskPatientDate, patientFieldErrors, requiredDemographics,
+import { calendarDate, capitalizePatientName, displayPatientDate, patientFieldErrors, requiredDemographics,
   requiredKeys, todayCalendar, type RegistrationSuggestion, type RequiredDemographic } from "./patientRegistration";
 
 const demographics = [
@@ -104,6 +106,13 @@ export function PatientSearch({ select, register, persistent = false }: {
   const [patients, setPatients] = useState<PatientSummary[] | null>(null);
   const [error, setError] = useState("");
   const { authorities } = useIssuingAuthorities();
+  const [laboratory, setLaboratory] = useState<LaboratorySearchValue>({ sequence: "", checksum: "" });
+  const [laboratoryError, setLaboratoryError] = useState("");
+  const [birth, setBirth] = useState("");
+  const [birthError, setBirthError] = useState("");
+  const [externalOpen, setExternalOpen] = useState(false);
+  const externalId = useId();
+  const today = todayCalendar(persistent);
   useEffect(() => {
     const controller = new AbortController();
     setPatients(null);
@@ -124,21 +133,44 @@ export function PatientSearch({ select, register, persistent = false }: {
       event.preventDefault();
       const query = new URLSearchParams();
       for (const [key, value] of new FormData(event.currentTarget)) {
-        if (String(value).trim()) query.set(key, String(value).trim());
+        if (key !== "birth_date" && String(value).trim()) query.set(key, String(value).trim());
+      }
+      if (persistent) {
+        const date = calendarDate(birth);
+        const invalidDate = birth && !date ? "Enter a valid Date of birth in DD.MM.YYYY format."
+          : date && date > today ? "Date of birth cannot be in the future." : "";
+        const invalidLaboratory = laboratory.malformed ? "Enter a laboratory sequence and checksum."
+          : Boolean(laboratory.sequence) !== Boolean(laboratory.checksum)
+            ? "Enter both the laboratory sequence and its checksum." : "";
+        setBirthError(invalidDate);
+        setLaboratoryError(invalidLaboratory);
+        if (invalidDate || invalidLaboratory) return;
+        if (date) query.set("birth_date", date);
+        if (laboratory.sequence) query.set("laboratory_identifier", `${laboratory.sequence}-${laboratory.checksum}`);
       }
       setSubmitted({ query, offset: 0 });
     }}>
       {persistent ? <>
         <div className="field-pair"><Field label="First name"><input name="given" /></Field>
           <Field label="Last name"><input name="family" /></Field></div>
-        <Field label="Date of birth"><input type="date" name="birth_date" /></Field>
-        <div className="field-pair"><Field label="Patient identifier"><input name="identifier" /></Field>
+        <PatientBirthDate value={birth} today={today} error={birthError}
+          onChange={value => { setBirth(value); setBirthError(""); }} onInvalid={setBirthError} />
+        <LaboratorySearchInput value={laboratory} error={laboratoryError} onChange={value => {
+          setLaboratory(value);
+          setLaboratoryError(value.malformed ? "Enter a laboratory sequence and checksum." : "");
+        }} />
+        <button type="button" className="patient-inline-action" aria-expanded={externalOpen} aria-controls={externalId}
+          onClick={() => setExternalOpen(previous => !previous)}>
+          <Icon name={externalOpen ? "minus" : "plus"} size={16} />Search external identifiers
+        </button>
+        <fieldset id={externalId} className="patient-fields" hidden={!externalOpen} disabled={!externalOpen}>
+        <div className="field-pair"><Field label="External patient number"><input name="identifier" /></Field>
           <Field label="Issuing institution or system"><select name="namespace">
             <option value="">All issuing authorities</option>
-            <option value={laboratoryIdentifierSystem}>PathoDesk laboratory</option>
             {authorities?.map(item => <option key={item.system} value={item.system}>{item.name}</option>)}
           </select></Field></div>
-        <label><input type="checkbox" name="exact" value="true" /> Exact identifier</label>
+        <label><input type="checkbox" name="exact" value="true" /> Exact external number</label>
+        </fieldset>
       </> : <Field label="Search patients"><input name="q" type="search" placeholder="Name, identifier or date of birth (YYYY-MM-DD)" /></Field>}
       <div className="workspace-actions"><button className="button primary">Search</button>
         <button className="button secondary" type="button" onClick={event => {
@@ -151,11 +183,11 @@ export function PatientSearch({ select, register, persistent = false }: {
         }}>Register new patient</button></div>
     </form>
     <ErrorText message={error} />
-    {!patients && !error && <p role="status">Searching patients…</p>}
-    {patients?.length === 0 && <p role="status">No matching patients.</p>}
-    {patients && <PatientMatchesList patients={patients} select={select} authorities={authorities}
+    {!patients && !error && !birthError && !laboratoryError && <p role="status">Searching patients…</p>}
+    {patients?.length === 0 && !birthError && !laboratoryError && <p role="status">No matching patients.</p>}
+    {patients && !birthError && !laboratoryError && <PatientMatchesList patients={patients} select={select} authorities={authorities}
       identifierQuery={submitted.query} />}
-    {persistent && patients && <div className="workspace-actions">
+    {persistent && patients && !birthError && !laboratoryError && <div className="workspace-actions">
       {submitted.offset > 0 && <button className="button secondary" onClick={() =>
         setSubmitted({ ...submitted, offset: submitted.offset - 25 })}>Previous page</button>}
       {patients.length === 25 && <button className="button secondary" onClick={() =>
@@ -232,9 +264,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
   const [reviewedNames, setReviewedNames] = useState<Partial<Record<"first_name" | "last_name", boolean>>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [showReasons, setShowReasons] = useState(false);
-  const [showCalendar, setShowCalendar] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const calendar = useRef<HTMLInputElement>(null);
   const reasonPrefix = useId();
   const contactPrefix = useId();
   const today = todayCalendar(persistent);
@@ -467,14 +497,6 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       </button> : null;
   }
 
-  function openCalendar() {
-    try {
-      if (calendar.current?.showPicker) { calendar.current.showPicker(); return; }
-    } catch { /* The native input remains keyboard-accessible when revealed. */ }
-    setShowCalendar(true);
-    requestAnimationFrame(() => calendar.current?.focus());
-  }
-
   return <Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal patient-modal">
     <form onSubmit={submit} onChange={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
@@ -490,56 +512,9 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
           {nameField("first_name", "First name")}
           {nameField("middle_names", "Middle names")}
           {nameField("last_name", "Last name")}
-          <div className="patient-date">
-          <Field label="Date of birth" required error={fieldErrors.birth_date}
-            action={<button className="icon-button patient-calendar-button" type="button" aria-label="Open birth date calendar"
-              onClick={openCalendar}><Icon name="calendar" size={18} /></button>}>
-            <input name="birth_date" inputMode="numeric" required={!persistent} placeholder="DD.MM.YYYY" value={values.birth_date}
-              onKeyDown={event => {
-                const input = event.currentTarget;
-                const caret = input.selectionStart;
-                if (caret === null || caret !== input.selectionEnd) return;
-                if (event.key === "Backspace" && input.value[caret - 1] === ".") input.setSelectionRange(caret - 1, caret - 1);
-                if (event.key === "Delete" && input.value[caret] === ".") input.setSelectionRange(caret, caret + 2);
-              }}
-              onPaste={event => {
-                const text = event.clipboardData.getData("text").trim();
-                if (!/^(?:\d+|\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/.test(text)) event.preventDefault();
-              }}
-              onChange={event => {
-                const input = event.currentTarget;
-                const raw = input.value;
-                const date = maskPatientDate(raw);
-                if (date === null) {
-                  const caret = input.selectionStart ?? 0;
-                  const inserted = (event.nativeEvent as InputEvent).data?.length ?? 0;
-                  input.value = values.birth_date;
-                  input.setSelectionRange(Math.max(0, caret - inserted), Math.max(0, caret - inserted));
-                  return;
-                }
-                const digitsBeforeCaret = raw.slice(0, input.selectionStart ?? raw.length).replace(/\D/g, "").length;
-                let caret = 0;
-                for (let digits = 0; caret < date.length && digits < digitsBeforeCaret; caret++) {
-                  if (date[caret] !== ".") digits++;
-                }
-                if (input.value !== date) {
-                  input.value = date;
-                  input.setSelectionRange(caret, caret);
-                }
-                editValue("birth_date", date);
-              }} onBlur={() => {
-                const date = calendarDate(values.birth_date);
-                if (values.birth_date.trim() && (!date || date > today)) {
-                  setFieldErrors(previous => ({ ...previous, birth_date: date
-                    ? "Date of birth cannot be in the future." : "Enter a valid Date of birth in DD.MM.YYYY format." }));
-                }
-              }} />
-          </Field>
-          <input ref={calendar} type="date" className={showCalendar ? "" : "patient-calendar"}
-            tabIndex={showCalendar ? 0 : -1} aria-hidden={!showCalendar}
-            aria-label="Choose a birth date" max={today} value={calendarDate(values.birth_date) ?? ""}
-            onChange={event => editValue("birth_date", displayPatientDate(event.target.value))} />
-          </div>
+          <PatientBirthDate required nativeRequired={!persistent} value={values.birth_date} today={today}
+            error={fieldErrors.birth_date} onChange={value => editValue("birth_date", value)}
+            onInvalid={error => setFieldErrors(previous => ({ ...previous, birth_date: error }))} />
           {reasonLink("birth_date")}
           <Field label="Sex (administrative)" error={fieldErrors.administrative_gender}><select name="administrative_gender" defaultValue={patient?.administrative_gender ?? ""}>
             <option value="">Unspecified</option>
