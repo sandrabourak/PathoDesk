@@ -1,7 +1,7 @@
 import { cloneElement, useEffect, useId, useRef, type ReactElement, type ReactNode, type RefObject } from "react";
 
 type IconName = "plus" | "minus" | "close" | "file" | "user" | "specimen" | "template" | "eye" |
-  "chevron" | "check" | "info" | "arrow" | "more";
+  "chevron" | "check" | "info" | "arrow" | "more" | "calendar";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -18,6 +18,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></>,
     arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
     more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,
+    calendar: <><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16"/></>,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
@@ -53,9 +54,9 @@ export function Modal({ title, subtitle, close, size = "", children, initialFocu
   );
 }
 
-export function Field({ label, children, required, conditional, error, action, fieldId }: {
+export function Field({ label, children, required, error, action, fieldId }: {
   label: string; children: ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
-  required?: boolean; conditional?: boolean; error?: string; action?: ReactNode; fieldId?: string;
+  required?: boolean; error?: string; action?: ReactNode; fieldId?: string;
 }) {
   const generated = useId();
   const id = fieldId ?? generated;
@@ -63,8 +64,8 @@ export function Field({ label, children, required, conditional, error, action, f
     ? cloneElement(children, { id, "aria-invalid": true, "aria-describedby": [children.props["aria-describedby"], id + "-error"].filter(Boolean).join(" ") })
     : cloneElement(children, { id });
   const caption = <label htmlFor={id}>{label}</label>;
-  return <div className="field">
-    {required || conditional ? <div className="field-label">{caption}<span aria-hidden="true"> {required ? "*" : "†"}</span></div> : caption}
+  return <div className={required ? "field field-required" : "field"}>
+    {required ? <div className="field-label">{caption}<span aria-hidden="true"> *</span></div> : caption}
     {action ? <div className="field-control">{control}{action}</div> : control}
     {error && <p className="field-error" id={id + "-error"} role="alert">{error}</p>}
   </div>;

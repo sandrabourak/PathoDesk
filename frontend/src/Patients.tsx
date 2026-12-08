@@ -4,14 +4,21 @@ import type { SerializedReportDraft } from "./draftSerialization";
 import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
 import { ErrorText, Field, Icon, Modal } from "./ui";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
-import { calendarDate, capitalizationSuggestion, displayPatientDate, patientFieldErrors, requiredDemographics,
+import { calendarDate, capitalizePatientName, displayPatientDate, maskPatientDate, patientFieldErrors, requiredDemographics,
   requiredKeys, todayCalendar, type RegistrationSuggestion, type RequiredDemographic } from "./patientRegistration";
 
 const demographics = [
-  ["street_address", "Street address"], ["address_line_2", "Additional address line"],
+  ["street_address", "Street and house number"], ["address_line_2", "Additional address line"],
   ["postal_code", "Postal code"], ["city", "City"], ["region", "State, region or province"],
   ["country", "Country"], ["telephone", "Telephone"], ["email", "Email"],
 ] as const;
+const contactGroups = [
+  ["Address", demographics.slice(0, -2)],
+  ["Telephone", [demographics[6]]],
+  ["Email", [demographics[7]]],
+] as const;
+const patientNameFields = ["first_name", "middle_names", "last_name"] as const;
+type PatientNameField = typeof patientNameFields[number];
 
 export type PatientRecord = {
   id: string; laboratory_identifier: string; first_name: string; middle_names: string | null;
@@ -174,6 +181,12 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     middle_names: patient?.middle_names ?? "",
     birth_date: displayPatientDate(patient?.birth_date ?? ""),
   });
+  const [contacts, setContacts] = useState(() => Object.fromEntries(
+    demographics.map(([key]) => [key, patient?.[key] ?? ""]),
+  ));
+  const [expandedContacts, setExpandedContacts] = useState<Record<string, boolean>>({});
+  const [expandedAuthorities, setExpandedAuthorities] = useState<Record<string, boolean>>({});
+  const automaticNames = useRef<Partial<Record<PatientNameField, string>>>({});
   const [reasons, setReasons] = useState(patient?.demographic_exceptions ?? {});
   const [reviewedNames, setReviewedNames] = useState<Partial<Record<"first_name" | "last_name", boolean>>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -182,6 +195,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
   const [attempted, setAttempted] = useState(false);
   const calendar = useRef<HTMLInputElement>(null);
   const reasonPrefix = useId();
+  const contactPrefix = useId();
   const today = todayCalendar(persistent);
   const missing = requiredKeys.filter(key => !values[key].trim());
 
@@ -191,6 +205,16 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     if (key === "first_name" || key === "last_name") setReviewedNames(previous => ({ ...previous, [key]: false }));
     if (key !== "middle_names" && value.trim()) setReasons(previous => ({ ...previous, [key]: "" }));
     changed();
+  }
+
+  function normalizeName(key: PatientNameField) {
+    const raw = values[key];
+    if (raw === patient?.[key] || raw === automaticNames.current[key]) return raw;
+    const capitalized = capitalizePatientName(raw);
+    if (!capitalized) return raw;
+    automaticNames.current[key] = raw;
+    editValue(key, capitalized);
+    return capitalized;
   }
 
   function focusReason(key: RequiredDemographic) {
@@ -226,6 +250,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     const form = event.currentTarget;
     const submitted = Object.fromEntries(new FormData(form));
     const invalid: Record<string, string> = {};
+    for (const key of patientNameFields) submitted[key] = normalizeName(key);
     for (const key of requiredKeys) {
       if (!values[key].trim() && (!persistent || !reasons[key]?.trim())) {
         invalid[key] = persistent ? "Enter " + requiredDemographics[key] + " or supply a reason."
@@ -240,7 +265,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     if (values.birth_date.trim() && !birth) invalid.birth_date = "Enter a valid Date of birth in DD.MM.YYYY format.";
     else if (birth && birth > today) invalid.birth_date = "Date of birth cannot be in the future.";
     for (const key of ["first_name", "last_name"] as const) {
-      if (suggestion?.[key] && values[key].trim() && !reviewedNames[key])
+      if (suggestion?.[key] && values[key].trim() && (!reviewedNames[key] || submitted[key] !== values[key]))
         invalid[key] = "Confirm " + requiredDemographics[key] + " before registering.";
     }
     identifiers.forEach(({ system, value }, index) => {
@@ -374,24 +399,21 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     changed();
   }
 
-  function nameField(key: "first_name" | "last_name" | "middle_names", label: string) {
+  function nameField(key: PatientNameField, label: string) {
     const suggested = key !== "middle_names" && Boolean(suggestion?.[key]);
     const confirmed = key !== "middle_names" && reviewedNames[key];
-    const capitalization = !patient ? capitalizationSuggestion(values[key]) : null;
-    return <div className="form-stack">
-      <Field label={label} required={key !== "middle_names" && !persistent}
-        conditional={key !== "middle_names" && persistent} error={fieldErrors[key]}
-        action={suggested && <button className="icon-button" type="button" disabled={!values[key].trim()}
+    return <div className="patient-name">
+      <Field label={label} required={key !== "middle_names"} error={fieldErrors[key]}
+        action={suggested && <button className="icon-button patient-search-confirm" type="button" disabled={!values[key].trim()}
+          title={confirmed ? "Confirmed" : "Suggested from search. Review and confirm."}
           aria-label={`Confirm ${label}`} aria-pressed={Boolean(confirmed)} onClick={() => {
+            normalizeName(key);
             setReviewedNames(previous => ({ ...previous, [key]: true }));
             setFieldErrors(previous => ({ ...previous, [key]: "" }));
           }}><Icon name="check" size={16} /></button>}>
         <input name={key} required={key !== "middle_names" && !persistent} value={values[key]}
-          onChange={event => editValue(key, event.target.value)} />
+          onChange={event => editValue(key, event.target.value)} onBlur={() => normalizeName(key)} />
       </Field>
-      {suggested && <small className="fine-print">{confirmed ? "Confirmed" : "Suggested from search. Review and confirm."}</small>}
-      {capitalization && <button className="button secondary compact" type="button"
-        onClick={() => editValue(key, capitalization)}>Use {capitalization}</button>}
       {key !== "middle_names" && reasonLink(key)}
     </div>;
   }
@@ -411,7 +433,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     requestAnimationFrame(() => calendar.current?.focus());
   }
 
-  return <Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal">
+  return <Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal patient-modal">
     <form onSubmit={submit} onChange={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
         const { name } = event.target;
@@ -422,18 +444,49 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       <div className="modal-scroll form-stack">
         <fieldset disabled={pending} className="patient-fields form-stack">
           <legend>Patient identity</legend>
-          <p className="fine-print">{persistent ? "† Required unless a reason is recorded. * Always required where shown."
-            : "* Required."}</p>
           {suggestion?.reference && <p className="fine-print">Search reference {suggestion.reference}</p>}
           {nameField("first_name", "First name")}
           {nameField("middle_names", "Middle names")}
           {nameField("last_name", "Last name")}
-          <Field label="Date of birth" conditional={persistent} required={!persistent} error={fieldErrors.birth_date}
-            action={<button className="button secondary compact" type="button" onClick={openCalendar}>Calendar</button>}>
-            <input name="birth_date" required={!persistent} placeholder="DD.MM.YYYY" value={values.birth_date}
-              onChange={event => editValue("birth_date", event.target.value)} onBlur={() => {
+          <div className="patient-date">
+          <Field label="Date of birth" required error={fieldErrors.birth_date}
+            action={<button className="icon-button patient-calendar-button" type="button" aria-label="Open birth date calendar"
+              onClick={openCalendar}><Icon name="calendar" size={18} /></button>}>
+            <input name="birth_date" inputMode="numeric" required={!persistent} placeholder="DD.MM.YYYY" value={values.birth_date}
+              onKeyDown={event => {
+                const input = event.currentTarget;
+                const caret = input.selectionStart;
+                if (caret === null || caret !== input.selectionEnd) return;
+                if (event.key === "Backspace" && input.value[caret - 1] === ".") input.setSelectionRange(caret - 1, caret - 1);
+                if (event.key === "Delete" && input.value[caret] === ".") input.setSelectionRange(caret, caret + 2);
+              }}
+              onPaste={event => {
+                const text = event.clipboardData.getData("text").trim();
+                if (!/^(?:\d+|\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})$/.test(text)) event.preventDefault();
+              }}
+              onChange={event => {
+                const input = event.currentTarget;
+                const raw = input.value;
+                const date = maskPatientDate(raw);
+                if (date === null) {
+                  const caret = input.selectionStart ?? 0;
+                  const inserted = (event.nativeEvent as InputEvent).data?.length ?? 0;
+                  input.value = values.birth_date;
+                  input.setSelectionRange(Math.max(0, caret - inserted), Math.max(0, caret - inserted));
+                  return;
+                }
+                const digitsBeforeCaret = raw.slice(0, input.selectionStart ?? raw.length).replace(/\D/g, "").length;
+                let caret = 0;
+                for (let digits = 0; caret < date.length && digits < digitsBeforeCaret; caret++) {
+                  if (date[caret] !== ".") digits++;
+                }
+                if (input.value !== date) {
+                  input.value = date;
+                  input.setSelectionRange(caret, caret);
+                }
+                editValue("birth_date", date);
+              }} onBlur={() => {
                 const date = calendarDate(values.birth_date);
-                if (date) setValues(previous => ({ ...previous, birth_date: displayPatientDate(date) }));
                 if (values.birth_date.trim() && (!date || date > today)) {
                   setFieldErrors(previous => ({ ...previous, birth_date: date
                     ? "Date of birth cannot be in the future." : "Enter a valid Date of birth in DD.MM.YYYY format." }));
@@ -444,37 +497,56 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
             tabIndex={showCalendar ? 0 : -1} aria-hidden={!showCalendar}
             aria-label="Choose a birth date" max={today} value={calendarDate(values.birth_date) ?? ""}
             onChange={event => editValue("birth_date", displayPatientDate(event.target.value))} />
+          </div>
           {reasonLink("birth_date")}
           <Field label="Sex (administrative)" error={fieldErrors.administrative_gender}><select name="administrative_gender" defaultValue={patient?.administrative_gender ?? ""}>
             <option value="">Unspecified</option>
             {Object.entries(administrativeSexLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select></Field>
         </fieldset>
-        <fieldset className="patient-fields form-stack" disabled={pending}>
-          <legend>External identifiers</legend>
+        <fieldset className="patient-fields patient-optional form-stack" disabled={pending} aria-label="External identifiers">
           {identifiers.map((item, index) => {
             const permanent = persistent && Boolean(patient && index < patient.external_identifiers.length);
             return <div className="form-stack" key={item.key}>
-              <Field label={`Identifier namespace ${index + 1}`} required error={fieldErrors[`identifier_${index}_system`]}><input placeholder="urn:example:referrer" required
-                readOnly={permanent} value={item.system} onChange={event => identifierChange(item.key, "system", event.target.value)} /></Field>
               <Field label={`External identifier ${index + 1}`} required error={fieldErrors[`identifier_${index}_value`]}><input required readOnly={permanent} value={item.value}
                 onChange={event => identifierChange(item.key, "value", event.target.value)} /></Field>
-              {!permanent && <button type="button" className="button secondary" onClick={() => {
+              <details open={Boolean(expandedAuthorities[item.key] || fieldErrors[`identifier_${index}_system`])}
+                onToggle={event => {
+                  const open = event.currentTarget.open;
+                  setExpandedAuthorities(previous => ({ ...previous, [item.key]: open }));
+                }}>
+                <summary>Issuing authority details</summary>
+                <Field label={`Identifier namespace ${index + 1}`} required error={fieldErrors[`identifier_${index}_system`]}><input required
+                  readOnly={permanent} value={item.system} onChange={event => identifierChange(item.key, "system", event.target.value)} /></Field>
+              </details>
+              {!permanent && <button type="button" className="patient-inline-action" onClick={() => {
                 setIdentifiers(previous => previous.filter(entry => entry.key !== item.key)); changed();
               }}>Remove external identifier {index + 1}</button>}
             </div>;
           })}
-          <button type="button" className="button secondary" onClick={() => {
-            setIdentifiers(previous => [...previous, { key: crypto.randomUUID(), system: "", value: "" }]); changed();
-          }}>Add external identifier</button>
+          <button type="button" className="patient-inline-action" onClick={() => {
+            setIdentifiers(previous => [...previous, { key: crypto.randomUUID(), system: "", value: "" }]);
+          }}><Icon name="plus" size={16} />Add external identifier</button>
         </fieldset>
-        <details><summary>Additional demographics</summary>
-          <fieldset className="patient-fields form-stack" disabled={pending}>
-            {demographics.map(([key, label]) => <Field label={label} key={key} error={fieldErrors[key]}><input name={key}
+        <div className="patient-optional">
+          {contactGroups.map(([group, fields]) => {
+            const expanded = Boolean(expandedContacts[group] || fields.some(([key]) => fieldErrors[key]));
+            const populated = fields.some(([key]) => contacts[key].trim());
+            const id = contactPrefix + group;
+            return <div className="patient-contact" key={group}>
+              <button type="button" className="patient-inline-action" aria-expanded={expanded} aria-controls={id}
+                onClick={() => setExpandedContacts(previous => ({ ...previous, [group]: !expanded }))}>
+                <Icon name={expanded ? "minus" : "plus"} size={16} />{group}{populated && <small>Provided</small>}
+              </button>
+              <fieldset id={id} className="patient-fields patient-contact-fields" hidden={!expanded}
+                disabled={pending} aria-label={group}>
+              {fields.map(([key, label]) => <Field label={label} key={key} error={fieldErrors[key]}><input name={key}
               type={key === "email" ? "email" : key === "telephone" ? "tel" : "text"}
-              defaultValue={patient?.[key] ?? ""} /></Field>)}
-          </fieldset>
-        </details>
+              value={contacts[key]} onChange={event => setContacts(previous => ({ ...previous, [key]: event.target.value }))} /></Field>)}
+              </fieldset>
+            </div>;
+          })}
+        </div>
         <Field label="Patient comments" error={fieldErrors.comments}><textarea name="comments" disabled={pending} rows={3} defaultValue={patient?.comments ?? ""} /></Field>
         <ErrorText message={error} />
         {recovery && <section className="form-stack" aria-label="Review current patient records">
@@ -507,7 +579,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
           <p role="alert">Potential duplicate. Review the matching records before proceeding.</p>
           <PatientMatchesList patients={matches} select={select} disabled={pending} />
         </section>}
-        {persistent && missing.length > 0 && <details open={showReasons} onToggle={event => setShowReasons(event.currentTarget.open)}>
+        {persistent && missing.length > 0 && <details className="patient-optional" open={showReasons} onToggle={event => setShowReasons(event.currentTarget.open)}>
           <summary>Reasons for missing demographics</summary>
           <fieldset disabled={pending} className="patient-fields form-stack">
             {missing.map(key => <Field key={key} fieldId={reasonPrefix + key} required

@@ -80,7 +80,9 @@ Acknowledging a specimen or Diagnosis review does not authorize or sign a report
 
 ### Register a patient
 
-Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Editing a confirmed value clears its tick. A single mixed search, such as the temporary editor's search, stays visible as a reference and does not fill identity fields. Optional capitalization suggestions require a click and leave compound names and existing intentional capitalization editable.
+Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Editing a confirmed value clears its tick. A single mixed search, such as the temporary editor's search, stays visible as a reference. Ordinary lowercase names capitalize when you leave the field. Compound names, surname particles and existing capitalization retain their spelling.
+
+Enter the date of birth as DD.MM.YYYY or use the calendar icon. You can also paste a complete ISO date. When a required demographic is unavailable, record the reason at the end of the persistent registration form. Expand **Address**, **Telephone** or **Email** as needed. Collapsing a row keeps its values. For a known external identifier, select **Add external identifier** and use **Issuing authority details** to supply its established namespace. A clinical issuing-authority selector is pending the dedicated patient identification work.
 
 Enter **Date of birth** as `DD.MM.YYYY` or use **Calendar**. A complete ISO date pasted into the field is also accepted and displays as `DD.MM.YYYY`. The API still receives `YYYY-MM-DD` and stores a calendar date. A partial date cannot stand in for a known date. In PostgreSQL mode, a dagger marks demographics that can be omitted for an explicit reason. Use the inline link to enter that reason at the bottom of the form. An asterisk marks a required field. Temporary mode requires the three identity fields and does not store demographic exceptions.
 

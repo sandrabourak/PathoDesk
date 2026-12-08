@@ -20,14 +20,22 @@ export function calendarDate(input: string): string | null {
 }
 
 export const displayPatientDate = (iso: string) => iso.split("-").reverse().join(".");
+export function maskPatientDate(input: string): string | null {
+  const date = input.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return displayPatientDate(date);
+  if (!/^[\d.]*$/.test(date)) return null;
+  const digits = date.replaceAll(".", "");
+  if (digits.length > 8) return null;
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join(".");
+}
 export function todayCalendar(persistent: boolean) {
   const parts = new Intl.DateTimeFormat("en", { year: "numeric", month: "2-digit", day: "2-digit",
     timeZone: persistent ? "Europe/Berlin" : undefined }).formatToParts(new Date());
   return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value).join("-");
 }
 
-export function capitalizationSuggestion(value: string) {
-  // Whole names are editable. Offer only a narrow, explicit first-letter correction.
+export function capitalizePatientName(value: string) {
+  // Preserve compound names, surname particles and existing capitalization.
   if (!/^\p{Ll}[\p{Ll}\p{M}]*$/u.test(value) || /^(mc|mac)|^(van|von|de|da|di|du|la|le|al)$/i.test(value)) return null;
   const [first, ...rest] = [...value];
   const upper = first.toUpperCase();

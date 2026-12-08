@@ -33,13 +33,14 @@ test("registration confirms structured search suggestions and validates dates an
   const confirm = form.getByRole("button", { name: "Confirm First name" });
   await expect(first).toHaveValue("ana");
   await expect(form.getByLabel("Last name", { exact: true })).toHaveValue("von der Leyen");
-  await form.getByRole("button", { name: "Use Ana" }).click();
+  await first.focus();
+  await first.press("Tab");
   await expect(first).toHaveValue("Ana");
   await confirm.click();
   await first.fill("Ana-María");
   await expect(confirm).toHaveAttribute("aria-pressed", "false");
   await form.getByRole("button", { name: "Confirm Last name" }).click();
-  for (const date of ["31.02.1980", "29.02.1900", "12.05.20220", "12.05.2090"]) {
+  for (const date of ["31.02.1980", "29.02.1900", "12.05.2090"]) {
     await birth.fill(date);
     await submit.click();
     await expect(birth).toHaveAttribute("aria-invalid", "true");

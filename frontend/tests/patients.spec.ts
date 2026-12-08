@@ -1,6 +1,91 @@
 import { expect, test } from "@playwright/test";
 import { newReportForm, registerPatient } from "./patientWorkflow";
 
+test("registration guides name, masked date and optional contact entry on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto("/?storage=temporary");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const form = page.getByRole("dialog");
+  const first = form.getByLabel("First name", { exact: true });
+  const middle = form.getByLabel("Middle names");
+  const last = form.getByLabel("Last name", { exact: true });
+  const birth = form.getByLabel("Date of birth", { exact: true });
+  await expect(first.locator("..")).toHaveClass(/field-required/);
+  await expect(middle.locator("..")).not.toHaveClass(/field-required/);
+  await first.fill("sandra");
+  await first.press("Tab");
+  await expect(first).toHaveValue("Sandra");
+  await middle.fill("joy");
+  await last.click();
+  await expect(middle).toHaveValue("Joy");
+  await last.fill("müller");
+  await last.press("Tab");
+  await expect(last).toHaveValue("Müller");
+  await middle.fill("joy");
+  await first.click();
+  await expect(middle).toHaveValue("joy");
+  await middle.fill("Anne-Marie");
+  await birth.click();
+  await expect(middle).toHaveValue("Anne-Marie");
+  await birth.pressSequentially("29a0219807");
+  await expect(birth).toHaveValue("29.02.1980");
+  await birth.press("Home");
+  await birth.press("ArrowRight");
+  await birth.press("Shift+ArrowRight");
+  await birth.press("8");
+  await expect(birth).toHaveValue("28.02.1980");
+  await birth.press("End");
+  await birth.press("Backspace");
+  await birth.press("4");
+  await expect(birth).toHaveValue("28.02.1984");
+  await birth.selectText();
+  await birth.evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text", "1980-02-29");
+    if (input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))) {
+      document.execCommand("insertText", false, clipboardData.getData("text"));
+    }
+  });
+  await expect(birth).toHaveValue("29.02.1980");
+  await page.evaluate(() => {
+    HTMLInputElement.prototype.showPicker = function () {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(this, "1984-03-01");
+      this.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+  });
+  await form.getByRole("button", { name: "Open birth date calendar" }).click();
+  await expect(birth).toHaveValue("01.03.1984");
+  const address = form.getByRole("button", { name: /^Address/ });
+  const telephone = form.getByRole("button", { name: /^Telephone/ });
+  const email = form.getByRole("button", { name: /^Email/ });
+  await expect(form.getByLabel("City")).toBeHidden();
+  await address.click();
+  await form.getByLabel("City").fill("Synthetic City");
+  await telephone.click();
+  await form.getByRole("textbox", { name: "Telephone" }).fill("+49 123 456");
+  await expect(form.getByLabel("City")).toBeVisible();
+  await address.click();
+  await expect(address).toContainText("Provided");
+  await email.click();
+  await form.getByRole("textbox", { name: "Email" }).fill("malformed");
+  await email.click();
+  await form.getByRole("button", { name: "Register patient", exact: true }).click();
+  await expect(form.getByRole("textbox", { name: "Email" })).toHaveAttribute("aria-invalid", "true");
+  await form.getByRole("textbox", { name: "Email" }).fill("synthetic@example.invalid");
+  await email.click();
+  await form.getByRole("button", { name: "Register patient", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sandra Anne-Marie Müller" })).toBeVisible();
+  await page.getByRole("button", { name: "Edit patient details" }).click();
+  await expect(address).toContainText("Provided");
+  await address.click();
+  await expect(form.getByLabel("City")).toHaveValue("Synthetic City");
+  await telephone.click();
+  await expect(form.getByRole("textbox", { name: "Telephone" })).toHaveValue("+49 123 456");
+  await email.click();
+  await expect(form.getByRole("textbox", { name: "Email" })).toHaveValue("synthetic@example.invalid");
+});
+
 test("temporary registration keeps ambiguous search text as a reference and requires manually entered identity", async ({ page }) => {
   await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Patients" }).click();
@@ -43,6 +128,8 @@ test("register, review a potential duplicate and search by external identifier",
   await expect(dialog.getByRole("alert")).toContainText("Date of birth");
   await dialog.getByLabel("Date of birth").fill("1980-05-12");
   await dialog.getByRole("button", { name: "Add external identifier" }).click();
+  await expect(dialog.getByLabel("Identifier namespace 1")).toBeHidden();
+  await dialog.getByText("Issuing authority details").click();
   await dialog.getByLabel("Identifier namespace 1").fill("urn:synthetic:workflow");
   await dialog.getByLabel("External identifier 1").fill("000071");
   await dialog.getByRole("button", { name: "Register patient" }).click();
