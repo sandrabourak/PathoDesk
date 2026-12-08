@@ -916,10 +916,14 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(exhausted.json()["detail"]["code"], "laboratory_identifier_sequence_exhausted")
             for value in (legacy_number, "lab-000105-5", "105", "000105", "LAB-000105", "LAB-000105-"):
                 historical = client.get(path, params={"laboratory_identifier": value})
+                self.assertEqual(historical.headers["X-PathoDesk-Laboratory-Search"], "applied")
                 self.assertEqual([row["id"] for row in historical.json()], [str(legacy_id)], value)
                 self.assertEqual(historical.json()[0]["identifiers"][0]["value"], legacy_number)
             for value in ("10", "105-9", "1059", "LAB-000105-9", "", "bad value"):
-                self.assertEqual(client.get(path, params={"laboratory_identifier": value}).json(), [], value)
+                empty = client.get(path, params={"laboratory_identifier": value})
+                self.assertEqual(empty.headers["X-PathoDesk-Laboratory-Search"], "applied")
+                self.assertEqual(empty.json(), [], value)
+            self.assertNotIn("X-PathoDesk-Laboratory-Search", client.get(path).headers)
             self.assertEqual(client.get(path, params={"identifier": "000105"}).json(), [])
             self.assertEqual(client.get(path + f"/{legacy_id}").json()["identifiers"][0]["value"], legacy_number)
             with owner() as connection:

@@ -4,7 +4,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, options?: RequestInit): Promise<T> {
+export async function api<T>(path: string, options?: RequestInit, validateResponse?: (response: Response) => void): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, options);
@@ -76,6 +76,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
     throw new ApiError("The local API could not complete this request. Check that the backend is running and try again.",
       response.status, data?.detail);
   }
+  validateResponse?.(response);
   return data as T;
 }
 

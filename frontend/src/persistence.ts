@@ -39,7 +39,12 @@ export function patientRecord(record: PersistentPatient): PatientRecord {
 }
 
 export async function persistentPatients(query: URLSearchParams, signal: AbortSignal) {
-  const records = await api<PersistentPatient[]>(persistentPath(`/patients?${query}`), { signal });
+  const records = await api<PersistentPatient[]>(persistentPath(`/patients?${query}`), { signal }, response => {
+    if (query.has("laboratory_identifier") && response.headers.get("X-PathoDesk-Laboratory-Search") !== "applied") {
+      throw new ApiError("The running backend did not confirm the laboratory filter. Restart PathoDesk and retry the search.",
+        response.status, null);
+    }
+  });
   return records.map(patientRecord);
 }
 

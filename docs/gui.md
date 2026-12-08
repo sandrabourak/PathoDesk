@@ -53,6 +53,8 @@ The archive command preserves existing definitions and rejects different content
 
 The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, finds the existing active synthetic actor, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. You do not need to set environment variables or enter an administrator password for everyday use.
 
+After updating the checkout, save any open edits, stop the launcher, and start it again. Vite can refresh the browser code while the running Python backend still serves the previous API.
+
 If you already maintain a libpq password file protected by your Windows user account, pass `-UsePasswordFile` to skip the prompt. The launcher recognizes the usual `%APPDATA%\postgresql\pgpass.conf` location or a locally configured `PGPASSFILE`. The entry must match host `127.0.0.1`, port `5432`, database `pathodesk` and role `pathodesk_app`. Keep that file outside the repository. The default prompt passes the credential only to the PostgreSQL preflight and backend process.
 
 ### If startup is blocked
@@ -63,6 +65,7 @@ If you already maintain a libpq password file protected by your Windows user acc
 | PostgreSQL service or listener check fails | Start the PostgreSQL Windows service from Services if stopped. Keep port 5432 bound only to loopback. |
 | PostgreSQL preflight or synthetic actor check fails | Verify the application-role password and the existing development database setup. The launcher leaves the database unchanged. |
 | The browser reports persistent storage unavailable | Use the launcher, open the exact URL it prints, and click **Retry connection**. Normal startup stays blocked until PostgreSQL is ready. |
+| The running backend did not confirm the laboratory filter | Save open edits, stop the launcher serving that browser tab, and restart it from the updated checkout. |
 | A local server fails to start | Read the matching backend or frontend error log under the ignored `local-data/` directory. |
 
 For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready`. Ordinary startup requires `database: ready` and `persistent_api_storage: postgresql`. The separate `clinical_storage: temporary_session` field identifies the legacy API contract and does not determine the editor's active mode.

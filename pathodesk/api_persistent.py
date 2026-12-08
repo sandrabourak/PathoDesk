@@ -97,15 +97,18 @@ def register_patient(command: RegisterPersistentPatient, session: Database, acto
 
 @router.get("/patients")
 def search_patients(
-    session: Database, given: str | None = None, family: str | None = None,
+    session: Database, response: Response, given: str | None = None, family: str | None = None,
     birth_date: CalendarDate | None = None, identifier: str | None = None,
     laboratory_identifier: str | None = Query(None, max_length=80),
     namespace: str | None = None, exact: bool = False,
     limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0),
 ):
-    return patients.search_patients(session, given=given, family=family, birth_date=birth_date,
-                                    laboratory_identifier=laboratory_identifier, identifier=identifier,
-                                    namespace=namespace, exact=exact, limit=limit, offset=offset)
+    matches = patients.search_patients(session, given=given, family=family, birth_date=birth_date,
+                                      laboratory_identifier=laboratory_identifier, identifier=identifier,
+                                      namespace=namespace, exact=exact, limit=limit, offset=offset)
+    if laboratory_identifier is not None:
+        response.headers["X-PathoDesk-Laboratory-Search"] = "applied"
+    return matches
 
 
 @router.get("/patients/by-identifier")

@@ -56,8 +56,10 @@ test("laboratory search submits an exact sequence without requiring a checksum",
     requests.push(query);
     const identifier = query.get("laboratory_identifier");
     if (identifier === "000999") await previous;
+    if (identifier === "000888") return route.fulfill({ json: [unrelated] });
     const matches = ["000105", "000105-5", "000000000105-5"];
-    await route.fulfill({ json: identifier === null || identifier === "000999" ? [unrelated]
+    await route.fulfill({ headers: { "X-PathoDesk-Laboratory-Search": "applied" },
+      json: identifier === null || identifier === "000999" ? [unrelated]
       : matches.includes(identifier) ? [patient] : [] }).catch(() => {});
   });
   await page.goto("/");
@@ -79,6 +81,11 @@ test("laboratory search submits an exact sequence without requiring a checksum",
   await expect(page.getByText("No matching patients.")).toBeVisible();
   releasePrevious();
   await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+
+  await field.fill("888");
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("The running backend did not confirm the laboratory filter.");
+  await expect(page.locator(".patient-results li")).toHaveCount(0);
 
   await field.fill("");
   await field.pressSequentially("0001055");
