@@ -1,6 +1,5 @@
 """Canonical registration, identity verification and demographic corrections."""
 
-from difflib import SequenceMatcher
 from uuid import uuid4
 
 from sqlalchemy import Sequence, exists, func, select
@@ -11,7 +10,8 @@ from . import db_models as db
 from .clinical_commands import PatientDemographics
 from .clinical_repository import ClinicalError, audit, fields, identifier_owner, identifiers, patient_projection, record
 from .drafts import DraftPatientIdentifier
-from .patients import matching_name
+from .patients import identity
+from .patient_matching import demographic_match
 from .numbering import LAB_SYSTEM, format_lab_identifier, laboratory_search_candidates
 from .workflow_validation import validate_patient_registration
 
@@ -79,20 +79,19 @@ def _check_demographic_matches(session, patient, confirmed):
     # Serialize same-date decisions so concurrent registration cannot miss a
     # newly committed demographic candidate. Identifier uniqueness is separate.
     session.execute(select(func.pg_advisory_xact_lock(1346650113, patient.birth_date.toordinal())))
-    first, last = matching_name(patient.first_name), matching_name(patient.last_name)
+    submitted = identity(patient)
     candidates = session.scalars(select(db.Patient).where(
         db.Patient.birth_date == patient.birth_date, db.Patient.id != patient.id,
         db.Patient.first_name.is_not(None), db.Patient.last_name.is_not(None),
     ).order_by(db.Patient.id))
     matches = [
-        row
+        (row, reason)
         for row in candidates
-        if SequenceMatcher(None, first, matching_name(row.first_name), autojunk=False).ratio() >= .85
-        and SequenceMatcher(None, last, matching_name(row.last_name), autojunk=False).ratio() >= .85
+        if (reason := demographic_match(submitted, identity(row)))
     ]
-    if any(row.id not in confirmed for row in matches):
+    if any(row.id not in confirmed for row, _ in matches):
         reviews = []
-        for row in matches:
+        for row, reason in matches:
             details = patient_details(session, row)
             numbers = details["identifiers"]
             reviews.append({
@@ -100,6 +99,7 @@ def _check_demographic_matches(session, patient, confirmed):
                                                   "birth_date", "administrative_gender")},
                 "laboratory_identifier": next((item["value"] for item in numbers if item["system"] == LAB_SYSTEM), ""),
                 "external_identifiers": [item for item in numbers if item["system"] != LAB_SYSTEM],
+                "match_reason": reason,
             })
         raise ClinicalError(409, "potential_duplicates", matches=reviews)
 

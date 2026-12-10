@@ -824,6 +824,7 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual(candidate["id"], patient["id"])
             self.assertEqual(candidate["laboratory_identifier"], patient["identifiers"][0]["value"])
             self.assertCountEqual(candidate["external_identifiers"], external)
+            self.assertEqual(candidate["match_reason"], "exact_names")
             self.assertEqual(register("Äna  María", "1990-01-01", confirmed=[patient["id"]]).status_code, 201)
             duplicate = register("Other", "1991-01-01", external[:1])
             self.assertEqual(duplicate.json()["detail"], {
@@ -892,6 +893,28 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual(correction.json()["revision"], 2)
             self.assertEqual(client.patch(path, json={"revision": 1, "first_name": "Stale"}).status_code, 409)
             self.assertEqual(len(client.get(path + "/reports").json()), 2)
+
+    def test_persistent_one_edit_duplicate_review_and_confirmation(self):
+        with self.persistent_environment(), TestClient(app, client=("127.0.0.1", 50000)) as client:
+            def register(first_name, confirmed=()):
+                return client.post("/api/persistent/patients", json={
+                    "first_name": first_name, "last_name": "A", "birth_date": "2001-01-01",
+                    "confirmed_matches": confirmed,
+                })
+
+            first = register("Ahmed")
+            self.assertEqual(first.status_code, 201)
+            identity = first.json()["id"]
+            rejected = register("Ahmad")
+            self.assertEqual(rejected.status_code, 409)
+            self.assertEqual(rejected.json()["detail"]["matches"][0]["match_reason"], "first_name_one_edit")
+            distinct = register("Ahmad", [identity])
+            self.assertEqual(distinct.status_code, 201)
+            refreshed = register("Ahmed", [identity])
+            self.assertEqual(refreshed.status_code, 409)
+            self.assertEqual({row["id"]: row["match_reason"] for row in refreshed.json()["detail"]["matches"]}, {
+                identity: "exact_names", distinct.json()["id"]: "first_name_one_edit",
+            })
 
     def test_laboratory_number_progression_legacy_and_exhaustion(self):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:

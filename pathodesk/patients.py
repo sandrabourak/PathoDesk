@@ -2,7 +2,6 @@
 
 from datetime import date, datetime, timezone
 from threading import RLock
-from unicodedata import normalize
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, Field, StrictStr, field_validator
@@ -10,6 +9,7 @@ from pydantic import AwareDatetime, Field, StrictStr, field_validator
 from .drafts import CalendarDate, DraftCase, DraftPatient, DraftPatientIdentifier, DraftSpecimen, ReportDraft
 from .models import AdministrativeSex, Label, PatientIdentifier, PatientName, RecordModel
 from .numbering import LAB_SYSTEM
+from .patient_matching import MatchReason, demographic_match, matching_name
 
 
 class PatientDetails(RecordModel):
@@ -118,6 +118,10 @@ class PatientSummary(RecordModel):
     external_identifiers: tuple[PatientIdentifier, ...] = ()
 
 
+class DuplicatePatientSummary(PatientSummary):
+    match_reason: MatchReason
+
+
 class SessionConflict(ValueError):
     pass
 
@@ -132,12 +136,8 @@ class SessionIdentifierConflict(SessionConflict):
 
 
 class PatientMatches(SessionConflict):
-    def __init__(self, matches: list[PatientSummary]):
+    def __init__(self, matches: list[DuplicatePatientSummary]):
         self.matches = matches
-
-
-def matching_name(value: str) -> str:
-    return " ".join(normalize("NFC", value).casefold().split())
 
 
 def identity(details: PatientDetails) -> tuple[str, str, date]:
@@ -197,8 +197,12 @@ class PatientSession:
             return [self._summary(patient) for patient in self._patients.values() if matches(patient)]
 
     def _check_matches(self, details: PatientDetails, confirmed: tuple[UUID, ...], exclude: UUID | None = None):
-        matches = [self._summary(patient) for patient in self._patients.values()
-                   if patient.id != exclude and identity(patient) == identity(details)]
+        submitted = identity(details)
+        matches = [
+            DuplicatePatientSummary(**self._summary(patient).model_dump(), match_reason=reason)
+            for patient in self._patients.values()
+            if patient.id != exclude and (reason := demographic_match(submitted, identity(patient)))
+        ]
         if matches and not {item.id for item in matches}.issubset(confirmed):
             raise PatientMatches(matches)
 

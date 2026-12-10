@@ -146,6 +146,7 @@ test("register, review a potential duplicate and search by external identifier",
   await dialog.getByLabel("Date of birth").fill("1980-05-12");
   await dialog.getByRole("button", { name: "Register patient", exact: true }).click();
   const duplicate = page.getByRole("dialog", { name: "Potential duplicate patient" });
+  await expect(duplicate.getByRole("heading", { name: "Existing patient record", exact: true })).toBeVisible();
   await expect(duplicate.getByText(/^LAB-/)).toBeVisible();
   await expect(duplicate.getByText("Synthetic Workflow Hospital")).toBeVisible();
   await expect(duplicate.getByRole("button", { name: "Return to registration" })).toBeFocused();

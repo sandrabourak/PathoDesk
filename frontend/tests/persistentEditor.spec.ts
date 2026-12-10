@@ -3,9 +3,9 @@ import { expect, test } from "@playwright/test";
 test("duplicate registration reviews all candidates and requires explicit confirmation after edits", async ({ page }) => {
   const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "synthetic",
     last_name: "review", birth_date: "1980-02-29", laboratory_identifier: "LAB-000105-5",
-    administrative_gender: "female" };
+    administrative_gender: "female", match_reason: "exact_names" };
   const second = { ...first, id: "10000000-0000-4000-8000-000000000092",
-    middle_names: "Example", laboratory_identifier: "LAB-000108-6" };
+    middle_names: "Example", laboratory_identifier: "LAB-000108-6", match_reason: "first_name_one_edit" };
   const confirmations: string[][] = [];
   await page.route("**/api/health/ready", route => route.fulfill({
     json: { database: "ready", persistent_api_storage: "postgresql" },
@@ -37,13 +37,16 @@ test("duplicate registration reviews all candidates and requires explicit confir
   await register.click();
   await expect(review.getByText("LAB-000105-5")).toBeVisible();
   await expect(review.getByText("LAB-000108-6")).toBeVisible();
+  await expect(review.getByRole("heading", { name: "Existing patient records" })).toBeVisible();
+  await expect(review.getByText("Matching names and date of birth.")).toBeVisible();
+  await expect(review.getByText(/First name differs by one edit/)).toBeVisible();
   const back = review.getByRole("button", { name: "Return to registration" });
   await expect(back).toBeFocused();
   await back.press("Enter");
   await expect(form.getByRole("textbox", { name: "Email" })).toHaveValue("review@example.invalid");
   await form.getByLabel("Middle names").fill("Amended");
   await register.click();
-  const distinct = review.getByRole("button", { name: "Register as a different person" });
+  const distinct = review.getByRole("button", { name: "Register as a different patient" });
   page.once("dialog", dialog => dialog.dismiss());
   await distinct.click();
   expect(confirmations).toEqual([[], []]);

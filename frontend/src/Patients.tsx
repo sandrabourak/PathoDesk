@@ -30,12 +30,20 @@ export type PatientRecord = {
   demographic_exceptions?: Record<string, string>;
 } & Record<typeof demographics[number][0], string | null>;
 
+const duplicateReasons = {
+  exact_names: "Matching names and date of birth.",
+  first_name_one_edit: "Matching last name and date of birth. First name differs by one edit.",
+  last_name_one_edit: "Matching first name and date of birth. Last name differs by one edit.",
+  similar_names: "Similar names and matching date of birth.",
+};
 type DuplicateCandidate = Pick<PatientRecord, "id" | "first_name" | "last_name" | "birth_date"> &
+  { match_reason?: keyof typeof duplicateReasons } &
   Partial<Pick<PatientRecord, "middle_names" | "laboratory_identifier" | "administrative_gender" | "external_identifiers">>;
 type PatientSummary = {
   id: string; display_name: string; laboratory_identifier: string; birth_date: string;
   administrative_gender: AdministrativeSex | null; report_count?: number;
   external_identifiers?: Identifier[];
+  match_reason?: keyof typeof duplicateReasons;
 };
 
 type IssuingAuthority = { system: string; name: string };
@@ -393,7 +401,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
           display_name: [match.first_name, match.middle_names, match.last_name].filter(Boolean).join(" "),
           laboratory_identifier: match.laboratory_identifier ?? "",
           administrative_gender: match.administrative_gender ?? null,
-          external_identifiers: match.external_identifiers }));
+          external_identifiers: match.external_identifiers, match_reason: match.match_reason }));
       else if (detail?.code === "identifier_already_registered" && detail.patient_id) {
         setRegisteredId(detail.patient_id);
         setError("This identifier already belongs to a registered patient.");
@@ -515,7 +523,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
 
   function confirmDistinct() {
     if (registrationForm.current && (patient ||
-      window.confirm("Confirm these records belong to different people and register a new patient?"))) {
+      window.confirm("Confirm these records belong to different patients and register a new patient?"))) {
       void submitPatient(registrationForm.current, matches.map(match => match.id));
     }
   }
@@ -655,6 +663,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
         <h3>Entered patient details</h3>
         <p>{[values.first_name, values.middle_names, values.last_name].filter(Boolean).join(" ")} · {values.birth_date}</p>
       </section>
+      <h3>{matches.length === 1 ? "Existing patient record" : "Existing patient records"}</h3>
       {matches.map(match => <section key={match.id} className="duplicate-candidate form-stack">
         <h3>{match.display_name}</h3>
         <dl className="patient-details">
@@ -665,14 +674,14 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
             <dt>{authorityName(item.system, authorities)}</dt><dd>{item.value}</dd>
           </div>)}
         </dl>
-        <p>Similar name and matching date of birth.</p>
+        <p>{match.match_reason ? duplicateReasons[match.match_reason] : "Potential demographic match."}</p>
         <button type="button" className="button secondary" aria-describedby={contactPrefix + match.id}
           onClick={() => select(match.id)}>Open existing patient record</button>
       </section>)}
     </div>
     <footer className="modal-footer">
       <button ref={returnToRegistration} type="button" className="button secondary" onClick={() => setMatches([])}>Return to registration</button>
-      <button type="button" className="button secondary" onClick={confirmDistinct}>Register as a different person</button>
+      <button type="button" className="button secondary" onClick={confirmDistinct}>Register as a different patient</button>
     </footer>
   </Modal>}</>;
 }

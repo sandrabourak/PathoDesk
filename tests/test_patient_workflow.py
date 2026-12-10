@@ -111,6 +111,26 @@ class PatientWorkflowTests(IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.get("/api/issuing-authorities")).status_code, 503)
             await self.register(first_name="No external number", birth_date="1984-05-12")
 
+    async def test_one_edit_duplicate_review_requires_all_candidates_to_be_confirmed(self):
+        def payload(first, confirmed=()):
+            return self.registration(first_name=first, last_name="A", birth_date="2001-01-01",
+                                     confirmed_matches=list(confirmed))
+
+        endpoint = "/api/patients"
+        original = (await self.client.post(endpoint, json=payload("Ahmed"))).json()
+        warning = await self.client.post(endpoint, json=payload("Ahmad"))
+        self.assertEqual(warning.status_code, 409)
+        candidate, = warning.json()["detail"]["matches"]
+        self.assertEqual(candidate["match_reason"], "first_name_one_edit")
+        self.assertEqual(candidate["id"], original["id"])
+        distinct = await self.client.post(endpoint, json=payload("Ahmad", [original["id"]]))
+        self.assertEqual(distinct.status_code, 201)
+        refreshed = await self.client.post(endpoint, json=payload("Ahmed", [original["id"]]))
+        self.assertEqual(refreshed.status_code, 409)
+        self.assertEqual({row["id"]: row["match_reason"] for row in refreshed.json()["detail"]["matches"]}, {
+            original["id"]: "exact_names", distinct.json()["id"]: "first_name_one_edit",
+        })
+
     async def test_duplicates_need_explicit_confirmation_and_replays_are_idempotent(self):
         request = self.registration(middle_names="First")
         original = (await self.client.post("/api/patients", json=request)).json()

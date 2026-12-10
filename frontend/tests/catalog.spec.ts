@@ -26,7 +26,7 @@ const catalog: Summary[] = readdirSync(folder).filter(name => name.endsWith(".js
 
 test("the browser test matrix includes all 52 templates", () => expect(catalog).toHaveLength(52));
 
-for (const template of catalog) {
+for (const [index, template] of catalog.entries()) {
   test(`${template.id} renders and inserts into the intended section`, async ({ page, request }) => {
     const response = await request.get(`/api/templates/${template.id}`);
     expect(response.ok()).toBeTruthy();
@@ -38,7 +38,9 @@ for (const template of catalog) {
     const field = required ?? available.find(element => element.kind === preferredKind) ?? available[0];
     expect(field).toBeDefined();
     await page.goto("/?storage=temporary");
-    await registerPatient(page, "Synthetic catalog", template.id);
+    // Similar template IDs are used as surnames. Keep fixture birth dates distinct.
+    const birth = new Date(Date.UTC(1980, 0, index + 1)).toISOString().slice(0, 10);
+    await registerPatient(page, "Synthetic catalog", template.id, "", "", birth);
     const creation = await newReportForm(page, "SYN-G085-01");
     await creation.getByRole("button", { name: "Create", exact: true }).click();
     const specimenName = template.applicability.specimen_names[0].name;
