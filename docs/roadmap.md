@@ -38,6 +38,10 @@ The phase and step labels below track database design within the project roadmap
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records Step 8. The [migration guide](database-migrations.md) records migration commands and privileges. The [database runtime guide](database-runtime.md) describes the connection layer. The [persistent clinical API](database-persistence.md) records Step 11 and the requirements for editor integration.
 
+## Application-wide navigation integration
+
+The navigation milestone adds routed Reports and Patients workspaces, individual report and patient routes, in-app discard and save decisions, and a session-scoped recent report list. It builds on the Phase 7 draft and lease APIs and leaves the remaining Phase 8 patient-management work independent. See the [navigation guide](gui.md#navigate-the-workspace) for route and persistence behaviour.
+
 ## Architecture and tooling
 
 The [synthetic dataset guide](synthetic-dataset.md) documents the generator, its recovery procedure and the local scenario index.

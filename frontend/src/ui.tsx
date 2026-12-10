@@ -1,4 +1,22 @@
-import { cloneElement, useEffect, useId, useRef, type ReactElement, type ReactNode, type RefObject } from "react";
+import { cloneElement, createContext, useContext, useEffect, useId, useRef, type ReactElement, type ReactNode, type RefObject } from "react";
+
+export type Decision = { title: string; message: string; actions: { label: string; value: string; destructive?: boolean }[] };
+export type Decide = (options: Decision) => Promise<string | undefined>;
+export const DecisionContext = createContext<Decide>(async () => undefined);
+export function useDecision() { return useContext(DecisionContext); }
+
+export function DecisionDialog({ decision, choose }: { decision: Decision; choose: (value?: string) => void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return <Modal title={decision.title} close={() => choose()} initialFocus={cancel}>
+    <div className="modal-scroll"><p>{decision.message}</p></div>
+    <footer className="modal-footer">
+      <button ref={cancel} type="button" className="button secondary" onClick={() => choose()}>Cancel</button>
+      {decision.actions.map(action => <button key={action.value} type="button"
+        className={`button ${action.destructive ? "destructive" : "secondary"}`}
+        onClick={() => choose(action.value)}>{action.label}</button>)}
+    </footer>
+  </Modal>;
+}
 
 type IconName = "plus" | "minus" | "close" | "file" | "user" | "specimen" | "template" | "eye" |
   "chevron" | "check" | "info" | "arrow" | "more" | "calendar";

@@ -62,8 +62,8 @@ test("case and specimen fields stay independent and only populated findings prin
   await expect(preservation).toHaveValue("10% neutral buffered formalin");
   await expect(field("Immunohistochemistry")).toHaveValue("");
   await expect(field("Special stains")).toHaveValue("Synthetic stain result A.");
-  page.once("dialog", dialog => dialog.dismiss());
   await remove("Special stains").click();
+  await page.getByRole("dialog", { name: "Remove special stains", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(field("Special stains")).toHaveValue("Synthetic stain result A.");
 
   await switchSpecimen("B");
@@ -82,8 +82,8 @@ test("case and specimen fields stay independent and only populated findings prin
   await expect(specimens.last()).not.toContainText("Special stains");
   await expect(report.getByRole("heading", { name: "Immunohistochemistry" })).toHaveCount(0);
   await closePreview();
-  page.once("dialog", dialog => dialog.accept());
   await remove("Molecular studies").click();
+  await page.getByRole("dialog", { name: "Remove molecular studies", exact: true }).getByRole("button", { name: "Remove section", exact: true }).click();
   await expect(field("Molecular studies")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

@@ -78,11 +78,11 @@ test("duplicate registration reviews all candidates and requires explicit confir
   await form.getByLabel("Middle names").fill("Amended");
   await register.click();
   const distinct = review.getByRole("button", { name: "Register as a different patient" });
-  page.once("dialog", dialog => dialog.dismiss());
   await distinct.click();
+  await page.getByRole("dialog", { name: "Register a different patient", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   expect(confirmations).toEqual([[], []]);
-  page.once("dialog", dialog => dialog.accept());
   await distinct.click();
+  await page.getByRole("dialog", { name: "Register a different patient", exact: true }).getByRole("button", { name: "Confirm registration", exact: true }).click();
   await expect(review).toHaveCount(0);
   expect(confirmations).toEqual([[], [], [first.id, second.id]]);
 });
@@ -487,8 +487,8 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   expect(await gross.evaluate(element => (element as HTMLTextAreaElement).selectionEnd)).toBe("Gross findings B".length);
   await expect(page.getByRole("button", { name: "Open templates for Gross description" })).toBeDisabled();
   expect(saved.draft.sections.comments).toBe("Synthetic saved content.");
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Reopen saved draft" }).click();
+  await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Discard unsaved changes and continue", exact: true }).click();
   await expect(comments).toHaveValue("Synthetic saved content.");
   await page.clock.fastForward(121_000);
   await expect.poll(() => leaseRenewals).toBe(1);

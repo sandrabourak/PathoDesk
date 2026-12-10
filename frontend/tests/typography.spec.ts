@@ -262,7 +262,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
     const white = styles(".metadata-panel").backgroundColor;
     const field = styles(".metadata input");
     const primary = styles(".nav-new");
-    const tab = styles(".topbar nav a");
+    const tab = styles(".topbar nav [aria-current]");
     const trigger = styles(".template-trigger");
     const diagnosisSurface = styles('.report-field[data-section="diagnosis"]').backgroundColor;
     const iconSurface = styles(".section-icon");

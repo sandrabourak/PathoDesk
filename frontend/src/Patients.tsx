@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import type { SerializedReportDraft } from "./draftSerialization";
 import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
-import { ErrorText, Field, Icon, Modal } from "./ui";
+import { ErrorText, Field, Icon, Modal, useDecision } from "./ui";
 import { PatientBirthDate } from "./PatientBirthDate";
 import { LaboratorySearchInput, padLaboratorySequence, type LaboratorySearchValue } from "./LaboratorySearchInput";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
@@ -108,8 +108,8 @@ function PatientMatchesList({ patients, select, disabled, authorities = null, id
   </li>)}</ul>;
 }
 
-export function PatientSearch({ select, register, persistent = false }: {
-  select: (id: string) => void; register: (suggestion: RegistrationSuggestion) => void; persistent?: boolean;
+export function PatientSearch({ select, register, persistent = false, active = true }: {
+  select: (id: string) => void; register: (suggestion: RegistrationSuggestion) => void; persistent?: boolean; active?: boolean;
 }) {
   const [submitted, setSubmitted] = useState({ query: new URLSearchParams(), offset: 0 });
   const [patients, setPatients] = useState<PatientSummary[] | null>(null);
@@ -124,6 +124,7 @@ export function PatientSearch({ select, register, persistent = false }: {
   const activeSearch = useRef<AbortController | null>(null);
   const today = todayCalendar(persistent);
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     activeSearch.current = controller;
     setPatients(null);
@@ -137,7 +138,7 @@ export function PatientSearch({ select, register, persistent = false }: {
       .then(items => { if (!controller.signal.aborted) setPatients(items); })
       .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
-  }, [submitted, persistent]);
+  }, [submitted, persistent, active]);
 
   return <section className="panel patient-panel" aria-label="Patient search">
     <form className="form-stack" onSubmit={event => {
@@ -246,10 +247,12 @@ export function PatientRecordView({ patient, reports, edit, create, open, back, 
   </div>;
 }
 
-export function PatientForm({ patient, close, saved, select, persistent = false, suggestion }: {
+export function PatientForm({ patient, close, saved, select, persistent = false, suggestion, navigationGuard }: {
   patient?: PatientRecord; close: () => void; saved: (id: string) => void; select: (id: string) => void; persistent?: boolean;
   suggestion?: RegistrationSuggestion;
+  navigationGuard?: { current: (() => Promise<boolean>) | null };
 }) {
+  const decide = useDecision();
   const [identifiers, setIdentifiers] = useState(() => (patient?.external_identifiers ?? [])
     .map(item => ({ ...item, key: crypto.randomUUID() })));
   const [dirty, setDirty] = useState(false);
@@ -320,13 +323,23 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     setRegisteredId(undefined);
   }
 
-  function cancel() {
+  async function canLeave() {
     if (recovery === "registration") {
       setError("Retrieve and review the current patient records before leaving registration.");
-      return;
+      return false;
     }
-    if (!pending && (!dirty || window.confirm("Discard unsaved patient details?"))) close();
+    return !pending && (!dirty || await decide({
+      title: "Discard unsaved patient details",
+      message: "The patient form contains changes that have not been saved.",
+      actions: [{ label: "Discard changes", value: "discard", destructive: true }],
+    }) === "discard");
   }
+  useEffect(() => {
+    if (!navigationGuard) return;
+    navigationGuard.current = canLeave;
+    return () => { navigationGuard.current = null; };
+  });
+  async function cancel() { if (await canLeave()) close(); }
 
   useEffect(() => {
     if (!dirty) return;
@@ -526,10 +539,13 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       </button> : null;
   }
 
-  function confirmDistinct() {
-    if (registrationForm.current && (patient ||
-      window.confirm("Confirm these records belong to different patients and register a new patient?"))) {
-      void submitPatient(registrationForm.current, matches.map(match => match.id));
+  async function confirmDistinct() {
+    if (patient || await decide({
+      title: "Register a different patient",
+      message: "Confirm that the matching records belong to different patients.",
+      actions: [{ label: "Confirm registration", value: "confirm" }],
+    }) === "confirm") {
+      if (registrationForm.current) void submitPatient(registrationForm.current, matches.map(match => match.id));
     }
   }
 

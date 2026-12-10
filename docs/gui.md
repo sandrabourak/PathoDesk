@@ -70,6 +70,27 @@ If you already maintain a libpq password file protected by your Windows user acc
 
 For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready`. Ordinary startup requires `database: ready` and `persistent_api_storage: postgresql`. The separate `clinical_storage: temporary_session` field identifies the legacy API contract and does not determine the editor's active mode.
 
+## Navigate the workspace
+
+The logo and **Reports** return to the Reports overview. **Patients** returns to the search workspace with its current criteria. Breadcrumbs lead to the parent workspace, and browser Back and Forward follow visited pages. The report editor also links to the associated patient record. Templates, Settings, preview, and registration open as dialogs over the current destination.
+
+| Destination | Route |
+| --- | --- |
+| Reports overview | `/` or `/reports` |
+| Report editor | `/reports/<report UUID>` |
+| Patient search | `/patients` |
+| Patient record | `/patients/<patient UUID>` |
+
+Direct routes retrieve the current records, subject to availability and editing access. Temporary mode carries `?storage=temporary` through navigation. The browser stores route IDs and a numeric history position. Search input, filters, scroll positions, and selected specimens are kept in page memory. Refresh and tab closure clear that context.
+
+**Recently opened reports** shows up to 20 successful opens in recency order. Reopening moves the report to the top. Filter by accession, patient name, or laboratory number. The overview reads record details from the existing APIs and marks the active unsaved report. Refresh clears recent access history. Opening a report leaves its clinical modification timestamp and versions alone.
+
+A visit to another workspace can keep the current working copy. A clean PostgreSQL draft releases its lease when leaving the editor. A dirty working copy can keep and renew its lease in the background. Returning after a lease release checks the current saved revision and case before allowing edits. If access or the saved baseline changes, the editor keeps unsaved content available for review. In-app confirmations protect replacement, browser history transitions with a dirty draft, and dirty patient forms. **Save draft and continue** waits for success. **Discard unsaved changes** preserves the last saved draft. **Discard working draft** remains a separate explicit action.
+
+Browser refresh, tab closure and leaving the site can still show the browser's own unsaved-work warning. Navigation between existing app history entries restores the prior URL before asking for a decision.
+
+Navigation verification covered direct routes, refresh, Back and Forward, cancelled navigation, a failed save followed by a successful retry, and delayed record retrieval. A live check on ports 5173 and 8000 registered a synthetic patient and two reports, confirmed **Draft saved to PostgreSQL**, reopened the saved draft, and checked recent ordering and search restoration. The disposable PostgreSQL backend and browser integration suites passed, with the optional maintenance-role check skipped.
+
 ## Work with persistent records
 
 - Use **Patients** to search by name, date of birth, laboratory patient number or external patient number. Select an issuing authority to narrow identifier searches. When the same external number matches different authorities, review the authority, demographics and laboratory number before choosing a patient. Registration needs names and birth date or an explicit reason for missing data. PostgreSQL issues new permanent numbers in the form `LAB-NNNNNN-C` with six sequence digits and a calculated Damm check digit. Previously issued numbers keep their stored format.

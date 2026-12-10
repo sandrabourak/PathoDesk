@@ -27,8 +27,8 @@ test("optional immunohistochemistry persists per specimen and renders only when 
   await field.fill("   ");
   await page.getByRole("button", { name: /Specimen A/ }).click();
   await expect(field).toHaveValue("Synthetic IHC for specimen A.\nSecond line.");
-  page.once("dialog", dialog => dialog.dismiss());
   await remove.click();
+  await page.getByRole("dialog", { name: "Remove immunohistochemistry", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(field).toHaveValue(/Synthetic IHC/);
 
   const validation = page.waitForRequest(request => request.url().endsWith("/api/reports/validate"));
@@ -41,8 +41,8 @@ test("optional immunohistochemistry persists per specimen and renders only when 
   await expect(blocks.first()).toContainText("Synthetic IHC for specimen A.");
   await expect(blocks.last()).not.toContainText("Immunohistochemistry");
   await preview.getByRole("button", { name: "Back to report" }).click();
-  page.once("dialog", dialog => dialog.accept());
   await remove.click();
+  await page.getByRole("dialog", { name: "Remove immunohistochemistry", exact: true }).getByRole("button", { name: "Remove section", exact: true }).click();
   await expect(add).toBeVisible();
   await add.click();
   await expect(field).toHaveValue("");
@@ -67,7 +67,8 @@ test("template headers reflect the section and current specimen", async ({ page 
   const dialog = page.getByRole("dialog", { name: "Gross description template", exact: true });
   for (const [value, subtitle] of [["Synthetic custom biopsy", "Synthetic custom biopsy, Specimen B"], ["", "Specimen B"]]) {
     await name.fill(value);
-    page.once("dialog", dialog => dialog.accept());
+    await name.press("Enter");
+    await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
     await gross.click();
     await expect(dialog).toHaveAccessibleDescription(subtitle);
     await dialog.getByRole("button", { name: "Close dialog" }).click();
@@ -162,8 +163,8 @@ test("specimen name suggestions require selection and custom names preserve repo
   await expect(suggestions.getByRole("option").first()).toHaveText("Gastric biopsy");
   await expect(name).toHaveValue("GASTRC BIPOSY");
   await name.press("ArrowDown");
-  page.once("dialog", dialog => dialog.accept());
   await name.press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await expect(name).toHaveValue("Gastric biopsy");
   await page.getByRole("button", { name: "Open templates for Microscopic description" }).click();
   const dialog = page.getByRole("dialog", { name: / template$/ });
@@ -174,7 +175,8 @@ test("specimen name suggestions require selection and custom names preserve repo
   await name.press("Escape");
   await expect(name).toHaveValue("Gastric biopsy");
   await name.fill("Synthetic custom specimen");
-  page.once("dialog", dialog => dialog.accept());
+  await name.press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await page.getByRole("button", { name: "Open templates for Gross description" }).click();
   await expect(dialog).toContainText("No template is associated with this specimen name");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -348,15 +350,15 @@ test("isolates reported templates by specimen, section and template ID", async (
   const text = await micro.inputValue();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   await name.fill("Synthetic custom specimen");
-  page.once("dialog", dialog => dialog.accept());
   await name.press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await microTrigger.click();
   await expect(dialog).toContainText("No template is associated");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(micro).toHaveValue(text);
   await name.fill("Gastric antrum biopsy");
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("option", { name: "Gastric antrum biopsy", exact: true }).click();
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await microTrigger.click();
   await expect(template).toHaveValue("g085_general_mucosal_biopsy_microscopic");
   await template.selectOption("g085_gastric_biopsy_microscopic");
@@ -400,10 +402,11 @@ test("warns before replacing an unsaved draft and exposes the read-only library"
   await library.getByRole("button", { name: "Close library" }).click();
   await page.getByRole("button", { name: "Open patient record" }).click();
   const creation = await newReportForm(page, "SYN-CASE-NEXT");
-  page.once("dialog", dialog => { expect(dialog.message()).toMatch(/Discard the current unsaved draft/); return dialog.dismiss(); });
   await creation.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await creation.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("link", { name: "Reports" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports", exact: true }).click();
+  await page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ }).click();
   await expect(page.getByLabel("Comments", { exact: true })).toHaveValue("Synthetic unsaved change.");
 });
 
@@ -455,8 +458,8 @@ test("combines selected gastric observations in the template dialog", async ({ p
 test("combines selected polyp architecture and grade without generating a diagnosis", async ({ page }) => {
   await openExample(page);
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastrointestinal polyp");
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("option", { name: "Gastrointestinal polyp", exact: true }).click();
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await page.getByRole("button", { name: "Open templates for Microscopic description" }).click();
   const dialog = page.getByRole("dialog", { name: / template$/ });
   await dialog.getByLabel("Applicable template").selectOption("g085_gastrointestinal_polyp_microscopic");

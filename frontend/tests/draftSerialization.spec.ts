@@ -192,13 +192,13 @@ test("removing immunohistochemistry clears its saved form even when its text was
   const remove = page.getByRole("button", { name: "Remove immunohistochemistry section" });
   const open = page.getByRole("button", { name: "Open templates for Immunohistochemistry" });
   const template = page.getByRole("dialog", { name: "Immunohistochemistry template" });
-  page.once("dialog", dialog => dialog.dismiss());
   await remove.click();
+  await page.getByRole("dialog", { name: "Remove immunohistochemistry", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await open.click();
   await expect(template.getByRole("combobox", { name: "Applicable template" })).toContainText("synthetic_ihc");
   await template.getByRole("button", { name: "Close dialog" }).click();
-  page.once("dialog", dialog => dialog.accept());
   await remove.click();
+  await page.getByRole("dialog", { name: "Remove immunohistochemistry", exact: true }).getByRole("button", { name: "Remove section", exact: true }).click();
   await page.getByRole("button", { name: "Add immunohistochemistry" }).click();
   await expect(page.getByRole("textbox", { name: "Immunohistochemistry", exact: true })).toHaveValue("");
   await open.click();

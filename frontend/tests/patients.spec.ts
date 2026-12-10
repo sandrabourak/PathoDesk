@@ -103,11 +103,11 @@ test("temporary registration keeps ambiguous search text as a reference and requ
   await expect(form.getByText("First name is required.")).toBeVisible();
   await first.fill("McDonald");
   const cancel = form.getByRole("button", { name: "Cancel", exact: true });
-  page.once("dialog", dialog => dialog.dismiss());
   await cancel.click();
+  await page.getByRole("dialog", { name: "Discard unsaved patient details", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(first).toHaveValue("McDonald");
-  page.once("dialog", dialog => dialog.accept());
   await cancel.click();
+  await page.getByRole("dialog", { name: "Discard unsaved patient details", exact: true }).getByRole("button", { name: "Discard changes", exact: true }).click();
   await expect(form).toBeHidden();
 });
 
