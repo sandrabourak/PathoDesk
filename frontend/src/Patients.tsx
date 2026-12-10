@@ -279,7 +279,10 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
   const [showAuthorityHelp, setShowAuthorityHelp] = useState(false);
   const automaticNames = useRef<Partial<Record<PatientNameField, string>>>({});
   const [reasons, setReasons] = useState(patient?.demographic_exceptions ?? {});
-  const [reviewedNames, setReviewedNames] = useState<Partial<Record<"first_name" | "last_name", boolean>>>({});
+  const [searchNameReview, setSearchNameReview] = useState<Partial<Record<"first_name" | "last_name", "pending" | "confirmed">>>({
+    first_name: !patient && suggestion?.first_name ? "pending" : undefined,
+    last_name: !patient && suggestion?.last_name ? "pending" : undefined,
+  });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [showReasons, setShowReasons] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -291,7 +294,6 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
   function editValue(key: keyof typeof values, value: string) {
     setValues(previous => ({ ...previous, [key]: value }));
     setFieldErrors(previous => ({ ...previous, [key]: "" }));
-    if (key === "first_name" || key === "last_name") setReviewedNames(previous => ({ ...previous, [key]: false }));
     if (key !== "middle_names" && value.trim()) setReasons(previous => ({ ...previous, [key]: "" }));
     changed();
   }
@@ -359,7 +361,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     if (values.birth_date.trim() && !birth) invalid.birth_date = "Enter a valid Date of birth in DD.MM.YYYY format.";
     else if (birth && birth > today) invalid.birth_date = "Date of birth cannot be in the future.";
     for (const key of ["first_name", "last_name"] as const) {
-      if (suggestion?.[key] && values[key].trim() && (!reviewedNames[key] || submitted[key] !== values[key]))
+      if (searchNameReview[key] === "pending" && String(submitted[key]).trim())
         invalid[key] = "Confirm " + requiredDemographics[key] + " before registering.";
     }
     identifiers.forEach(({ system, value }, index) => {
@@ -496,19 +498,22 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
   }
 
   function nameField(key: PatientNameField, label: string) {
-    const suggested = key !== "middle_names" && Boolean(suggestion?.[key]);
-    const confirmed = key !== "middle_names" && reviewedNames[key];
+    const review = key === "middle_names" ? undefined : searchNameReview[key];
+    const confirmed = review === "confirmed";
     return <div className="patient-name">
       <Field label={label} required={key !== "middle_names"} error={fieldErrors[key]}
-        action={suggested && <button className="icon-button patient-search-confirm" type="button" disabled={!values[key].trim()}
+        action={review && <button className="icon-button patient-search-confirm" type="button" disabled={!values[key].trim()}
           title={confirmed ? "Confirmed" : "Suggested from search. Review and confirm."}
           aria-label={`Confirm ${label}`} aria-pressed={Boolean(confirmed)} onClick={() => {
             normalizeName(key);
-            setReviewedNames(previous => ({ ...previous, [key]: true }));
+            setSearchNameReview(previous => ({ ...previous, [key]: "confirmed" }));
             setFieldErrors(previous => ({ ...previous, [key]: "" }));
           }}><Icon name="check" size={16} /></button>}>
         <input name={key} required={key !== "middle_names" && !persistent} value={values[key]}
-          onChange={event => editValue(key, event.target.value)} onBlur={() => normalizeName(key)} />
+          onChange={event => {
+            if (review) setSearchNameReview(previous => ({ ...previous, [key]: undefined }));
+            editValue(key, event.target.value);
+          }} onBlur={() => normalizeName(key)} />
       </Field>
       {key !== "middle_names" && reasonLink(key)}
     </div>;

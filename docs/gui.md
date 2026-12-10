@@ -83,7 +83,7 @@ Acknowledging a specimen or Diagnosis review does not authorize or sign a report
 
 ### Register a patient
 
-Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Editing a confirmed value clears its tick. A single mixed search, such as the temporary editor's search, stays visible as a reference. Ordinary lowercase names capitalize when you leave the field. Compound names, surname particles and existing capitalization retain their spelling.
+Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Typing a replacement makes it a manual entry and removes the confirmation control for that field. A single mixed search, such as the temporary editor's search, stays visible as a reference. Ordinary lowercase names capitalize when you leave the field. Compound names, surname particles and existing capitalization retain their spelling.
 
 Enter the sequence in **Laboratory patient number** and press Enter. For example, `105` displays as `LAB-000105-X` and finds the exact sequence in either stored format. The final X indicates an optional checksum. After six sequence digits, the next digit enters the checksum position. You can also paste a complete current or historical number. If you supply a checksum, it must match the stored value. Search also accepts DD.MM.YYYY and the same calendar as registration. Expand **Search external identifiers** to enter an external patient number and optionally choose its issuer or require an exact external number.
 

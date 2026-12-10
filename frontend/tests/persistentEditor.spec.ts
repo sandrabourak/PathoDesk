@@ -1,5 +1,36 @@
 import { expect, test } from "@playwright/test";
 
+for (const prefilled of [false, true]) {
+  test(`manual name entry reaches duplicate review ${prefilled ? "after replacing a search suggestion" : "from a blank form"}`, async ({ page }) => {
+    await page.route("**/api/health/ready", route => route.fulfill({
+      json: { database: "ready", persistent_api_storage: "postgresql" },
+    }));
+    await page.route("**/api/persistent/patients**", route => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: [] });
+      expect(route.request().postDataJSON()).toMatchObject({
+        first_name: "Ahmod", last_name: "A", birth_date: "2001-01-01", confirmed_matches: [],
+      });
+      return route.fulfill({ status: 409, json: { detail: { code: "potential_duplicates", matches: [{
+        id: "10000000-0000-4000-8000-000000000091", first_name: "Ahmad", last_name: "A",
+        birth_date: "2001-01-01", match_reason: "first_name_one_edit",
+      }] } } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Patients" }).click();
+    if (prefilled) await page.getByLabel("First name", { exact: true }).fill("Ahm");
+    await page.getByRole("button", { name: "Register new patient" }).click();
+    const form = page.getByRole("dialog", { name: "Register patient" });
+    const confirm = form.getByRole("button", { name: "Confirm First name" });
+    await expect(confirm).toHaveCount(prefilled ? 1 : 0);
+    await form.getByLabel("First name", { exact: true }).fill("ahmod");
+    await form.getByLabel("Last name", { exact: true }).fill("A");
+    await form.getByLabel("Date of birth", { exact: true }).fill("01.01.2001");
+    await expect(confirm).toHaveCount(0);
+    await form.getByRole("button", { name: "Register patient", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Potential duplicate patient" })).toBeVisible();
+  });
+}
+
 test("duplicate registration reviews all candidates and requires explicit confirmation after edits", async ({ page }) => {
   const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "synthetic",
     last_name: "review", birth_date: "1980-02-29", laboratory_identifier: "LAB-000105-5",
@@ -205,20 +236,20 @@ test("registration confirms structured search suggestions and validates dates an
   await first.focus();
   await first.press("Tab");
   await expect(first).toHaveValue("Ana");
+  await birth.fill("29.02.1980");
+  await submit.click();
+  await expect(form.getByText("Confirm First name before registering.")).toBeVisible();
+  expect(submissions).toBe(0);
   await confirm.click();
+  await expect(confirm).toHaveAttribute("aria-pressed", "true");
   await first.fill("Ana-María");
-  await expect(confirm).toHaveAttribute("aria-pressed", "false");
+  await expect(confirm).toHaveCount(0);
   await form.getByRole("button", { name: "Confirm Last name" }).click();
   for (const date of ["31.02.1980", "29.02.1900", "12.05.2090"]) {
     await birth.fill(date);
     await submit.click();
     await expect(birth).toHaveAttribute("aria-invalid", "true");
   }
-  await birth.fill("29.02.1980");
-  await submit.click();
-  await expect(birth).not.toHaveAttribute("aria-invalid", "true");
-  await expect(form.getByText("Confirm First name before registering.")).toBeVisible();
-  await confirm.click();
   await birth.fill("");
   await submit.click();
   await form.getByRole("button", { name: "Add reason for missing Date of birth" }).click();
