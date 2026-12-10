@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newReportForm, registerPatient } from "./patientWorkflow";
+import { editorMetadataValue, newReportForm, registerPatient } from "./patientWorkflow";
 
 test("registration guides name, masked date and optional contact entry on a narrow screen", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 });
@@ -173,8 +173,8 @@ test("saved incomplete reports reopen with their own template selections after p
   const patient = () => page.getByRole("button", { name: "Open patient record" }).click();
   const comments = page.getByLabel("Comments", { exact: true });
   await create("SYN-NAV-A");
-  await expect(page.getByLabel("Full patient name")).toHaveValue("Synthetic Marie Session reports");
-  await expect(page.getByLabel("Patient identifier")).toHaveAttribute("readonly", "");
+  await expect(editorMetadataValue(page, "Full patient name")).toHaveText("Synthetic Marie Session reports");
+  await expect(page.getByRole("region", { name: "Patient information" }).locator("input")).toHaveCount(0);
   await comments.fill("Synthetic first report only.");
   const name = page.getByRole("combobox", { name: "Specimen name" });
   await name.fill("Gastric antrum biopsy");
@@ -206,11 +206,11 @@ test("saved incomplete reports reopen with their own template selections after p
   await page.getByRole("button", { name: "Open report SYN-NAV-A" }).click();
   await expect(page.locator(".breadcrumb")).toHaveText("Reports SYN-NAV-A");
   await expect(comments).toHaveValue("Synthetic first report only.");
-  await expect(page.getByLabel("Full patient name")).toHaveValue("Synthetic Marie Claire Session reports");
+  await expect(editorMetadataValue(page, "Full patient name")).toHaveText("Synthetic Marie Claire Session reports");
   await gross.click();
   await expect(tissue.locator("option:checked")).toHaveText("No tissue identified");
   await template.getByRole("button", { name: "Cancel", exact: true }).click();
-  const identifier = await page.getByLabel("Patient identifier").inputValue();
+  const identifier = await editorMetadataValue(page, "Patient identifier").innerText();
   await page.getByLabel("Reporting pathologist").fill("Dr. Synthetic");
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });

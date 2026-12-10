@@ -1,3 +1,4 @@
+import { editorMetadataValue } from "./patientWorkflow";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -109,7 +110,7 @@ test("reading size updates and persists without changing report text or print ty
   const diagnosis = page.getByLabel("Diagnosis", { exact: true });
   const previewButton = page.getByRole("button", { name: "Preview report" });
   const preview = page.getByRole("dialog", { name: "Report preview" }).locator(".report-preview");
-  const patientIdentifier = await page.getByLabel("Patient identifier").inputValue();
+  const patientIdentifier = await editorMetadataValue(page, "Patient identifier").innerText();
   await expect(diagnosis).toHaveCSS("font-size", "16px");
   await expect(diagnosis).toHaveCSS("font-weight", "400");
   await expect(gross).toHaveCSS("font-size", "16px");
@@ -260,7 +261,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
       return getComputedStyle(document.querySelector(selector)!, pseudo);
     }
     const white = styles(".metadata-panel").backgroundColor;
-    const field = styles(".metadata input");
+    const field = styles(".specimen-details input");
     const primary = styles(".nav-new");
     const tab = styles(".topbar nav [aria-current]");
     const trigger = styles(".template-trigger");

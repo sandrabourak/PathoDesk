@@ -133,6 +133,10 @@ Review invalid fields in place and retry after correcting them. Existing patient
 
 ### Editing and preview details
 
+The report editor shows patient and case details in read-only summaries at the top. Use **Open patient record** for demographic changes, **Correct case details** for a registered case, or **Edit case details** in a temporary session. The editor displays a case receipt date when available. It has no separate draft-generation date.
+
+The specimen selector uses notebook-style buttons with a pressed state and a check mark. Click a specimen or use Left and Right Arrow while a specimen button has focus. Accents rotate by specimen position through powder blue, blush pink, mint cream, soft apricot, and lilac mist. The selected accent carries into the specimen fields and findings. Reordering specimens changes their position-based accents.
+
 The template picker uses the selected specimen and report section. Type part of a name such as `gastric bi`, then confirm a catalog suggestion with the mouse or keyboard. The template dialog keeps report-owned forms tied to their original specimen context. Removing a provisional specimen or resetting specimen findings leaves shared content intact. A meaningful specimen identity change can require review before using the retained findings.
 
 In a saved form, **Update template** replaces that form's previous contribution where its location is known. If the insertion was manually changed, choose the exact replacement range or place the cursor for a new insertion. When the form changes after an edited preview, choose **Regenerate text** or **Keep edited preview** before confirming. Cancelling leaves the confirmed form and report unchanged.

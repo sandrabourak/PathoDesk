@@ -1,4 +1,4 @@
-import { newReportForm, registerPatient } from "./patientWorkflow";
+import { editorMetadataValue, editCaseDetails, newReportForm, registerPatient } from "./patientWorkflow";
 import { expect, test, type Page } from "@playwright/test";
 
 async function openExample(page: Page) {
@@ -86,7 +86,7 @@ test("creates a report, edits two specimens for a registered patient, and previe
   await page.getByRole("button", { name: "Preview report" }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Back to report" }).click();
-  await expect(page.getByLabel("Full patient name")).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("region", { name: "Patient information" }).locator("input")).toHaveCount(0);
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastric antrum biopsy");
   await page.getByRole("option", { name: "Gastric antrum biopsy", exact: true }).click();
   await page.getByLabel("Collection date").fill("2026-01-15");
@@ -104,7 +104,7 @@ test("creates a report, edits two specimens for a registered patient, and previe
   await page.getByLabel("Clinical information", { exact: true }).fill("Synthetic clinical information.");
   await page.getByLabel("Comments").fill("Synthetic comment.");
   await page.getByLabel("Reporting pathologist").fill("Dr. Example");
-  await page.getByLabel("Requesting service").fill("Synthetic referral clinic");
+  await editCaseDetails(page, { "Requesting service": "Synthetic referral clinic" });
   await page.getByRole("button", { name: "Add specimen" }).click();
   const add = page.getByRole("dialog", { name: "Add specimen" });
   await add.getByLabel("New specimen identifier").fill("A");
@@ -116,7 +116,7 @@ test("creates a report, edits two specimens for a registered patient, and previe
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Duodenal biopsy");
   await page.getByRole("option", { name: "Duodenal biopsy", exact: true }).click();
   await page.getByLabel("Collection date").fill("2026-02-20");
-  await expect(page.getByLabel("Requesting service")).toHaveValue("Synthetic referral clinic");
+  await expect(editorMetadataValue(page, "Requesting service")).toHaveText("Synthetic referral clinic");
   await page.getByLabel("Gross description", { exact: true }).fill("Synthetic second specimen.");
   await expect(page.getByLabel("Diagnosis", { exact: true })).toHaveValue("Synthetic diagnosis A.");
   const diagnosis = "A. Gastric antrum biopsy:\nSynthetic diagnosis A.\n\nB. Duodenal biopsy:\nSynthetic diagnosis B.\n\nIntegrated synthetic conclusion.";

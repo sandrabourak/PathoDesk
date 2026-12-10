@@ -1,3 +1,4 @@
+import { editorMetadataValue } from "./patientWorkflow";
 import { expect, test } from "@playwright/test";
 
 test.skip(!process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API, "Requires a migrated disposable PostgreSQL browser fixture");
@@ -36,8 +37,8 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await form.getByLabel("Requesting service").fill("Synthetic service");
   await form.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
-  await expect(page.getByLabel("Patient identifier")).toHaveValue(laboratoryNumber);
-  const accession = await page.getByLabel("Accession number").inputValue();
+  await expect(editorMetadataValue(page, "Patient identifier")).toHaveText(laboratoryNumber);
+  const accession = await editorMetadataValue(page, "Accession number").innerText();
   expect(accession).toBeTruthy();
   await page.getByRole("button", { name: "Add specimen", exact: true }).click();
   await page.getByRole("button", { name: "Add provisional specimen" }).click();
@@ -111,7 +112,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByRole("dialog", { name: "Discard working draft" })
     .getByRole("button", { name: "Discard working draft" }).click();
   await page.getByRole("button", { name: `Open report ${accession}` }).click();
-  await expect(page.getByLabel("Accession number")).toHaveValue(accession);
+  await expect(editorMetadataValue(page, "Accession number")).toHaveText(accession);
   await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue("");
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic restart verification 🧪.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();

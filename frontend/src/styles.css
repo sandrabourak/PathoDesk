@@ -489,3 +489,44 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
 .laboratory-search-input:focus-within { outline: 2px solid var(--blue-action); outline-offset: 1px; }
 .field .laboratory-search-input input:focus-visible { outline: none; }
 .laboratory-search-input:has([aria-invalid="true"]) { border-color: var(--danger); }
+
+.workspace-grid:has(.editor-metadata) { grid-template-columns: minmax(0, 1fr); }
+.editor-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.editor-metadata .panel-heading { margin-bottom: var(--space-2); }
+.editor-metadata .split-heading .button, .specimen-workspace .split-heading .button {
+  max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+.specimen-workspace .split-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.editor-metadata-values { margin: 0; }
+.editor-metadata-values > div {
+  display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: var(--space-2); padding-block: var(--space-2); border-top: 1px solid var(--divider);
+}
+.editor-metadata-values dt { color: var(--text-secondary); font-size: var(--size-label); overflow-wrap: anywhere; }
+.editor-metadata-values dd { margin: 0; color: var(--navy); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+[data-specimen-accent="powder"] { --specimen-accent: #d9e8f5; }
+[data-specimen-accent="blush"] { --specimen-accent: #f3dce6; }
+[data-specimen-accent="mint"] { --specimen-accent: #ddf1ea; }
+[data-specimen-accent="apricot"] { --specimen-accent: #f8e2d2; }
+[data-specimen-accent="lilac"] { --specimen-accent: #e6def5; }
+.specimen-workspace { margin-block: var(--space-6); }
+.specimen-workspace .specimen-list { display: flex; flex-wrap: wrap; align-items: flex-start; max-height: none; overflow: visible; margin-bottom: 0; }
+.specimen-workspace .specimen-row {
+  flex: 0 1 17rem; min-width: 0; max-width: 100%; background: var(--canvas);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+.specimen-workspace .specimen-row:has(.specimen-select[aria-pressed="true"]) {
+  background: var(--specimen-accent); border-color: var(--slate); box-shadow: none;
+}
+.specimen-workspace .specimen-select[aria-pressed="true"] .specimen-id { background: var(--white); }
+.specimen-canvas {
+  min-width: 0; padding: var(--space-card); border: 1px solid var(--divider);
+  border-top: 4px solid var(--specimen-accent); border-radius: 0 0 var(--radius-control) var(--radius-control);
+  background: color-mix(in srgb, var(--specimen-accent) 32%, var(--white)); color: var(--navy);
+}
+.specimen-details { margin-bottom: var(--space-4); }
+@media (max-width: 720px) {
+  .editor-metadata { grid-template-columns: minmax(0, 1fr); }
+  .specimen-workspace .specimen-row { flex-basis: min(100%, 16rem); }
+  .specimen-canvas { padding: var(--space-3); }
+}

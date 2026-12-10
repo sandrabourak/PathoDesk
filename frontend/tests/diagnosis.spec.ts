@@ -1,3 +1,4 @@
+import { editorMetadataValue } from "./patientWorkflow";
 import { expect, test } from "@playwright/test";
 
 const templateId = "g085_general_mucosal_biopsy_gross";
@@ -93,7 +94,7 @@ test("shared Diagnosis review survives save and remains separate from the report
   await expect(review).toBeVisible();
   await page.getByRole("button", { name: "Save for this session" }).click();
   await expect(page.getByText("Saved for this session.", { exact: true })).toBeVisible();
-  const patientIdentifier = await page.getByLabel("Patient identifier").inputValue();
+  const patientIdentifier = await editorMetadataValue(page, "Patient identifier").innerText();
   await page.reload();
   await page.getByRole("button", { name: "Patients", exact: true }).click();
   const search = page.getByLabel("Search patients");

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
   storageMode, type Lease, type PersistentCase, type PersistentDraft, type StorageMode } from "./persistence";
@@ -10,7 +10,7 @@ import {
 } from "./report";
 import { TemplateDialog, type TemplateSummary } from "./TemplateDialog";
 import { SearchableField, SpecimenNameField } from "./SpecimenNameField";
-import { SpecimenList, specimenLabel, type SpecimenAction } from "./SpecimenList";
+import { SpecimenList, specimenAccent, specimenLabel, type SpecimenAction } from "./SpecimenList";
 import { DecisionContext, DecisionDialog, ErrorText, Field, Icon, Modal, useDecision, type Decision } from "./ui";
 import { destination, destinationUrl, useNavigation, type Destination } from "./navigation";
 import { RecentReports, type RecentAccess } from "./RecentReports";
@@ -18,6 +18,7 @@ import { Logo } from "./Logo";
 import { ReportPreview } from "./ReportPreview";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
+import { displayPatientDate } from "./patientRegistration";
 import type { RegistrationSuggestion } from "./patientRegistration";
 
 type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
@@ -202,13 +203,39 @@ function TemplateLibrary({ close }: { close: () => void }) {
   </Modal>;
 }
 
-function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAction, openPatient,
-  persistent, registered, correctCase, registerSpecimen, correctSpecimen, reorder, readOnly }: {
+function EditorMetadata({ draft, openPatient, correctCase, persistent, readOnly }: {
+  draft: Draft; openPatient?: () => void; correctCase: () => void; persistent: boolean; readOnly: boolean;
+}) {
+  const groups = [
+    { title: "Patient information", fields: [
+      ["Full patient name", [draft.givenNames, draft.familyName].filter(Boolean).join(" ")],
+      ["Patient identifier", primaryPatientIdentifier(draft)?.value],
+      ["Date of birth", displayPatientDate(draft.birthDate)],
+      ["Sex (administrative)", draft.sex ? administrativeSexLabels[draft.sex] : ""],
+    ], action: openPatient && <button type="button" className="button secondary compact" onClick={openPatient}>Open patient record</button> },
+    { title: "Case information", fields: [
+      ["Accession number", draft.accession], ["Requesting service", draft.requestingService],
+      ["Requesting physician", draft.requestingPhysician], ["Date received", displayPatientDate(draft.dateReceived ?? "")],
+    ], action: <button type="button" className="button secondary compact" disabled={readOnly} onClick={correctCase}>
+      {persistent ? "Correct case details" : "Edit case details"}
+    </button> },
+  ];
+  return <div className="editor-metadata">
+    {groups.map(group => <section key={group.title} className="panel metadata-panel" aria-label={group.title}>
+      <header className="panel-heading split-heading"><h2>{group.title}</h2>{group.action}</header>
+      <dl className="editor-metadata-values">{group.fields.map(([label, value]) => <div key={label}>
+        <dt>{label}</dt><dd>{value || "—"}</dd>
+      </div>)}</dl>
+    </section>)}
+  </div>;
+}
+
+function SpecimenWorkspace({ draft, selected, select, update, add, catalog, onSpecimenAction, children,
+  persistent, registered, registerSpecimen, correctSpecimen, reorder, readOnly }: {
   draft: Draft; selected?: Specimen; select: (id: string) => void; update: DraftEditor; add: () => void;
   onSpecimenAction: (id: string, action: SpecimenAction) => void;
-  catalog: SpecimenName[];
-  openPatient?: () => void;
-  persistent: boolean; registered: boolean; readOnly: boolean; correctCase?: () => void; registerSpecimen?: () => void;
+  catalog: SpecimenName[]; children: ReactNode;
+  persistent: boolean; registered: boolean; readOnly: boolean; registerSpecimen?: () => void;
   correctSpecimen?: () => void; reorder?: (direction: number) => void;
 }) {
   const decide = useDecision();
@@ -237,44 +264,15 @@ function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAct
       };
     });
   }
-  return <aside className="metadata" aria-label="Patient and specimen information">
-    <section className="panel metadata-panel">
-      <header className="panel-heading"><span className="section-icon"><Icon name="user" /></span><h2>Patient information</h2></header>
-      <div className="form-stack">
-        <Field label="Patient identifier"><input readOnly value={primaryPatientIdentifier(draft)?.value ?? ""} /></Field>
-        <Field label="Full patient name"><input readOnly value={[draft.givenNames, draft.familyName].filter(Boolean).join(" ")} /></Field>
-        <div className="field-pair">
-          <Field label="Date of birth"><input readOnly type="date" value={draft.birthDate} /></Field>
-          <Field label="Sex (administrative)"><input readOnly value={draft.sex ? administrativeSexLabels[draft.sex] : ""} /></Field>
-        </div>
-        {openPatient && <button type="button" className="button secondary" onClick={openPatient}>Open patient record</button>}
-      </div>
-    </section>
-    <section className="panel metadata-panel">
-      <header className="panel-heading"><h2>Case information</h2></header>
-      <div className="form-stack">
-        <Field label="Accession number"><input value={draft.accession} readOnly={persistent}
-          onChange={event => update(previous => ({ ...previous, accession: event.target.value }))} /></Field>
-        <Field label="Requesting service"><input list="requesting-services" autoComplete="off"
-          value={draft.requestingService ?? ""} readOnly={persistent}
-          onChange={event => update(previous => ({ ...previous, requestingService: event.target.value }))} /></Field>
-        <Field label="Requesting physician"><input value={draft.requestingPhysician ?? ""} readOnly={persistent}
-          onChange={event => update(previous => ({ ...previous, requestingPhysician: event.target.value }))} /></Field>
-        <Field label="Date received"><input type="date" value={draft.dateReceived ?? ""} readOnly={persistent}
-          onChange={event => update(previous => ({ ...previous, dateReceived: event.target.value }))} /></Field>
-        {correctCase && <button className="button secondary" disabled={readOnly} onClick={correctCase}>Correct case details</button>}
-      </div>
-      <datalist id="requesting-services">
-        {requestingServices.map(service => <option key={service} value={service} />)}
-      </datalist>
-    </section>
-    <section className="panel metadata-panel">
+  return <section className="specimen-workspace" aria-label="Specimens">
       <header className="panel-heading split-heading"><div><span className="section-icon"><Icon name="specimen" /></span>
         <h2>Specimens</h2></div><button id="add-specimen" className="button secondary compact" onClick={add} disabled={readOnly}><Icon name="plus" size={14} /> Add specimen</button></header>
       {draft.specimens.length > 0
         ? <SpecimenList specimens={draft.specimens} selectedId={selected?.id} select={select} onAction={readOnly ? undefined : onSpecimenAction} />
         : <p className="empty-note">No specimens in this draft.</p>}
-      {selected && <div className="form-stack">
+      {selected && <div className="specimen-canvas" id="active-specimen-canvas"
+        data-specimen-accent={specimenAccent(draft.specimens.findIndex(item => item.id === selected.id))}>
+        <div className="specimen-details form-stack">
         <div className="field-pair">
           <Field label="Specimen identifier"><input value={selected.identifier} readOnly={persistent}
             onChange={event => updateSpecimen({ identifier: event.target.value })} /></Field>
@@ -305,9 +303,10 @@ function Metadata({ draft, selected, select, update, add, catalog, onSpecimenAct
         {correctSpecimen && <button className="button secondary" disabled={readOnly} onClick={correctSpecimen}>Correct specimen details</button>}
         {reorder && <div className="workspace-actions"><button className="button secondary" disabled={readOnly} onClick={() => reorder(-1)}>Move earlier</button>
           <button className="button secondary" disabled={readOnly} onClick={() => reorder(1)}>Move later</button></div>}
+        </div>
+        {children}
       </div>}
-    </section>
-  </aside>;
+  </section>;
 }
 
 function SectionField({ section, value, change, openTemplate, onRemove, placeholder, readOnly }: {
@@ -373,9 +372,9 @@ function OptionalFindingField({ specimen, section, update, openTemplate, hasSave
     </button>;
 }
 
-function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosis, readOnly }: {
+function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosis, readOnly, specimenWorkspace }: {
   draft: Draft; selected?: Specimen; update: DraftEditor; onTemplate: (section: Section) => void;
-  acknowledgeDiagnosis?: () => void; readOnly: boolean;
+  acknowledgeDiagnosis?: () => void; readOnly: boolean; specimenWorkspace: (findings: ReactNode) => ReactNode;
 }) {
   function field(section: Section, withTemplate = false) {
     const specimenId = selected?.id ?? "";
@@ -400,13 +399,13 @@ function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosi
         </div>
         {field("clinical_information", true)}
       </div>
-      {selected && <section className="editor-group"><h3 className="report-group-title">Specimen findings</h3>
+      {specimenWorkspace(selected && <section className="editor-group"><h3 className="report-group-title">Specimen findings</h3>
         {field("gross_description", true)}
         {field("microscopic_description", true)}
         {optionalFindings.map(section => <OptionalFindingField key={section} specimen={selected} section={section}
           update={update} readOnly={readOnly} hasSavedForm={sectionContributions(draft, selected.id, section).length > 0}
           openTemplate={section === "immunohistochemistry" ? () => onTemplate(section) : undefined} />)}
-      </section>}
+      </section>)}
       <section className="editor-group"><h3 className="report-group-title">Report details</h3>{field("comments")}
         <Field label="Reporting pathologist"><input value={draft.pathologist} readOnly={readOnly}
           onChange={event => update(previous => ({ ...previous, pathologist: event.target.value }))} /></Field>
@@ -1173,9 +1172,12 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         <button type="button" className="button secondary" onClick={undoRemoval} disabled={!writable || busy}>Undo removal</button>
       </div>}
       {view === "report" && draft && <div className="workspace-grid" inert={busy}>
-        <Metadata draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
+        <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable}
+          correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
+          openPatient={revision === undefined ? undefined : () => openPatient(draft.patientId)} />
+        <ReportEditor readOnly={!writable} draft={draft} selected={selected} update={update}
+          specimenWorkspace={findings => <SpecimenWorkspace draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
           persistent={persistent} registered={registered} readOnly={!writable}
-          correctCase={persistent ? () => { caseFormBase.current = canonicalCase; setModal("correctCase"); } : undefined}
           registerSpecimen={persistent && !registered && selected ? () => setModal("registerSpecimen") : undefined}
           correctSpecimen={registered ? () => { specimenFormBase.current = selected; setModal("correctSpecimen"); } : undefined}
           reorder={registered ? direction => {
@@ -1187,8 +1189,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
               { ...access, specimen_ids: ids })));
           } : undefined}
           add={() => setModal("specimen")} onSpecimenAction={(id, action) => setSpecimenAction({ id, action })}
-          openPatient={revision === undefined ? undefined : () => openPatient(draft.patientId)} />
-        <ReportEditor readOnly={!writable} draft={draft} selected={selected} update={update}
+          >{findings}</SpecimenWorkspace>}
           acknowledgeDiagnosis={persistent ? () => void perform(() => mutatePersistent(access =>
             post<PersistentDraft>(`${reportPath(draft.reportId)}/draft/diagnosis-review/acknowledge`, access))) : undefined}
           onTemplate={section =>
@@ -1228,6 +1229,26 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       update(previous => ({ ...previous, specimens: [...previous.specimens, specimen] }));
       setSelectedId(specimen.id); close();
     }} />}
+    {modal === "correctCase" && draft && !persistent && <Modal title="Edit case details" close={close} size="small-modal">
+      <form onSubmit={event => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        update(previous => ({ ...previous, accession: String(values.get("accession") ?? ""),
+          requestingService: String(values.get("service") ?? ""), requestingPhysician: String(values.get("physician") ?? ""),
+          dateReceived: String(values.get("received") ?? "") }));
+        close();
+      }}>
+        <div className="modal-scroll form-stack">
+          <Field label="Accession number"><input name="accession" defaultValue={draft.accession} /></Field>
+          <Field label="Requesting service"><input name="service" list="temporary-requesting-services" defaultValue={draft.requestingService} /></Field>
+          <datalist id="temporary-requesting-services">{requestingServices.map(service => <option key={service} value={service} />)}</datalist>
+          <Field label="Requesting physician"><input name="physician" defaultValue={draft.requestingPhysician} /></Field>
+          <Field label="Date received"><input name="received" type="date" defaultValue={draft.dateReceived} /></Field>
+        </div>
+        <footer className="modal-footer"><button type="button" className="button secondary" onClick={close}>Cancel</button>
+          <button className="button primary">Apply case details</button></footer>
+      </form>
+    </Modal>}
     {modal === "correctCase" && draft && canonicalCase && <Modal title="Correct case details" close={close} size="small-modal">
       <form onSubmit={event => {
         event.preventDefault();

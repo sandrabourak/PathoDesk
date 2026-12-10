@@ -3,6 +3,10 @@ import type { Specimen } from "./report";
 import { Icon } from "./ui";
 
 export type SpecimenAction = "reset" | "remove";
+const accents = ["powder", "blush", "mint", "apricot", "lilac"] as const;
+export function specimenAccent(position: number) {
+  return accents[Math.max(position, 0) % accents.length];
+}
 
 export function specimenLabel(specimen: Specimen): string {
   return `Specimen ${specimen.identifier || "(unlabelled)"}`;
@@ -60,12 +64,20 @@ export function SpecimenList({ specimens, selectedId, select, onAction }: {
   onAction?: (id: string, action: SpecimenAction) => void;
 }) {
   return <ul className="specimen-list" aria-label="Case specimens">
-    {specimens.map(specimen => {
+    {specimens.map((specimen, index) => {
       const active = specimen.id === selectedId;
       const name = specimen.specimen_name.trim();
-      return <li key={specimen.id} className="specimen-row">
+      return <li key={specimen.id} className="specimen-row" data-specimen-accent={specimenAccent(index)}>
         <button id={`select-specimen-${specimen.id}`} className="specimen-select" type="button"
-          aria-pressed={active} onClick={() => select(specimen.id)}>
+          aria-pressed={active} aria-controls={active ? "active-specimen-canvas" : undefined}
+          onKeyDown={event => {
+            const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            const next = specimens[(index + step + specimens.length) % specimens.length];
+            select(next.id);
+            document.getElementById(`select-specimen-${next.id}`)?.focus();
+          }} onClick={() => select(specimen.id)}>
           <span className="specimen-id" aria-hidden="true">{specimen.identifier || "—"}</span>
           <span className="specimen-row-label">
             <strong title={name || undefined}>{name || specimenLabel(specimen)}</strong>

@@ -1,4 +1,4 @@
-import { newReportForm, registerPatient } from "./patientWorkflow";
+import { editCaseDetails, newReportForm, registerPatient } from "./patientWorkflow";
 import { expect, test } from "@playwright/test";
 
 for (const service of ["Synthetic referral clinic", ""]) {
@@ -9,7 +9,7 @@ for (const service of ["Synthetic referral clinic", ""]) {
     await creation.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic specimen");
     await page.getByLabel("Reporting pathologist").fill("Dr. Example");
-    await page.getByLabel("Requesting service").fill(service);
+    await editCaseDetails(page, { "Requesting service": service });
     const validation = page.waitForResponse(response => response.url().endsWith("/api/reports/validate")
       && response.request().method() === "POST");
     await page.getByRole("button", { name: "Preview report" }).click();
@@ -52,7 +52,7 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await expect(page.getByRole("heading", { name: "Synthetic Very Long Forename Example-Familyname-With-Several-Established-Components" })).toBeVisible();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports", exact: true }).click();
   await page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ }).click();
-  await page.getByLabel("Requesting service").fill("Synthetic consultation service");
+  await editCaseDetails(page, { "Requesting service": "Synthetic consultation service" });
   await page.getByRole("combobox", { name: "Specimen name" }).fill(
     "Synthetic gastric specimen with a deliberately long descriptive name",
   );

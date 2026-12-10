@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { newReportForm, registerPatient } from "./patientWorkflow";
+import { editorMetadataValue, newReportForm, registerPatient } from "./patientWorkflow";
 
 test("browser history preserves search context and an unsaved working copy", async ({ page }) => {
   await page.goto("/?storage=temporary");
@@ -59,7 +59,7 @@ test("direct report routes refresh and invalid destinations are recoverable", as
   const url = page.url();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
-  await expect(page.getByLabel("Accession number")).not.toHaveValue("");
+  await expect(editorMetadataValue(page, "Accession number")).not.toHaveText("");
   expect(page.url()).toBe(url);
   await page.goto("/reports/not-a-report?storage=temporary");
   await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
