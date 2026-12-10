@@ -820,6 +820,10 @@ class PostgreSQLSchemaTests(TestCase):
             self.assertEqual(patient["identifiers"][0]["system"], LAB_SYSTEM)
             same = register("Äna  María", "1990-01-01")
             self.assertEqual(same.json()["detail"]["code"], "potential_duplicates")
+            candidate, = same.json()["detail"]["matches"]
+            self.assertEqual(candidate["id"], patient["id"])
+            self.assertEqual(candidate["laboratory_identifier"], patient["identifiers"][0]["value"])
+            self.assertCountEqual(candidate["external_identifiers"], external)
             self.assertEqual(register("Äna  María", "1990-01-01", confirmed=[patient["id"]]).status_code, 201)
             duplicate = register("Other", "1991-01-01", external[:1])
             self.assertEqual(duplicate.json()["detail"], {

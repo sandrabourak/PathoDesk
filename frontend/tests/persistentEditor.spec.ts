@@ -1,5 +1,58 @@
 import { expect, test } from "@playwright/test";
 
+test("duplicate registration reviews all candidates and requires explicit confirmation after edits", async ({ page }) => {
+  const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "synthetic",
+    last_name: "review", birth_date: "1980-02-29", laboratory_identifier: "LAB-000105-5",
+    administrative_gender: "female" };
+  const second = { ...first, id: "10000000-0000-4000-8000-000000000092",
+    middle_names: "Example", laboratory_identifier: "LAB-000108-6" };
+  const confirmations: string[][] = [];
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      confirmations.push(body.confirmed_matches);
+      if (!body.confirmed_matches.length) return route.fulfill({
+        status: 409, json: { detail: { code: "potential_duplicates", matches: [first, second] } },
+      });
+      expect(body.email).toBe("review@example.invalid");
+      return route.fulfill({ json: { ...first, identifiers: [] } });
+    }
+    return route.fulfill({ json: route.request().url().endsWith(first.id) ? { ...first, identifiers: [] } : [] });
+  });
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const form = page.getByRole("dialog", { name: "Register patient" });
+  const review = page.getByRole("dialog", { name: "Potential duplicate patient" });
+  const register = form.getByRole("button", { name: "Register patient", exact: true });
+  await form.getByLabel("First name", { exact: true }).fill("Synthetic");
+  await form.getByLabel("Last name", { exact: true }).fill("Review");
+  await form.getByLabel("Date of birth", { exact: true }).fill("29.02.1980");
+  await form.getByRole("button", { name: "Email", exact: true }).click();
+  await form.getByRole("textbox", { name: "Email" }).fill("review@example.invalid");
+  await register.click();
+  await expect(review.getByText("LAB-000105-5")).toBeVisible();
+  await expect(review.getByText("LAB-000108-6")).toBeVisible();
+  const back = review.getByRole("button", { name: "Return to registration" });
+  await expect(back).toBeFocused();
+  await back.press("Enter");
+  await expect(form.getByRole("textbox", { name: "Email" })).toHaveValue("review@example.invalid");
+  await form.getByLabel("Middle names").fill("Amended");
+  await register.click();
+  const distinct = review.getByRole("button", { name: "Register as a different person" });
+  page.once("dialog", dialog => dialog.dismiss());
+  await distinct.click();
+  expect(confirmations).toEqual([[], []]);
+  page.once("dialog", dialog => dialog.accept());
+  await distinct.click();
+  await expect(review).toHaveCount(0);
+  expect(confirmations).toEqual([[], [], [first.id, second.id]]);
+});
+
 test("identifier search presents all matches with authority context and supports narrowing", async ({ page }) => {
   const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "Synthetic", last_name: "North",
     birth_date: "1980-01-01", identifiers: [

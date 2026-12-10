@@ -85,13 +85,23 @@ def _check_demographic_matches(session, patient, confirmed):
         db.Patient.first_name.is_not(None), db.Patient.last_name.is_not(None),
     ).order_by(db.Patient.id))
     matches = [
-        {"id": row.id, "first_name": row.first_name, "last_name": row.last_name, "birth_date": row.birth_date}
+        row
         for row in candidates
         if SequenceMatcher(None, first, matching_name(row.first_name), autojunk=False).ratio() >= .85
         and SequenceMatcher(None, last, matching_name(row.last_name), autojunk=False).ratio() >= .85
     ]
-    if any(item["id"] not in confirmed for item in matches):
-        raise ClinicalError(409, "potential_duplicates", matches=matches)
+    if any(row.id not in confirmed for row in matches):
+        reviews = []
+        for row in matches:
+            details = patient_details(session, row)
+            numbers = details["identifiers"]
+            reviews.append({
+                **{key: details[key] for key in ("id", "first_name", "middle_names", "last_name",
+                                                  "birth_date", "administrative_gender")},
+                "laboratory_identifier": next((item["value"] for item in numbers if item["system"] == LAB_SYSTEM), ""),
+                "external_identifiers": [item for item in numbers if item["system"] != LAB_SYSTEM],
+            })
+        raise ClinicalError(409, "potential_duplicates", matches=reviews)
 
 
 def _insert_identifiers(session, patient, items, actor, *, skip_existing_lab=False):

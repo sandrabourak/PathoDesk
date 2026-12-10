@@ -89,6 +89,8 @@ Enter the sequence in **Laboratory patient number** and press Enter. For example
 
 Enter the date of birth as DD.MM.YYYY or use the calendar icon. You can also paste a complete ISO date. When a required demographic is unavailable, record the reason at the end of the persistent registration form. Expand **Address**, **Telephone** or **Email** as needed. Collapsing a row keeps its values. For a known external identifier, select **Add external identifier**, choose its established issuing institution or system, and enter the number as issued, including leading zeroes.
 
+If registration detects a potential duplicate, review the candidate names and laboratory numbers in the **Potential duplicate patient** dialog. Open an existing record to abandon registration, return to keep editing the form, or explicitly confirm registration as a different person. The backend checks the candidates again and continues to enforce external identifier uniqueness.
+
 ### Configure external issuing authorities
 
 Set `PATHODESK_ISSUING_AUTHORITIES` in the same PowerShell session before running the normal launcher. This example uses a fictional hospital with two distinct systems.

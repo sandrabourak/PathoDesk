@@ -145,8 +145,14 @@ test("register, review a potential duplicate and search by external identifier",
   await dialog.getByLabel("Last name").fill("Duplicate workflow");
   await dialog.getByLabel("Date of birth").fill("1980-05-12");
   await dialog.getByRole("button", { name: "Register patient", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("Potential duplicate");
-  await dialog.getByRole("button", { name: "Synthetic-Anne Élodie Duplicate workflow" }).click();
+  const duplicate = page.getByRole("dialog", { name: "Potential duplicate patient" });
+  await expect(duplicate.getByText(/^LAB-/)).toBeVisible();
+  await expect(duplicate.getByText("Synthetic Workflow Hospital")).toBeVisible();
+  await expect(duplicate.getByRole("button", { name: "Return to registration" })).toBeFocused();
+  await duplicate.getByRole("button", { name: "Return to registration" }).press("Enter");
+  await expect(dialog.getByLabel("Date of birth")).toHaveValue("12.05.1980");
+  await dialog.getByRole("button", { name: "Register patient", exact: true }).click();
+  await duplicate.getByRole("button", { name: "Open existing patient record" }).click();
   await expect(page.getByRole("heading", { name: "Synthetic-Anne Élodie Duplicate workflow" })).toBeVisible();
   await expect(page.getByText("000071", { exact: true })).toBeVisible();
 });

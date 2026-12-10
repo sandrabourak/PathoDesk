@@ -448,6 +448,11 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
 .patient-inline-action:hover { text-decoration: underline; }
 .patient-inline-action small { color: var(--text-secondary); font-weight: var(--weight-regular); }
 .patient-contact-fields:not([hidden]) { display: grid; gap: var(--space-2); padding-block: var(--space-1) var(--space-2); }
+.duplicate-review .modal-scroll { flex-shrink: 1; overflow: auto; }
+.duplicate-warning { display: flex; align-items: flex-start; gap: var(--space-2); color: var(--danger); }
+.duplicate-warning svg { flex: none; }
+.duplicate-candidate { border-top: 1px solid var(--divider); padding-top: var(--space-3); overflow-wrap: anywhere; }
+.duplicate-candidate .button { justify-self: start; }
 .laboratory-search-input {
   display: inline-flex;
   justify-self: start;

@@ -30,7 +30,8 @@ export type PatientRecord = {
   demographic_exceptions?: Record<string, string>;
 } & Record<typeof demographics[number][0], string | null>;
 
-type DuplicateCandidate = { id: string; first_name: string; last_name: string; birth_date: string };
+type DuplicateCandidate = Pick<PatientRecord, "id" | "first_name" | "last_name" | "birth_date"> &
+  Partial<Pick<PatientRecord, "middle_names" | "laboratory_identifier" | "administrative_gender" | "external_identifiers">>;
 type PatientSummary = {
   id: string; display_name: string; laboratory_identifier: string; birth_date: string;
   administrative_gender: AdministrativeSex | null; report_count?: number;
@@ -254,6 +255,8 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
   const [attempt, setAttempt] = useState<URLSearchParams>();
   const requestId = useRef(crypto.randomUUID());
   const submitting = useRef(false);
+  const registrationForm = useRef<HTMLFormElement>(null);
+  const returnToRegistration = useRef<HTMLButtonElement>(null);
   const [values, setValues] = useState({
     first_name: patient?.first_name ?? suggestion?.first_name ?? "",
     last_name: patient?.last_name ?? suggestion?.last_name ?? "",
@@ -322,10 +325,15 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!patient && matches.length) return;
+    void submitPatient(event.currentTarget);
+  }
+
+  async function submitPatient(form: HTMLFormElement, confirmedMatches: string[] = []) {
     if (submitting.current || recovery) return;
-    const form = event.currentTarget;
+    setMatches([]);
     const submitted = Object.fromEntries(new FormData(form));
     const invalid: Record<string, string> = {};
     for (const key of patientNameFields) submitted[key] = normalizeName(key);
@@ -360,11 +368,10 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     for (const key of requiredKeys) {
       if (persistent && reasons[key] && missing.includes(key)) submitted["reason_" + key] = reasons[key];
     }
-    const confirming = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "distinct";
     const payload = {
       ...submitted, middle_names: submitted.middle_names || null, administrative_gender: submitted.administrative_gender || null,
       comments: submitted.comments || null, external_identifiers: identifiers.map(({ system, value }) => ({ system, value })),
-      confirmed_matches: confirming ? matches.map(match => match.id) : [],
+      confirmed_matches: confirmedMatches,
       ...Object.fromEntries(demographics.map(([key]) => [key, String(submitted[key] ?? "").trim() ? submitted[key] : null])),
     };
     const addedIndexes = payload.external_identifiers.flatMap((item, index) =>
@@ -383,8 +390,10 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       } : null;
       if (detail?.code === "potential_duplicates" && detail.matches) setMatches(detail.matches.map(match =>
         "display_name" in match ? match : { id: match.id, birth_date: match.birth_date,
-          display_name: [match.first_name, match.last_name].filter(Boolean).join(" "),
-          laboratory_identifier: "", administrative_gender: null }));
+          display_name: [match.first_name, match.middle_names, match.last_name].filter(Boolean).join(" "),
+          laboratory_identifier: match.laboratory_identifier ?? "",
+          administrative_gender: match.administrative_gender ?? null,
+          external_identifiers: match.external_identifiers }));
       else if (detail?.code === "identifier_already_registered" && detail.patient_id) {
         setRegisteredId(detail.patient_id);
         setError("This identifier already belongs to a registered patient.");
@@ -504,8 +513,15 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       </button> : null;
   }
 
-  return <Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal patient-modal">
-    <form onSubmit={submit} onChange={event => {
+  function confirmDistinct() {
+    if (registrationForm.current && (patient ||
+      window.confirm("Confirm these records belong to different people and register a new patient?"))) {
+      void submitPatient(registrationForm.current, matches.map(match => match.id));
+    }
+  }
+
+  return <><Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal patient-modal">
+    <form ref={registrationForm} onSubmit={submit} onChange={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
         const { name } = event.target;
         if (name && !Object.hasOwn(values, name)) setFieldErrors(previous => ({ ...previous, [name]: "" }));
@@ -603,7 +619,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
         {registeredId && <button type="button" className="button secondary" onClick={() => select(registeredId)}>
           Open existing patient record
         </button>}
-        {matches.length > 0 && <section className="form-stack" aria-label="Potential duplicates">
+        {patient && matches.length > 0 && <section className="form-stack" aria-label="Potential duplicates">
           <p role="alert">Potential duplicate. Review the matching records before proceeding.</p>
           <PatientMatchesList patients={matches} select={select} disabled={pending} />
         </section>}
@@ -623,10 +639,40 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       <footer className="modal-footer">
         <button type="button" className="button secondary" onClick={cancel} disabled={pending}>Cancel</button>
         <button className="button primary" disabled={pending || Boolean(recovery)}>{patient ? "Save patient details" : "Register patient"}</button>
-        {matches.length > 0 && <button className="button secondary" value="distinct" disabled={pending}>
+        {patient && matches.length > 0 && <button type="button" className="button secondary" onClick={confirmDistinct} disabled={pending}>
           Confirm this is a different person
         </button>}
       </footer>
     </form>
-  </Modal>;
+  </Modal>
+  {!patient && matches.length > 0 && <Modal title="Potential duplicate patient" size="duplicate-review"
+    initialFocus={returnToRegistration} close={() => setMatches([])}>
+    <div className="modal-scroll form-stack">
+      <p className="duplicate-warning"><Icon name="info" />
+        A patient with similar information already exists. Please review the existing record before registering a new patient.
+      </p>
+      <section>
+        <h3>Entered patient details</h3>
+        <p>{[values.first_name, values.middle_names, values.last_name].filter(Boolean).join(" ")} · {values.birth_date}</p>
+      </section>
+      {matches.map(match => <section key={match.id} className="duplicate-candidate form-stack">
+        <h3>{match.display_name}</h3>
+        <dl className="patient-details">
+          <div><dt>Laboratory patient number</dt><dd id={contactPrefix + match.id}>{match.laboratory_identifier || "Unavailable"}</dd></div>
+          <div><dt>Date of birth</dt><dd>{displayPatientDate(match.birth_date)}</dd></div>
+          {match.administrative_gender && <div><dt>Administrative sex</dt><dd>{administrativeSexLabels[match.administrative_gender]}</dd></div>}
+          {match.external_identifiers?.map(item => <div key={JSON.stringify([item.system, item.value])}>
+            <dt>{authorityName(item.system, authorities)}</dt><dd>{item.value}</dd>
+          </div>)}
+        </dl>
+        <p>Similar name and matching date of birth.</p>
+        <button type="button" className="button secondary" aria-describedby={contactPrefix + match.id}
+          onClick={() => select(match.id)}>Open existing patient record</button>
+      </section>)}
+    </div>
+    <footer className="modal-footer">
+      <button ref={returnToRegistration} type="button" className="button secondary" onClick={() => setMatches([])}>Return to registration</button>
+      <button type="button" className="button secondary" onClick={confirmDistinct}>Register as a different person</button>
+    </footer>
+  </Modal>}</>;
 }
