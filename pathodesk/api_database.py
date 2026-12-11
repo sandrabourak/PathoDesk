@@ -1,7 +1,6 @@
 """FastAPI lifecycle, readiness and dependencies for the opt-in PostgreSQL layer."""
 
 from contextlib import asynccontextmanager
-import os
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +12,12 @@ from .db_runtime import DatabaseFailure, DatabaseProblem, DatabaseRuntime
 
 @asynccontextmanager
 async def database_lifespan(app: FastAPI):
+    from .authentication import Authentication, Settings
+
+    try:
+        app.state.authentication = Authentication(Settings.from_environment())
+    except ValueError:
+        app.state.authentication = None
     app.state.database = None
     app.state.database_problem = DatabaseProblem.DISABLED
     try:
@@ -54,13 +59,17 @@ def database_readiness(request: Request) -> JSONResponse:
             state, connectivity = failure.problem.value, "not_checked"
         else:
             state, connectivity = "unavailable", "unconfirmed"
+    auth = getattr(request.app.state, "authentication", None)
+    if auth is None:
+        status_code = 503
     return JSONResponse(
         status_code=status_code,
         content={
             "database": state,
             "database_connectivity": connectivity,
             "clinical_storage": "temporary_session",
-            "persistent_api_storage": "postgresql" if os.environ.get("PATHODESK_PERSISTENT_DEV_ACTOR_ID") else "disabled",
+            "persistent_api_storage": "postgresql" if auth is not None and state == "ready" else "disabled",
+            "authentication": "configured" if auth is not None else "unavailable",
         },
     )
 

@@ -69,3 +69,7 @@ The [database design context](../DATABASE_DESIGN_CONTEXT.md) records pre-databas
 | Milestone 7 | Confirm the target MII profile and version, exchange workflow, and deployment ownership. |
 
 The specification has no direct contradiction. Two areas need explicit rules. Administrative corrections must respect the integrity of signed content, including any identifying fields included in a signed snapshot. Deletion requests must be reconciled with retention of signed versions and audit events before any permanent removal is implemented.
+
+## Phase 9.1 authentication and user identity
+
+The Keycloak-backed identity and session integration is implemented for local synthetic development. Disposable end-to-end verification with Keycloak, TOTP, Edge and PostgreSQL passed. The owner's regular local realm and two accounts require separate provisioning. See [identity setup and acceptance](authentication.md). Phase 9.2 resource authorization and Phase 9.3 account administration remain separate.

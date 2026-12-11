@@ -525,6 +525,8 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   background: color-mix(in srgb, var(--specimen-accent) 32%, var(--white)); color: var(--navy);
 }
 .specimen-details { margin-bottom: var(--space-4); }
+.account-bar { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap;
+  gap: var(--space-2); padding: var(--space-1) var(--space-card); background: var(--tint); color: var(--navy); }
 @media (max-width: 720px) {
   .editor-metadata { grid-template-columns: minmax(0, 1fr); }
   .specimen-workspace .specimen-row { flex-basis: min(100%, 16rem); }

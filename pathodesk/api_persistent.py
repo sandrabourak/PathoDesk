@@ -1,7 +1,5 @@
 """Local synthetic-only transport for PostgreSQL clinical operations."""
 
-import os
-from ipaddress import ip_address
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patients as patients, db_models as db
+from .authentication import Principal, authenticated
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
     CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
@@ -25,9 +24,6 @@ from .db_integrity import current_issued_version
 from .drafts import CalendarDate
 from .issuing_authorities import require_configured_authorities
 from .models import RecordModel
-
-
-DEV_ACTOR = "pathodesk-step11-development"
 
 
 class PersistentRoute(APIRoute):
@@ -46,29 +42,13 @@ class PersistentRoute(APIRoute):
         return route
 
 
-def development_actor(request: Request, session: Annotated[Session, Depends(get_database_session)]) -> UUID:
-    try:
-        local = request.client is not None and ip_address(request.client.host).is_loopback
-    except ValueError:
-        local = False
-    configured = os.environ.get("PATHODESK_PERSISTENT_DEV_ACTOR_ID")
-    if not local or not configured:
-        raise ClinicalError(403, "persistent_development_access_disabled")
-    try:
-        actor_id = UUID(configured)
-    except ValueError:
-        raise ClinicalError(503, "persistent_development_actor_unavailable") from None
-    get_database_runtime(request).verify_ready()
-    with session.begin():
-        actor = session.get(db.User, actor_id)
-        if actor is None or not actor.is_active or actor.username != DEV_ACTOR:
-            raise ClinicalError(503, "persistent_development_actor_unavailable")
-    return actor_id
+def actor_id(principal: Annotated[Principal, Depends(authenticated)]) -> UUID:
+    return principal.id
 
 
-router = APIRouter(prefix="/api/persistent", route_class=PersistentRoute, dependencies=[Depends(development_actor)])
+router = APIRouter(prefix="/api/persistent", route_class=PersistentRoute, dependencies=[Depends(authenticated)])
 Database = Annotated[Session, Depends(get_database_session)]
-Actor = Annotated[UUID, Depends(development_actor)]
+Actor = Annotated[UUID, Depends(actor_id)]
 
 
 def laboratory(request):

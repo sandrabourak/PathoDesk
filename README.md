@@ -25,7 +25,7 @@ The standard local catalog contains 52 clinically unvalidated G085 templates. Th
 
 Use Python 3.11 or newer. The graphical editor also needs Node.js 20.19+ or 22.12+ and npm. See the [graphical editor guide](docs/gui.md) for the local server commands and browser tests. From the project root in PowerShell, set up Python and run the demos and Python suite.
 
-For everyday use, follow the [Windows startup guide](docs/gui.md#everyday-postgresql-startup). It contains the single command to start both servers with PostgreSQL, the hidden password prompt and the separate demonstration procedure. The [schema foundation](docs/database-schema.md) documents database dependencies and test configuration.
+For everyday use, follow the [Windows startup guide](docs/gui.md#everyday-postgresql-startup). It covers starting both servers, the hidden local credential prompts and the separate demonstration procedure. First-time setup requires a [local Keycloak realm and provisioned account](docs/authentication.md). The [schema foundation](docs/database-schema.md) documents database dependencies and test configuration.
 
 ```powershell
 python -m venv .venv

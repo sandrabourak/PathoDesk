@@ -1,0 +1,40 @@
+﻿"""Explicit synthetic identity fixtures for application regression tests only."""
+
+from contextlib import contextmanager
+import os
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi import Request
+
+from pathodesk.api import app, temporary_repository
+from pathodesk.authentication import Principal, authenticated
+from pathodesk.patients import PatientSession
+
+TEST_AUTH = {
+    "PATHODESK_OIDC_ISSUER": "http://127.0.0.1:8080/realms/disposable-fixture",
+    "PATHODESK_WEB_ORIGIN": "http://127.0.0.1:15173",
+    "PATHODESK_OIDC_CLIENT_ID": "disposable-fixture",
+    "PATHODESK_OIDC_CLIENT_SECRET": "synthetic-fixture-only",
+}
+
+
+@contextmanager
+def authenticated_fixture(actor=UUID(int=1), repository=None):
+    repository = repository if repository is not None else PatientSession()
+
+    def principal(request: Request):
+        request.state.csrf = "fixture"
+        return Principal(actor, "Synthetic fixture", ("Pathologist",))
+
+    overrides = {authenticated: principal, temporary_repository: lambda: repository}
+    with patch.dict(app.dependency_overrides, overrides), patch.dict(os.environ, TEST_AUTH):
+        yield app
+
+
+def browser_app():
+    global fixture
+    fixture = authenticated_fixture()
+    fixture.__enter__()
+    # This factory lives in tests and is never imported by the normal launcher.
+    return app

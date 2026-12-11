@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from psycopg import errors
 from sqlalchemy.exc import DBAPIError, TimeoutError
 
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app
 from pathodesk.api_database import database_error, database_lifespan, get_database_session
 from pathodesk.db_config import DatabaseConfigurationError, RuntimeDatabaseSettings
@@ -71,9 +72,9 @@ with patch('sqlalchemy.create_engine', side_effect=AssertionError('unexpected en
                     "database": expected,
                     "database_connectivity": "not_checked",
                     "clinical_storage": "temporary_session",
-                    "persistent_api_storage": "disabled",
+                    "persistent_api_storage": "disabled", "authentication": "unavailable",
                 })
-                self.assertEqual(client.get("/api/specimen-names").status_code, 200)
+                self.assertEqual(client.get("/api/specimen-names").status_code, 503)
 
     def test_dependency_can_be_overridden_without_falling_back(self):
         test_app = FastAPI(lifespan=database_lifespan)
@@ -98,16 +99,16 @@ with patch('sqlalchemy.create_engine', side_effect=AssertionError('unexpected en
             self.assertEqual((response.status_code, response.json()), (503, {
                 "database": "unavailable", "database_connectivity": "unconfirmed",
                 "clinical_storage": "temporary_session",
-                "persistent_api_storage": "disabled",
+                "persistent_api_storage": "disabled", "authentication": "unavailable",
             }))
             self.assertEqual(client.get("/api/health/ready").json(), {
                 "database": "ready", "database_connectivity": "connected",
                 "clinical_storage": "temporary_session",
-                "persistent_api_storage": "disabled",
+                "persistent_api_storage": "disabled", "authentication": "unavailable",
             })
 
     def test_persistent_endpoint_does_not_fall_back_to_the_session_api(self):
-        with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "0"}), TestClient(
+        with authenticated_fixture(), patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "0"}), TestClient(
             app, client=("127.0.0.1", 50000),
         ) as client:
             response = client.get("/api/persistent/patients")

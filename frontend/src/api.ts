@@ -4,15 +4,26 @@ export class ApiError extends Error {
   }
 }
 
+let browserIdentity: { id: string; csrf: string } | undefined;
+export function setBrowserIdentity(identity?: { id: string; csrf: string }) {
+  browserIdentity = identity;
+}
+
 export async function api<T>(path: string, options?: RequestInit, validateResponse?: (response: Response) => void): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, options);
+    const headers = new Headers(options?.headers);
+    if (browserIdentity) {
+      headers.set("X-PathoDesk-User", browserIdentity.id);
+      if (options?.method && options.method !== "GET") headers.set("X-PathoDesk-CSRF", browserIdentity.csrf);
+    }
+    response = await fetch(`/api${path}`, { ...options, headers, cache: "no-store" });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new Error("Could not reach the local PathoDesk API. Check that the backend is running.");
   }
   const data = await response.json().catch(() => null);
+  if (response.status === 401) window.dispatchEvent(new Event("pathodesk:session-required"));
   if (response.status === 204) return undefined as T;
   if (!response.ok || data === null) {
     if (typeof data?.detail === "string") throw new ApiError(data.detail, response.status, data.detail);

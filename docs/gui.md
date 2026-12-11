@@ -12,15 +12,9 @@ python -m venv .venv
 npm.cmd --prefix frontend ci
 ```
 
-In the original workspace the launcher uses the existing interpreter at `.local-python\tools\python.exe` when available. The dedicated database `pathodesk`, application schema `pathodesk`, restricted login `pathodesk_app` and approved synthetic development actor must already exist. A new workstation needs one-time [database provisioning](database-runtime.md#provision-the-local-development-database). The daily launcher applies no migrations and creates no database objects.
+In the original workspace the launcher uses the existing interpreter at `.local-python\tools\python.exe` when available. The dedicated database `pathodesk`, application schema `pathodesk`, restricted login `pathodesk_app` must already exist. A new workstation needs one-time [database provisioning](database-runtime.md#provision-the-local-development-database). The daily launcher applies no migrations and creates no database objects.
 
-If the launcher reports a missing development actor, connect to the **`pathodesk` development database as `pathodesk_migrator`** in pgAdmin and run this one-time setup. It adds the approved actor if missing and leaves any existing actor record intact. If an existing actor is inactive, resolve that separately before launch.
-
-```sql
-INSERT INTO pathodesk.users (id, username, first_name, last_name, is_active)
-VALUES (gen_random_uuid(), 'pathodesk-step11-development', 'Synthetic', 'Development', true)
-ON CONFLICT (username) DO NOTHING;
-```
+Configure the [local Keycloak realm, identity migration and two synthetic accounts](authentication.md) before the first launch. Keep the realm running while using PathoDesk.
 
 For saved forms to reopen against exact definitions, archive the authorized local template catalog once. From the project root, run the following in a separate PowerShell terminal. Use `.\.local-python\tools\python.exe` in place of the virtual-environment interpreter if that is the Python environment you installed.
 
@@ -42,16 +36,18 @@ The archive command preserves existing definitions and rejects different content
 ## Everyday PostgreSQL startup
 
 1. Open PowerShell in the PathoDesk project root. Close any old PathoDesk backend and Vite terminals using ports 8000 and 5173.
-2. Run the launcher.
+2. Set the non-secret issuer and client ID for your local realm, then run the launcher. Use the same values configured in Keycloak.
 
    ```powershell
+   $env:PATHODESK_OIDC_ISSUER = 'http://127.0.0.1:8080/realms/pathodesk'
+   $env:PATHODESK_OIDC_CLIENT_ID = 'pathodesk-web'
    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Start-PathoDesk.ps1
    ```
 
-3. Enter the **`pathodesk_app` password** at the hidden prompt. Keep the launcher terminal open. The browser opens at `http://127.0.0.1:5173/`. Wait for **PostgreSQL storage** before registering records or opening a draft.
+3. Enter the Keycloak application client secret and the PostgreSQL `pathodesk_app` password at their hidden prompts. Keep the launcher open. In the browser at `http://127.0.0.1:5173/`, sign in to Keycloak with your everyday Pathologist account and complete TOTP. Wait for **PostgreSQL storage** before working with records.
 4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished.
 
-The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, finds the existing active synthetic actor, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. You do not need to set environment variables or enter an administrator password for everyday use.
+The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, verifies realm discovery and checks for an active mapped synthetic account, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. Everyday use requires no database or Keycloak administrator password.
 
 After updating the checkout, save any open edits, stop the launcher, and start it again. Vite can refresh the browser code while the running Python backend still serves the previous API.
 
@@ -63,7 +59,7 @@ If you already maintain a libpq password file protected by your Windows user acc
 | --- | --- |
 | Port 8000 or 5173 is occupied | Stop the old PathoDesk terminals you own. To run alongside them, pass a distinct pair such as `-ApiPort 18442 -WebPort 15442` and open the URL printed by the launcher. |
 | PostgreSQL service or listener check fails | Start the PostgreSQL Windows service from Services if stopped. Keep port 5432 bound only to loopback. |
-| PostgreSQL preflight or synthetic actor check fails | Verify the application-role password and the existing development database setup. The launcher leaves the database unchanged. |
+| Preflight or synthetic identity check fails | Verify Keycloak discovery, the mapped active user and role, the applied identity migration and the application-role password. The launcher leaves the database unchanged. |
 | The browser reports persistent storage unavailable | Use the launcher, open the exact URL it prints, and click **Retry connection**. Normal startup stays blocked until PostgreSQL is ready. |
 | The running backend did not confirm the laboratory filter | Save open edits, stop the launcher serving that browser tab, and restart it from the updated checkout. |
 | A local server fails to start | Read the matching backend or frontend error log under the ignored `local-data/` directory. |
@@ -156,7 +152,7 @@ Records entered under a **Temporary session** banner cannot be recovered from Po
 
 ## Temporary session for demonstrations
 
-Temporary mode requires explicit selection and remains separate from PostgreSQL. Use a distinct port pair if the persistent launcher is already running.
+Temporary mode requires explicit selection. It uses PostgreSQL to verify identities and keeps clinical session data separate and in memory per user. Add the exact callback and logout URLs for the chosen port in Keycloak. Use a distinct port pair if the persistent launcher is already running.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Start-PathoDesk.ps1 -Temporary -ApiPort 18001 -WebPort 15174
@@ -177,4 +173,4 @@ npm.cmd --prefix frontend run build
 
 Playwright normally uses its own ports 18000 and 15173. Temporary browser tests explicitly select temporary mode. Live database tests require an isolated, disposable PostgreSQL schema. Keep those tests separate from the [persistent editor acceptance workflow](database-persistence.md#final-step-12-review).
 
-See the [persistent API reference](database-persistence.md#endpoints) for endpoint contracts. Interactive API documentation is available at `http://127.0.0.1:8000/docs` while the default backend runs.
+See the [persistent API reference](database-persistence.md#endpoints) for endpoint contracts.

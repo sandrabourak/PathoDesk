@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $processVariables = 'PGPASSWORD', 'PATHODESK_DATABASE_ENABLED', 'PATHODESK_DATABASE_URL',
-    'PATHODESK_DATABASE_SCHEMA', 'PATHODESK_LAB_TIMEZONE', 'PATHODESK_PERSISTENT_DEV_ACTOR_ID',
+    'PATHODESK_DATABASE_SCHEMA', 'PATHODESK_LAB_TIMEZONE', 'PATHODESK_WEB_ORIGIN', 'PATHODESK_OIDC_CLIENT_SECRET',
     'PATHODESK_API_PORT', 'PATHODESK_WEB_PORT'
 $original = @{}
 foreach ($key in $processVariables) { $original[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
@@ -46,47 +46,51 @@ Push-Location $root
 try {
     $env:PATHODESK_API_PORT = [string]$ApiPort
     $env:PATHODESK_WEB_PORT = [string]$WebPort
-    Remove-Item Env:PGPASSWORD, Env:PATHODESK_PERSISTENT_DEV_ACTOR_ID -ErrorAction SilentlyContinue
-    if ($Temporary) {
-        $env:PATHODESK_DATABASE_ENABLED = '0'
-    } else {
-        $loopback = @($listeners | Where-Object Port -eq 5432 | ForEach-Object { $_.Address.ToString() })
-        $services = @(Get-Service 'postgresql*' -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
-        if (!$services.Count -or '127.0.0.1' -notin $loopback -or
-            ($loopback | Where-Object { $_ -notin @('127.0.0.1', '::1') })) {
-            throw 'Start the PostgreSQL Windows service and check that port 5432 listens only on loopback.'
-        }
-        $env:PATHODESK_DATABASE_ENABLED = '1'
-        $env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_app@127.0.0.1:5432/pathodesk'
-        $env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
-        $env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
-        if (!$UsePasswordFile) {
-            $secret = Read-Host 'Password for the local PostgreSQL pathodesk_app role' -AsSecureString
-            try { $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $secret).GetNetworkCredential().Password }
-            finally { $secret.Dispose() }
-        }
-        $preflight = & $python -m pathodesk.local_startup
-        if ($LASTEXITCODE -ne 0) {
-            if ($preflight) { throw "Persistent storage was not started. $preflight" }
-            throw 'Persistent storage was not started. Check the Python environment and application database configuration.'
-        }
-        $current = $preflight | ConvertFrom-Json
-        $env:PATHODESK_PERSISTENT_DEV_ACTOR_ID = [string]([guid]$current.actor)
-        Write-Host "Existing PostgreSQL records: $($current.patients) patients, $($current.cases) cases, $($current.specimens) specimens, $($current.drafts) drafts."
+    Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    $env:PATHODESK_WEB_ORIGIN = "http://127.0.0.1:$WebPort"
+    if (!$env:PATHODESK_OIDC_ISSUER -or !$env:PATHODESK_OIDC_CLIENT_ID) {
+        throw 'Configure the local Keycloak issuer and client ID using docs/gui.md.'
     }
+    $issuerUri = [uri]$env:PATHODESK_OIDC_ISSUER
+    if (!$issuerUri.IsAbsoluteUri -or $issuerUri.Host -notin @('127.0.0.1', 'localhost', '[::1]')) {
+        throw 'Use an exact loopback Keycloak issuer in the local development launcher.'
+    }
+    if (!$env:PATHODESK_OIDC_CLIENT_SECRET) {
+        $secret = Read-Host 'Local Keycloak PathoDesk client secret' -AsSecureString
+        try { $env:PATHODESK_OIDC_CLIENT_SECRET = [pscredential]::new('oidc', $secret).GetNetworkCredential().Password }
+        finally { $secret.Dispose() }
+    }
+    $loopback = @($listeners | Where-Object Port -eq 5432 | ForEach-Object { $_.Address.ToString() })
+    $services = @(Get-Service 'postgresql*' -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
+    if (!$services.Count -or '127.0.0.1' -notin $loopback -or
+        ($loopback | Where-Object { $_ -notin @('127.0.0.1', '::1') })) {
+        throw 'Start the PostgreSQL Windows service and check that port 5432 listens only on loopback.'
+    }
+    $env:PATHODESK_DATABASE_ENABLED = '1'
+    $env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_app@127.0.0.1:5432/pathodesk'
+    $env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
+    $env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
+    if (!$UsePasswordFile) {
+        $secret = Read-Host 'Password for the local PostgreSQL pathodesk_app role' -AsSecureString
+        try { $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $secret).GetNetworkCredential().Password }
+        finally { $secret.Dispose() }
+    }
+    $preflight = & $python -m pathodesk.local_startup
+    if ($LASTEXITCODE -ne 0) {
+        if ($preflight) { throw "Persistent storage was not started. $preflight" }
+        throw 'Persistent storage was not started. Check the Python environment and application database configuration.'
+    }
+    $current = $preflight | ConvertFrom-Json
+    Write-Host "Existing PostgreSQL records: $($current.patients) patients, $($current.cases) cases, $($current.specimens) specimens, $($current.drafts) drafts."
     $backend = Start-Process -FilePath $python -ArgumentList "-m uvicorn pathodesk.api:app --no-access-log --host 127.0.0.1 --port $ApiPort" `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "backend-$ApiPort.log") `
         -RedirectStandardError (Join-Path $logs "backend-$ApiPort-error.log")
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     $api = "http://127.0.0.1:$ApiPort"
-    if ($Temporary) {
-        $null = Wait-LocalServer $backend "$api/api/health/live" 'Temporary backend'
-    } else {
-        $health = Wait-LocalServer $backend "$api/api/health/ready" 'Persistent backend'
-        if ($health.database -ne 'ready' -or $health.persistent_api_storage -ne 'postgresql') {
-            throw 'The backend did not confirm PostgreSQL persistence.'
-        }
-        $null = Invoke-RestMethod "$api/api/persistent/organizations?limit=1" -TimeoutSec 5
+    Remove-Item Env:PATHODESK_OIDC_CLIENT_SECRET -ErrorAction SilentlyContinue
+    $health = Wait-LocalServer $backend "$api/api/health/ready" 'Backend'
+    if ($health.database -ne 'ready' -or $health.persistent_api_storage -ne 'postgresql') {
+        throw 'The backend did not confirm PostgreSQL and authentication readiness.'
     }
     $frontend = Start-Process -FilePath $node -ArgumentList ('"{0}" --bypass-lock' -f $vite) -WorkingDirectory (Join-Path $root 'frontend') `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "frontend-$WebPort.log") `

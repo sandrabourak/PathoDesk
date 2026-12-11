@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app
 from pathodesk.patients import PatientSession
 
@@ -19,9 +20,7 @@ class PatientWorkflowTests(IsolatedAsyncioTestCase):
         authorities.start()
         self.addCleanup(authorities.stop)
         self.session = PatientSession()
-        patcher = patch("pathodesk.api.session", self.session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(authenticated_fixture(repository=self.session))
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
 

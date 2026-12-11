@@ -1,6 +1,6 @@
 # PathoDesk database migrations
 
-Alembic revision **`0001_initial`** installs the approved [22-table PostgreSQL schema](database-schema.md), plus its separate `alembic_version` infrastructure table. It also installs the [integrity functions and triggers](database-integrity.md). Revision **`0002_lab_identifier_sequence`** adds the approved laboratory patient sequence without editing the initial migration. Migration execution is an explicit administrative operation. The editor and FastAPI session repository continue to use their existing storage.
+Alembic revision **`0001_initial`** installs the approved [22-table PostgreSQL schema](database-schema.md), plus its separate `alembic_version` infrastructure table. It also installs the [integrity functions and triggers](database-integrity.md). Revision **`0002_lab_identifier_sequence`** adds the approved laboratory patient sequence without editing the initial migration. Revision **`0003_user_identity`** adds the optional unique issuer/subject pair and an explicit synthetic-access marker, disabled by default. It leaves existing attribution and clinical records intact. Migration execution is an explicit administrative operation. See the [local identity setup](authentication.md) for user provisioning.
 
 See the [local database runtime guide](database-runtime.md) for PowerShell initialization, separate login configuration and FastAPI readiness verification.
 

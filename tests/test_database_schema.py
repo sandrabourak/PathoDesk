@@ -21,8 +21,9 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, configure_mappers
 from sqlalchemy.schema import CreateIndex, CreateTable, DropSchema
 
+from auth_fixture import TEST_AUTH, authenticated_fixture
+
 from pathodesk.api import app
-from pathodesk.api_persistent import DEV_ACTOR
 from pathodesk import clinical_cases, clinical_drafts, clinical_patients
 from pathodesk.clinical_archive import archive_templates
 from pathodesk.clinical_commands import RegisterCase, RegisterPersistentPatient, SavePersistentDraft
@@ -36,6 +37,7 @@ from pathodesk.db_runtime import DatabaseFailure, DatabaseProblem, DatabaseRunti
 from pathodesk.drafts import DraftSpecimen, ReportDraft
 from pathodesk.numbering import format_accession, format_lab_identifier, valid_lab_identifier
 from pathodesk.patients import LAB_SYSTEM
+from pathodesk.synthetic_dataset import DATASET_ACTOR_USERNAME
 from pathodesk.templates import Template
 
 
@@ -140,7 +142,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0002_lab_identifier_sequence")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0003_user_identity")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -401,6 +403,7 @@ class PostgreSQLSchemaTests(TestCase):
                     "database": "ready", "database_connectivity": "connected",
                     "clinical_storage": "temporary_session",
                     "persistent_api_storage": "disabled",
+                    "authentication": "unavailable",
                 })
                 active = client.app.state.database
                 pool = active.engine.pool
@@ -423,6 +426,7 @@ class PostgreSQLSchemaTests(TestCase):
                     "database": "not_ready", "database_connectivity": "connected",
                     "clinical_storage": "temporary_session",
                     "persistent_api_storage": "disabled",
+                    "authentication": "unavailable",
                 }))
 
     def test_runtime_readiness_rejects_privilege_and_trigger_drift_without_writes(self):
@@ -446,7 +450,7 @@ class PostgreSQLSchemaTests(TestCase):
                     WHERE tgrelid = 'audit_events'::regclass AND tgname = 'pathodesk_retain_rows'
                 """))
             settings = RuntimeDatabaseSettings(application_url, schema, ZoneInfo("Europe/Berlin"))
-            with patch.dict(os.environ, {"PATHODESK_DATABASE_ENABLED": "1"}), patch(
+            with patch.dict(os.environ, {**TEST_AUTH, "PATHODESK_DATABASE_ENABLED": "1"}), patch(
                 "pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings,
             ), TestClient(app) as client:
                 self.assertEqual(client.get("/api/health/live").status_code, 200)
@@ -454,7 +458,8 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual((original_ready.status_code, original_ready.json()), (200, {
                     "database": "ready", "database_connectivity": "connected",
                     "clinical_storage": "temporary_session",
-                    "persistent_api_storage": "disabled",
+                    "persistent_api_storage": "postgresql",
+                    "authentication": "configured",
                 }))
                 changes = (
                     ("REVOKE INSERT ON audit_events FROM", "GRANT INSERT ON audit_events TO"),
@@ -486,6 +491,7 @@ class PostgreSQLSchemaTests(TestCase):
                                 "database": "not_ready", "database_connectivity": "connected",
                                 "clinical_storage": "temporary_session",
                                 "persistent_api_storage": "disabled",
+                                "authentication": "configured",
                             }))
                         finally:
                             with owner_transaction() as connection:
@@ -508,18 +514,18 @@ class PostgreSQLSchemaTests(TestCase):
                 schema = connection.scalar(text("SELECT current_schema()"))
                 grant_database_access(connection, schema=schema, application_role=app_url.username)
                 connection.execute(insert(Base.metadata.tables["users"]).values(
-                    id=actor, username=DEV_ACTOR, first_name="Synthetic", last_name="Development", is_active=True,
+                    id=actor, username=DATASET_ACTOR_USERNAME, first_name="Synthetic", last_name="Development", is_active=True,
                 ))
             settings = RuntimeDatabaseSettings(app_url, schema, ZoneInfo("Europe/Berlin"))
             with patch.dict(os.environ, {
-                "PATHODESK_DATABASE_ENABLED": "1", "PATHODESK_PERSISTENT_DEV_ACTOR_ID": str(actor),
+                "PATHODESK_DATABASE_ENABLED": "1",
                 "PATHODESK_ISSUING_AUTHORITIES": json.dumps([
                     {"system": "urn:one", "name": "Synthetic Hospital MRN"},
                     {"system": "urn:two", "name": "Synthetic Hospital EHR"},
                     {"system": "urn:race", "name": "Synthetic Concurrent System"},
                     {"system": "urn:synthetic:browser", "name": "Synthetic Browser Hospital"},
                 ]),
-            }), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
+            }), authenticated_fixture(actor), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
     @skipUnless(os.environ.get("PATHODESK_PG_BIN"), "Set PATHODESK_PG_BIN to run native PostgreSQL backup recovery")
@@ -774,7 +780,7 @@ class PostgreSQLSchemaTests(TestCase):
                 environment = {key: value for key, value in os.environ.items()
                                if key not in {"PGPASSWORD", "PATHODESK_TEST_RUNTIME_PASSWORD",
                                               "PATHODESK_TEST_DATABASE_URL", "PATHODESK_DATABASE_URL",
-                                              "PATHODESK_PERSISTENT_DEV_ACTOR_ID"}}
+                                              "PATHODESK_OIDC_CLIENT_SECRET"}}
                 environment["PATHODESK_PLAYWRIGHT_DISPOSABLE_API"] = f"http://127.0.0.1:{port}"
                 with socket.socket() as frontend_port:
                     frontend_port.bind(("127.0.0.1", 0))
@@ -797,6 +803,43 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(len(cases), 1)
                 draft = restarted.get(f"/api/persistent/reports/{cases[0]['report_id']}/draft").json()["draft"]
                 self.assertEqual(draft["sections"]["comments"], "Synthetic restart verification 🧪.")
+
+    def test_verified_identity_owns_persistent_editing_lease(self):
+        from time import time
+        from pathodesk.authentication import COOKIE, Principal, Session, authenticated
+
+        with self.persistent_environment() as (owner, actor), TestClient(app) as client:
+            start = client.post("/api/persistent/patients", json={
+                "first_name": "Identity", "last_name": "Synthetic", "birth_date": "2000-01-01",
+            })
+            self.assertEqual(start.status_code, 201, start.text)
+            case = client.post(f"/api/persistent/patients/{start.json()['id']}/cases",
+                               json={"date_received": "2025-01-02"})
+            self.assertEqual(case.status_code, 201, case.text)
+            path = f"/api/persistent/reports/{case.json()['report_id']}/lease"
+            users, roles, memberships = (Base.metadata.tables[name] for name in ("users", "roles", "user_roles"))
+            role = uuid4()
+            with owner() as connection:
+                connection.execute(update(users).where(users.c.id == actor).values(
+                    oidc_issuer=TEST_AUTH["PATHODESK_OIDC_ISSUER"], oidc_subject="synthetic-subject",
+                    synthetic_access=True,
+                ))
+                connection.execute(insert(roles).values(id=role, name="Pathologist", is_active=True))
+                connection.execute(insert(memberships).values(user_id=actor, role_id=role))
+            auth = app.state.authentication
+            auth.sessions["synthetic-session"] = Session(Principal(actor, "Synthetic User", ("Pathologist",)),
+                "synthetic-subject", "synthetic-provider-token", "synthetic-csrf", time() + 60, time() + 60)
+            headers = {"cookie": f"{COOKIE}=synthetic-session", "origin": auth.settings.origin,
+                       "x-pathodesk-csrf": "synthetic-csrf"}
+            with patch.dict(app.dependency_overrides), patch.object(auth, "active", return_value=True):
+                del app.dependency_overrides[authenticated]
+                response = client.post(path, headers=headers)
+                self.assertEqual(response.status_code, 201, response.text)
+                with owner() as connection:
+                    locks = Base.metadata.tables["editing_locks"]
+                    self.assertEqual(connection.scalar(select(locks.c.user_id)), actor)
+                    connection.execute(update(users).where(users.c.id == actor).values(is_active=False))
+                self.assertEqual(client.get("/api/auth/session", headers=headers).status_code, 401)
 
     def test_persistent_registration_revision_and_case_numbering(self):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:

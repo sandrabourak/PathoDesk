@@ -31,7 +31,7 @@ try {
 }
 ```
 
-For ordinary startup, use the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It configures the restricted login, schema, timezone and active development actor, checks readiness, and starts both servers. Keep the migration-owner session separate from everyday use.
+For ordinary startup, use the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It configures the restricted login, schema and timezone, and verifies the local Keycloak realm and mapped users, checks readiness, and starts both servers. Keep the migration-owner session separate from everyday use.
 
 ## Engine, sessions and transactions
 
@@ -53,7 +53,7 @@ Restart the backend after changes to database grants, credentials or runtime con
 
 ## Readiness and error handling
 
-`GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 for `ready`. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`. The original clinical routes still report `clinical_storage: temporary_session`. The separate `persistent_api_storage` field reports the Step 11 actor configuration as `postgresql` or `disabled`. The persistent routes validate readiness and actor access independently. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.
+`GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 when PostgreSQL is ready and the authentication settings are configured. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`. The original clinical routes still report `clinical_storage: temporary_session`. The separate `persistent_api_storage` field reports whether the persistent API is configured as `postgresql` or `disabled`. `authentication: configured` reports local configuration, while the launcher separately checks provider discovery. Each request independently verifies the current provider session and mapped PathoDesk user. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.
 
 Readiness performs catalog inspection in a read-only transaction. It compares all required effective table and column privileges with the same policy used to provision grants. It rejects unexpected privileges such as schema creation, unauthorized deletion, historical modification, truncation, trigger administration, grant options and migration tracking access. It checks every required integrity trigger for its table, target function, event, execution level, deferral and enabled state in normal application sessions. No extra grants are required.
 

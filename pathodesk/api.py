@@ -2,16 +2,17 @@
 
 import re
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .__main__ import build_example_report
 from .api_database import database_error, database_lifespan, database_readiness
+from .authentication import authenticated, configured, router as authentication_router
 from .api_persistent import Database, router as persistent_router
 from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
@@ -29,11 +30,27 @@ from .templates import OutputMode, SpecimenName, Template, TemplateSection, gene
 DECIMAL_INPUT = re.compile(r"[+-]?(?:[0-9]{1,32}(?:\.[0-9]{0,32})?|\.[0-9]{1,32})")
 
 
-app = FastAPI(title="PathoDesk local API", lifespan=database_lifespan)
+app = FastAPI(title="PathoDesk local API", lifespan=database_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+clinical = APIRouter(dependencies=[Depends(authenticated)])
 app.add_exception_handler(DatabaseFailure, database_error)
 app.add_api_route("/api/health/ready", database_readiness, methods=["GET"])
 library = load_templates()
-session = PatientSession()
+
+
+@app.middleware("http")
+async def protect_api_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def temporary_repository(request: Request, principal=Depends(authenticated)) -> PatientSession:
+    return configured(request).repository(principal)
+
+
+Temporary = Annotated[PatientSession, Depends(temporary_repository)]
 
 
 @app.get("/api/health/live")
@@ -61,7 +78,7 @@ def clinical_error(_: Request, error: ClinicalError) -> JSONResponse:
     return JSONResponse(status_code=error.status, content=jsonable_encoder({"detail": error.detail}))
 
 
-app.add_api_route("/api/issuing-authorities", issuing_authorities, methods=["GET"],
+clinical.add_api_route("/api/issuing-authorities", issuing_authorities, methods=["GET"],
                   response_model=tuple[IssuingAuthority, ...])
 
 
@@ -75,7 +92,7 @@ def specimen_catalog(templates: dict[str, Template]) -> list[SpecimenName]:
     return [names[key] for key in sorted(names)]
 
 
-@app.get("/api/specimen-names")
+@clinical.get("/api/specimen-names")
 def list_specimen_names() -> list[SpecimenName]:
     return specimen_catalog(library)
 
@@ -150,7 +167,7 @@ def _render_template(template: Template, request: TemplateRequest) -> str:
         raise HTTPException(422, f"{label}: {detail}" if label and separator else message) from exc
 
 
-@app.get("/api/templates")
+@clinical.get("/api/templates")
 def list_templates(
     section: str | None = None,
     template_specimen_name: str | None = Query(default=None, min_length=1),
@@ -168,71 +185,71 @@ def list_templates(
     ]
 
 
-@app.get("/api/templates/{template_id}")
+@clinical.get("/api/templates/{template_id}")
 def template_definition(template_id: str) -> Template:
     return _template(template_id)
 
 
-@app.post("/api/templates/{template_id}/validate")
+@clinical.post("/api/templates/{template_id}/validate")
 def validate_template(template_id: str, request: TemplateRequest) -> dict[str, bool]:
     _generated_text(template_id, request)
     return {"valid": True}
 
 
-@app.post("/api/templates/{template_id}/generate")
+@clinical.post("/api/templates/{template_id}/generate")
 def generate_template(template_id: str, request: TemplateRequest) -> dict[str, str]:
     return {"text": _generated_text(template_id, request)}
 
 
-@app.post("/api/reports/drafts", status_code=201)
-def create_draft(request: CreateReport) -> StoredReport:
+@clinical.post("/api/reports/drafts", status_code=201)
+def create_draft(request: CreateReport, session: Temporary) -> StoredReport:
     return session.create_report(request)
 
 
-@app.post("/api/patients", status_code=201)
-def register_patient(request: RegisterPatient) -> RegisteredPatient:
+@clinical.post("/api/patients", status_code=201)
+def register_patient(request: RegisterPatient, session: Temporary) -> RegisteredPatient:
     require_configured_authorities(request.external_identifiers)
     return session.register(request)
 
 
-@app.get("/api/patients")
-def search_patients(q: str = "") -> list[PatientSummary]:
+@clinical.get("/api/patients")
+def search_patients(session: Temporary, q: str = "") -> list[PatientSummary]:
     return session.search(q)
 
 
-@app.get("/api/patients/{patient_id}")
-def get_patient(patient_id: UUID) -> RegisteredPatient:
+@clinical.get("/api/patients/{patient_id}")
+def get_patient(patient_id: UUID, session: Temporary) -> RegisteredPatient:
     return session.patient(patient_id)
 
 
-@app.put("/api/patients/{patient_id}")
-def update_patient(patient_id: UUID, request: UpdatePatient) -> RegisteredPatient:
+@clinical.put("/api/patients/{patient_id}")
+def update_patient(patient_id: UUID, request: UpdatePatient, session: Temporary) -> RegisteredPatient:
     current = session.patient(patient_id).external_identifiers
     require_configured_authorities(tuple(item for item in request.external_identifiers if item not in current))
     return session.update_patient(patient_id, request)
 
 
-@app.get("/api/patients/{patient_id}/reports")
-def patient_reports(patient_id: UUID) -> list[ReportSummary]:
+@clinical.get("/api/patients/{patient_id}/reports")
+def patient_reports(patient_id: UUID, session: Temporary) -> list[ReportSummary]:
     return session.reports(patient_id)
 
 
-@app.get("/api/reports/drafts/{report_id}")
-def get_draft(report_id: UUID) -> StoredReport:
+@clinical.get("/api/reports/drafts/{report_id}")
+def get_draft(report_id: UUID, session: Temporary) -> StoredReport:
     return session.report(report_id)
 
 
-@app.put("/api/reports/drafts/{report_id}")
-def save_draft(report_id: UUID, request: SaveReport) -> StoredReport:
+@clinical.put("/api/reports/drafts/{report_id}")
+def save_draft(report_id: UUID, request: SaveReport, session: Temporary) -> StoredReport:
     return session.save_report(report_id, request)
 
 
-@app.post("/api/reports/drafts/validate")
+@clinical.post("/api/reports/drafts/validate")
 def validate_draft(draft: ReportDraft) -> ReportDraft:
     return draft
 
 
-@app.get("/api/reports/example")
+@clinical.get("/api/reports/example")
 def example_report() -> PathologyReport:
     data = build_example_report().model_dump()
     catalog = {(entry.specimen_type, entry.anatomical_source): entry.name
@@ -245,8 +262,8 @@ def example_report() -> PathologyReport:
     return PathologyReport.model_validate(data)
 
 
-@app.post("/api/reports/example", status_code=201)
-def open_example() -> StoredReport:
+@clinical.post("/api/reports/example", status_code=201)
+def open_example(session: Temporary) -> StoredReport:
     report = example_report()
     patient = report.patient.model_dump(exclude={"cases"})
     case = report.case.model_dump(exclude={"specimens"})
@@ -270,7 +287,7 @@ class ValidatedReport(RecordModel):
     report: PathologyReport
 
 
-def canonical_report(report: PathologyReport) -> PathologyReport:
+def canonical_report(report: PathologyReport, session: PatientSession) -> PathologyReport:
     try:
         draft = session.report(report.id).draft
     except SessionMissing:
@@ -282,14 +299,14 @@ def canonical_report(report: PathologyReport) -> PathologyReport:
     return PathologyReport.model_validate({**report.model_dump(), "patient": patient})
 
 
-@app.post("/api/reports/validate")
-def validate_report(report: PathologyReport) -> ValidatedReport:
-    return ValidatedReport(report=canonical_report(report))
+@clinical.post("/api/reports/validate")
+def validate_report(report: PathologyReport, session: Temporary) -> ValidatedReport:
+    return ValidatedReport(report=canonical_report(report, session))
 
 
-@app.post("/api/reports/preview")
-def preview_report(report: PathologyReport) -> dict[str, str]:
-    return {"text": render_report(canonical_report(report))}
+@clinical.post("/api/reports/preview")
+def preview_report(report: PathologyReport, session: Temporary) -> dict[str, str]:
+    return {"text": render_report(canonical_report(report, session))}
 
 
 @persistent_router.post("/reports/{report_id}/draft/contributions/{contribution_id}/template/generate")
@@ -328,4 +345,6 @@ def validate_persistent_preview(report_id: UUID, report: PathologyReport, databa
     }))
 
 
+app.include_router(authentication_router)
+app.include_router(clinical)
 app.include_router(persistent_router)

@@ -6,7 +6,7 @@ The local synthetic-only API lives under `/api/persistent` and uses PostgreSQL. 
 
 For a new database, apply the current Alembic head and the approved grants using the migration owner as described in the [runtime guide](database-runtime.md). The [Windows setup guide](gui.md#one-time-setup) describes provisioning the synthetic actor in the dedicated development schema.
 
-Start both servers using the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It discovers the existing synthetic actor under the restricted login. The persistent routes require a loopback request and the active development actor. Clients never supply an actor UUID. This synthetic account does not represent an authenticated pathologist. Use synthetic data exclusively.
+Start both servers using the [Windows launcher procedure](gui.md#everyday-postgresql-startup). Persistent clinical routes require a verified Keycloak session and a mapped active synthetic user. The server derives attribution from the permanent PathoDesk UUID. See the [local identity setup](authentication.md). Use synthetic data exclusively.
 
 Run Uvicorn with `--no-access-log` when exercising the persistent routes. Search URLs can contain identifiers and demographic search terms.
 
@@ -16,7 +16,7 @@ For private template files whose local use is authorized, run `python -m pathode
 
 - [Transport](../pathodesk/api_persistent.py) validates strict request contracts, checks local development access and sanitizes errors. Repository functions in [clinical_repository.py](../pathodesk/clinical_repository.py) retrieve canonical rows and build wire projections. Clinical service modules coordinate validation, repositories, numbering and audit writes within one service-owned transaction.
 - Responses and issued identifiers are published after commit. Deferred database failures roll back the mutation and audit together. PostgreSQL uniqueness decides concurrent identifier collisions. The API returns structured conflict codes such as `identifier_already_registered`, `potential_duplicates`, `stale_patient_revision`, `stale_draft_revision`, `invalid_or_expired_lease` and `editing_lease_held`. Unsupported ownership and canonical edits have dedicated conflict codes. Schema and connection failures use the runtime's sanitized responses.
-- Each mutation records its responsible development actor and timestamps. Draft change rows retain the exact before and after envelopes and revisions. Audit rows record actions and resource identities without clinical payload dumps. Repository calls use the request session without making independent commits. Leases exist as committed rows, so no database transaction remains open while a report is being edited.
+- Each mutation records its responsible PathoDesk user and timestamps. Draft change rows retain the exact before and after envelopes and revisions. Audit rows record actions and resource identities without clinical payload dumps. Repository calls use the request session without making independent commits. Leases exist as committed rows, so no database transaction remains open while a report is being edited.
 
 ## Endpoints
 
@@ -33,7 +33,7 @@ All paths below are relative to `/api/persistent`. List routes are bounded. Date
 | `POST /patients/{id}/cases` | Require an existing patient and `date_received`. Accept requesting physician, service, organization and optional `external_accession`. Registers the case and creates its permanent report atomically. |
 | `GET /cases?accession=…`, `GET /cases/{id}`, `PUT /cases/{id}`, `GET /cases/{id}/report` | Find cases by partial or exact accession, read and correct permitted case metadata, and retrieve the associated report. The correction takes `expected_modified_at` and the editing context when required. |
 | `GET /cases/{id}/specimens`, `POST /cases/{id}/specimens`, `GET /specimens/{id}` | List, register and retrieve specimens. Registration accepts a specimen name, optional collection and preservation details, catalog context, an external identifier, and the editing context when required. |
-| `GET /specimens/{id}/chronology-exceptions` | Retrieve accepted prenatal reasons, the responsible development actor, operation and timestamp for one registered specimen. |
+| `GET /specimens/{id}/chronology-exceptions` | Retrieve accepted prenatal reasons, the responsible PathoDesk user, operation and timestamp for one registered specimen. |
 | `PUT /cases/{id}/specimens/{specimen_id}`, `PUT /cases/{id}/specimen-order` | Correct a specimen or reorder registered specimens. Require the current draft revision and lease. A populated specimen with a changed identity requires explicit confirmation. |
 | `GET /reports/{id}` | Read workflow status, working revision, latest completed version and current issued version independently. |
 | `GET /reports/{id}/versions`, `GET /reports/{id}/versions/{version_id}` | Read completed snapshots, including historical specimen findings and authorization/issuance evidence in the version detail. |

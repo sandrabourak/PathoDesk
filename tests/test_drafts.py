@@ -5,6 +5,7 @@ from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
 
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app
 
 
@@ -13,6 +14,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "report_draft.json"
 
 class ReportDraftTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(authenticated_fixture())
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
         self.complete = loads(FIXTURE.read_text(encoding="utf-8"))

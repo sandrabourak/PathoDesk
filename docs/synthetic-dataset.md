@@ -21,7 +21,7 @@ The dry run does not connect to a database. `--seed` selects repeatable demograp
 
 ## Provision organizations and populate the local development database
 
-Use the already provisioned loopback PostgreSQL database and synthetic development actor described in the [startup guide](gui.md). Run organization provisioning once as the migration owner. It adds missing fictional organizations and preserves existing matching organizations. The application role has read-only access to organizations.
+Use the already provisioned loopback PostgreSQL database and the existing offline fixture actor with username `pathodesk-step11-development`. That actor is used only by the synthetic dataset command. It does not need a Keycloak identity or web access. Run organization provisioning once as the migration owner. It adds missing fictional organizations and preserves existing matching organizations. The application role has read-only access to organizations.
 
 ```powershell
 $env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_migrator@127.0.0.1:5432/pathodesk'

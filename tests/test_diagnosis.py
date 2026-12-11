@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
 from pathodesk.__main__ import build_example_report
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app
 from pathodesk.drafts import ReportDraft
 from pathodesk.models import PathologyReport
@@ -72,7 +73,7 @@ class DiagnosisMigrationTests(unittest.TestCase):
 
 class DiagnosisDraftApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_saved_legacy_draft_reopens_with_one_authoritative_diagnosis(self):
-        with patch("pathodesk.api.session", PatientSession()):
+        with authenticated_fixture():
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 record = (await client.post("/api/reports/example")).json()
                 draft = record["draft"]

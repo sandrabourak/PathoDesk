@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
 
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app, library
 from pathodesk.templates import Template, load_templates
 
@@ -40,6 +41,7 @@ class PathoDeskApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(load_templates(root)[template.id], template)
 
     async def asyncSetUp(self):
+        self.enterContext(authenticated_fixture())
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
         self.gastric_context = {"specimen_type": "Endoscopic biopsy", "anatomical_source": "Gastric antrum"}

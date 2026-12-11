@@ -1,0 +1,35 @@
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("../fonts/AtkinsonHyperlegibleNext.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  --pf-v5-global--FontFamily--sans-serif: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --pf-v5-global--primary-color--100: #4c60a8;
+  --pf-v5-global--primary-color--200: #1b2d52;
+  --pf-v5-global--link--Color: #4c60a8;
+  --pf-v5-global--BackgroundColor--dark-100: #f3f5fa;
+}
+
+body, button, input, select {
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+}
+
+#kc-header-wrapper {
+  background: url("../img/logo-horizontal.svg") center / contain no-repeat;
+  min-block-size: 4rem;
+  inline-size: min(16rem, 80vw);
+  margin-inline: auto;
+  color: transparent;
+}
+
+#kc-page-title {
+  color: #1b2d52;
+}
+
+:focus-visible {
+  outline: 2px solid #4c60a8;
+  outline-offset: 3px;
+}
