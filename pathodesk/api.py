@@ -12,7 +12,7 @@ from pydantic import Field
 
 from .__main__ import build_example_report
 from .api_database import database_error, database_lifespan, database_readiness
-from .authentication import authenticated, configured, router as authentication_router
+from .authentication import authenticated, router as authentication_router
 from .api_persistent import Database, router as persistent_router
 from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
@@ -47,7 +47,10 @@ async def protect_api_responses(request: Request, call_next):
 
 
 def temporary_repository(request: Request, principal=Depends(authenticated)) -> PatientSession:
-    return configured(request).repository(principal)
+    workspace = getattr(request.app.state, "temporary", None)
+    if workspace is None:
+        raise HTTPException(503, "Start the dedicated temporary workspace to use temporary records.")
+    return workspace.repository(principal.id)
 
 
 Temporary = Annotated[PatientSession, Depends(temporary_repository)]
@@ -210,6 +213,11 @@ def create_draft(request: CreateReport, session: Temporary) -> StoredReport:
 def register_patient(request: RegisterPatient, session: Temporary) -> RegisteredPatient:
     require_configured_authorities(request.external_identifiers)
     return session.register(request)
+
+
+@clinical.get("/api/temporary/status")
+def temporary_status(session: Temporary) -> dict[str, bool]:
+    return {"available": True}
 
 
 @clinical.get("/api/patients")

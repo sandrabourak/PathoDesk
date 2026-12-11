@@ -1,5 +1,6 @@
 ﻿"""Explicit synthetic identity fixtures for application regression tests only."""
 
+from base64 import b64encode
 from contextlib import contextmanager
 import os
 from unittest.mock import patch
@@ -16,6 +17,7 @@ TEST_AUTH = {
     "PATHODESK_WEB_ORIGIN": "http://127.0.0.1:15173",
     "PATHODESK_OIDC_CLIENT_ID": "disposable-fixture",
     "PATHODESK_OIDC_CLIENT_SECRET": "synthetic-fixture-only",
+    "PATHODESK_SESSION_KEY": b64encode(bytes(32)).decode(),
 }
 
 

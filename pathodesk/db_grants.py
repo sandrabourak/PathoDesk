@@ -16,13 +16,16 @@ _UPDATE = ("patients", "cases", "specimens", "reports", "report_drafts", "editin
 _DELETE = ("report_drafts", "editing_locks")
 _READ_ONLY = ("organizations", "templates", "template_versions", "users", "roles", "permissions", "user_roles", "role_permissions")
 
+AUTH_TABLE = "browser_auth_state"
+
 APPLICATION_TABLE_GRANTS = {
-    "SELECT": (*_INSERT, *_READ_ONLY),
-    "INSERT": _INSERT,
+    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE),
+    "INSERT": (*_INSERT, AUTH_TABLE),
     "UPDATE": _UPDATE,
-    "DELETE": _DELETE,
+    "DELETE": (*_DELETE, AUTH_TABLE),
 }
 APPLICATION_COLUMN_UPDATES = {
+    AUTH_TABLE: ("valid_until",),
     "accession_counters": ("last_sequence",),
     "report_versions": ("sealed_at",),
     "report_version_authorizations": ("issued_at", "issued_by"),
@@ -88,7 +91,7 @@ def grant_database_access(
     if maintenance_role:
         maintenance = quote(maintenance_role)
         connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {maintenance}")
-        connection.exec_driver_sql(f"GRANT SELECT ON {qualified(APPLICATION_TABLE_GRANTS['SELECT'])} TO {maintenance}")
+        connection.exec_driver_sql(f"GRANT SELECT ON {qualified(name for name in APPLICATION_TABLE_GRANTS['SELECT'] if name != AUTH_TABLE)} TO {maintenance}")
 
 
 def main() -> None:

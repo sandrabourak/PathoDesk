@@ -44,7 +44,7 @@ from pathodesk.templates import Template
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 22)
+        self.assertEqual(len(Base.registry.mappers), 23)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -142,7 +142,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0003_user_identity")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0004_shared_auth_state")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -312,6 +312,7 @@ class PostgreSQLSchemaTests(TestCase):
             ("42501", "TRUNCATE patients"),
             ("42501", "CREATE TABLE forbidden (id integer)"),
             ("42501", "SELECT * FROM alembic_version"),
+            ("42501", "SELECT * FROM browser_auth_state"),
         ))
 
     def test_runtime_connects_with_restricted_login_and_manages_transactions(self):
@@ -463,6 +464,10 @@ class PostgreSQLSchemaTests(TestCase):
                 }))
                 changes = (
                     ("REVOKE INSERT ON audit_events FROM", "GRANT INSERT ON audit_events TO"),
+                    ("REVOKE UPDATE (valid_until) ON browser_auth_state FROM",
+                     "GRANT UPDATE (valid_until) ON browser_auth_state TO"),
+                    ("GRANT UPDATE (ciphertext) ON browser_auth_state TO",
+                     "REVOKE UPDATE (ciphertext) ON browser_auth_state FROM"),
                     ("REVOKE DELETE ON editing_locks FROM", "GRANT DELETE ON editing_locks TO"),
                     ("REVOKE UPDATE (issued_by) ON report_version_authorizations FROM",
                      "GRANT UPDATE (issued_by) ON report_version_authorizations TO"),
@@ -804,9 +809,83 @@ class PostgreSQLSchemaTests(TestCase):
                 draft = restarted.get(f"/api/persistent/reports/{cases[0]['report_id']}/draft").json()["draft"]
                 self.assertEqual(draft["sections"]["comments"], "Synthetic restart verification 🧪.")
 
+    def test_shared_auth_state_concurrency_restart_expiry_and_temporary_lock(self):
+        from secrets import token_urlsafe
+        from time import time
+        from pathodesk.auth_store import AuthStore
+        from pathodesk.authentication import Settings
+        from pathodesk.temporary_workspaces import TemporaryWorkspaces
+
+        with self.persistent_environment() as (owner, actor), TestClient(app):
+            runtime = app.state.database
+            other_runtime = DatabaseRuntime(runtime.settings)
+            self.addCleanup(other_runtime.close)
+            settings = Settings.from_environment()
+            first = app.state.authentication.store
+            second = AuthStore(other_runtime, settings.session_key, settings.issuer, settings.client_id, settings.origin)
+            pending = token_urlsafe(32)
+            first.put("login", pending, {"verifier": "private-pkce-verifier"}, time() + 60)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda store: store.read("login", pending, consume=True), [first, second]))
+            self.assertCountEqual(results, [None, {"verifier": "private-pkce-verifier"}])
+
+            key = token_urlsafe(32)
+            payload = {"user_id": str(actor), "access_token": "private-access-token", "csrf": "private-csrf"}
+            first.put("session", key, payload, time() + 60)
+            with owner() as connection:
+                row = connection.execute(select(Base.metadata.tables["browser_auth_state"])).one()
+                self.assertNotEqual(row.key_hash, key.encode())
+                self.assertNotIn(b"private-access-token", row.ciphertext)
+                self.assertNotIn(b"private-csrf", row.ciphertext)
+            self.assertEqual(second.read("session", key), payload)
+            wrong_key = AuthStore(other_runtime, bytes([1]) * 32, settings.issuer, settings.client_id, settings.origin)
+            with self.assertRaises(DatabaseFailure):
+                wrong_key.read("session", key)
+            wrong_origin = AuthStore(other_runtime, settings.session_key, settings.issuer, settings.client_id,
+                                     "http://127.0.0.1:15174")
+            self.assertIsNone(wrong_origin.read("session", key))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(first.confirm, key, activity=True), pool.submit(second.revoke, key)]
+                for future in futures:
+                    future.result()
+            self.assertFalse(first.confirm(key, activity=True))
+            self.assertIsNone(second.read("session", key))
+
+            first.put("login", pending, {"verifier": "expired"}, time() - 1)
+            first.put("session", key, payload, time() + 60)
+            with owner() as connection:
+                table = Base.metadata.tables["browser_auth_state"]
+                connection.execute(update(table).where(table.c.kind == "session").values(
+                    valid_until=func.now() - text("interval '1 second'")
+                ))
+            self.assertFalse(second.confirm(key, activity=True))
+            self.assertIsNone(first.read("login", pending, consume=True))
+            self.assertEqual(second.cleanup(), 2)
+
+            workspace = TemporaryWorkspaces(runtime)
+            try:
+                self.assertIs(workspace.repository(actor), workspace.repository(actor))
+                self.assertIsNot(workspace.repository(actor), workspace.repository(uuid4()))
+                with self.assertRaises(DatabaseFailure):
+                    TemporaryWorkspaces(other_runtime)
+                original = workspace.repository(actor)
+                with other_runtime.session() as db:
+                    # Only terminate this test's known, dedicated advisory-lock connection.
+                    db.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": workspace.pid})
+                with self.assertRaises(DatabaseFailure):
+                    workspace.repository(actor)
+            finally:
+                workspace.close()
+            restarted = TemporaryWorkspaces(other_runtime)
+            try:
+                self.assertIsNot(restarted.repository(actor), original)
+            finally:
+                restarted.close()
+
     def test_verified_identity_owns_persistent_editing_lease(self):
         from time import time
-        from pathodesk.authentication import COOKIE, Principal, Session, authenticated
+        from pathodesk.authentication import COOKIE, authenticated
+        from secrets import token_urlsafe
 
         with self.persistent_environment() as (owner, actor), TestClient(app) as client:
             start = client.post("/api/persistent/patients", json={
@@ -827,9 +906,11 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(roles).values(id=role, name="Pathologist", is_active=True))
                 connection.execute(insert(memberships).values(user_id=actor, role_id=role))
             auth = app.state.authentication
-            auth.sessions["synthetic-session"] = Session(Principal(actor, "Synthetic User", ("Pathologist",)),
-                "synthetic-subject", "synthetic-provider-token", "synthetic-csrf", time() + 60, time() + 60)
-            headers = {"cookie": f"{COOKIE}=synthetic-session", "origin": auth.settings.origin,
+            key = token_urlsafe(32)
+            auth.store.put("session", key, {"user_id": str(actor), "subject": "synthetic-subject",
+                                           "access_token": "synthetic-provider-token", "csrf": "synthetic-csrf"},
+                           time() + 60)
+            headers = {"cookie": f"{COOKIE}={key}", "origin": auth.settings.origin,
                        "x-pathodesk-csrf": "synthetic-csrf"}
             with patch.dict(app.dependency_overrides), patch.object(auth, "active", return_value=True):
                 del app.dependency_overrides[authenticated]

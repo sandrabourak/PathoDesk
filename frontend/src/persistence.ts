@@ -17,8 +17,11 @@ type PersistentPatient = Omit<PatientRecord, "external_identifiers" | "laborator
 
 export async function storageMode(signal: AbortSignal): Promise<StorageMode> {
   const requested = new URLSearchParams(location.search).get("storage");
-  if (requested === "temporary") return "temporary";
   try {
+    if (requested === "temporary") {
+      const status = await api<{ available: boolean }>("/temporary/status", { signal });
+      return status.available ? "temporary" : "unavailable";
+    }
     const response = await fetch("/api/health/ready", { signal });
     const status = await response.json();
     if (response.ok && status.database === "ready" && status.persistent_api_storage === "postgresql") return "persistent";

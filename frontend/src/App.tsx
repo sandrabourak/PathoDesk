@@ -1128,7 +1128,9 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       <div className="session-notice"><Icon name="info" size={17} />
         {persistent ? <p><strong>PostgreSQL storage.</strong> Confirmed saves persist across restarts. Use synthetic data only.</p>
           : storage === "temporary" ? <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p>
-          : <p>{storage === "checking" ? "Checking storage readiness…" : "Persistent storage is unavailable. Start PathoDesk with the Windows launcher, then retry."}
+          : <p>{storage === "checking" ? "Checking storage readiness…" : new URLSearchParams(location.search).get("storage") === "temporary"
+            ? "Temporary storage is unavailable. Start the dedicated temporary workspace with the Windows launcher, then retry."
+            : "Persistent storage is unavailable. Start PathoDesk with the Windows launcher, then retry."}
             {storage === "unavailable" && <button className="button secondary compact" onClick={() => setStorage("checking")}>Retry connection</button>}</p>}</div>
       {(view === "search" || visitedSearch) && (storage === "persistent" || storage === "temporary") &&
         <div hidden={view !== "search"}><PatientSearch persistent={persistent} active={view === "search"} select={openPatient} register={suggestion => {

@@ -1,12 +1,12 @@
 ﻿"""Keycloak browser authentication. Provider credentials and tokens stay server-side."""
 
+from base64 import b64decode
 from dataclasses import dataclass, field
 import json
 import logging
 import os
 import re
 from secrets import compare_digest, token_urlsafe
-from threading import RLock
 from time import time
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
@@ -22,10 +22,10 @@ from joserfc.jwk import KeySet
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from .auth_store import AuthStore
 from .api_database import get_database_runtime
 from .db_models import Role, User, UserRole
 from .db_runtime import DatabaseFailure
-from .patients import PatientSession
 
 # Use the server diagnostic log without enabling request URL logging.
 log = logging.getLogger("uvicorn.error").getChild("pathodesk.authentication")
@@ -51,11 +51,15 @@ class Settings:
     origin: str
     client_id: str
     secret: str = field(repr=False)
+    session_key: bytes = field(repr=False)
 
     @classmethod
     def from_environment(cls):
         keys = ("OIDC_ISSUER", "WEB_ORIGIN", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET")
-        settings = cls(*(os.environ.get("PATHODESK_" + key, "").strip() for key in keys))
+        encryption_key = b64decode(os.environ.get("PATHODESK_SESSION_KEY", ""), altchars=b"-_", validate=True)
+        if len(encryption_key) != 32:
+            raise ValueError("A 32-byte authentication encryption key is required")
+        settings = cls(*(os.environ.get("PATHODESK_" + key, "").strip() for key in keys), encryption_key)
         for value in (settings.issuer, settings.origin):
             url = urlsplit(value)
             if (not url.hostname or url.username or url.password or url.query or url.fragment or "\\" in value
@@ -80,40 +84,10 @@ class Principal:
     roles: tuple[str, ...]
 
 
-@dataclass
-class Session:
-    principal: Principal
-    subject: str
-    access_token: str = field(repr=False)
-    csrf: str = field(repr=False)
-    expires: float
-    idle_until: float
-
-
-@dataclass(frozen=True)
-class PendingLogin:
-    state: str
-    nonce: str
-    verifier: str = field(repr=False)
-    destination: str
-    expires: float
-
-
 class Authentication:
-    """One local worker owns browser sessions and temporary repositories."""
-
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, runtime):
         self.settings = settings
-        self.lock = RLock()
-        self.pending: dict[str, PendingLogin] = {}
-        self.sessions: dict[str, Session] = {}
-        self.temporary: dict[UUID, PatientSession] = {}
-
-    def repository(self, principal: Principal):
-        with self.lock:
-            if principal.id not in self.temporary:
-                self.temporary[principal.id] = PatientSession()
-            return self.temporary[principal.id]
+        self.store = AuthStore(runtime, settings.session_key, settings.issuer, settings.client_id, settings.origin)
 
     def metadata(self):
         response = httpx2.get(self.settings.issuer + "/.well-known/openid-configuration", timeout=5, trust_env=False)
@@ -151,13 +125,13 @@ class Authentication:
             raise ValueError("Invalid token binding")
         return claims
 
-    def active(self, session: Session):
+    def active(self, access_token: str, subject: str):
         metadata = self.metadata()
         with self.client() as client:
-            response = client.introspect_token(metadata["introspection_endpoint"], token=session.access_token)
+            response = client.introspect_token(metadata["introspection_endpoint"], token=access_token)
             response.raise_for_status()
             claims = response.json()
-        return claims.get("active") is True and claims.get("sub") == session.subject
+        return claims.get("active") is True and claims.get("sub") == subject
 
 
 def configured(request: Request) -> Authentication:
@@ -178,19 +152,16 @@ def provisioned(request: Request, issuer: str, subject: str) -> Principal | None
         return Principal(user.id, f"{user.first_name} {user.last_name}", roles) if roles else None
 
 
-def browser_session(request: Request, auth: Authentication) -> Session:
+def browser_session(request: Request, auth: Authentication) -> dict:
     key = request.cookies.get(COOKIE, "")
-    now = time()
-    with auth.lock:
-        session = auth.sessions.get(key)
-        if session is None or min(session.expires, session.idle_until) <= now:
-            auth.sessions.pop(key, None)
-            raise HTTPException(401, "Sign in to PathoDesk.")
-    if request.headers.get("x-pathodesk-user", str(session.principal.id)) != str(session.principal.id):
+    session = auth.store.read("session", key)
+    if session is None:
+        raise HTTPException(401, "Sign in to PathoDesk.")
+    if request.headers.get("x-pathodesk-user", session["user_id"]) != session["user_id"]:
         raise HTTPException(401, "The signed-in user changed.")
     if request.method not in {"GET", "HEAD", "OPTIONS"} and (
         request.headers.get("origin") != auth.settings.origin or
-        not compare_digest(request.headers.get("x-pathodesk-csrf", "").encode(), session.csrf.encode())
+        not compare_digest(request.headers.get("x-pathodesk-csrf", "").encode(), session["csrf"].encode())
     ):
         raise HTTPException(403, "The request could not be verified.")
     return session
@@ -200,21 +171,19 @@ def authenticated(request: Request, auth: Authentication = Depends(configured)) 
     session = browser_session(request, auth)
     key = request.cookies.get(COOKIE, "")
     try:
-        active = auth.active(session)
-        principal = provisioned(request, auth.settings.issuer, session.subject) if active else None
+        active = auth.active(session["access_token"], session["subject"])
+        principal = provisioned(request, auth.settings.issuer, session["subject"]) if active else None
     except (httpx2.HTTPError, OAuthError, ValueError, SQLAlchemyError, DatabaseFailure):
         raise HTTPException(503, "Identity verification is temporarily unavailable.") from None
-    with auth.lock:
-        if not principal or principal.id != session.principal.id:
-            auth.sessions.pop(key, None)
-            log.info("Authentication session invalidated")
-            raise HTTPException(401, "Sign in to PathoDesk.")
-        if auth.sessions.get(key) is not session or min(session.expires, session.idle_until) <= time():
-            raise HTTPException(401, "Sign in to PathoDesk.")
-        lease_heartbeat = request.method == "PUT" and request.url.path.endswith("/lease")
-        if request.url.path != "/api/auth/session" and not lease_heartbeat:
-            session.idle_until = time() + 900
-    request.state.csrf = session.csrf
+    if not principal or str(principal.id) != session["user_id"]:
+        auth.store.revoke(key)
+        log.info("Authentication session invalidated")
+        raise HTTPException(401, "Sign in to PathoDesk.")
+    lease_heartbeat = request.method == "PUT" and request.url.path.endswith("/lease")
+    activity = request.url.path != "/api/auth/session" and not lease_heartbeat
+    if not auth.store.confirm(key, activity=activity):
+        raise HTTPException(401, "Sign in to PathoDesk.")
+    request.state.csrf = session["csrf"]
     return principal
 
 
@@ -227,7 +196,7 @@ def redirect(url: str):
 
 
 @router.get("/login")
-def login(return_to: str = "/", auth: Authentication = Depends(configured)):
+def login(request: Request, return_to: str = "/", auth: Authentication = Depends(configured)):
     state, nonce, verifier, key = (token_urlsafe(32) for _ in range(4))
     try:
         meta = auth.metadata()
@@ -238,12 +207,9 @@ def login(return_to: str = "/", auth: Authentication = Depends(configured)):
             )
     except (httpx2.HTTPError, OAuthError, ValueError):
         raise HTTPException(503, "Login provider unavailable.") from None
-    with auth.lock:
-        now = time()
-        auth.pending = {key: entry for key, entry in auth.pending.items() if entry.expires > now}
-        if len(auth.pending) >= 500:
-            raise HTTPException(503, "Sign in temporarily unavailable.")
-        auth.pending[key] = PendingLogin(state, nonce, verifier, local_destination(return_to), now + 300)
+    auth.store.put("login", key, {"state": state, "nonce": nonce, "verifier": verifier,
+                                  "destination": local_destination(return_to)}, time() + 300,
+                   replace=request.cookies.get(FLOW, ""))
     response = redirect(url)
     cookie(response, FLOW, key, 300)
     return response
@@ -251,32 +217,27 @@ def login(return_to: str = "/", auth: Authentication = Depends(configured)):
 
 @router.get("/callback")
 def callback(request: Request, state: str = "", code: str = "", auth: Authentication = Depends(configured)):
-    with auth.lock:
-        pending = auth.pending.pop(request.cookies.get(FLOW, ""), None)
+    pending = auth.store.read("login", request.cookies.get(FLOW, ""), consume=True)
     try:
-        if not pending or pending.expires <= time() or not compare_digest(pending.state.encode(), state.encode()) or not code:
+        if not pending or not compare_digest(pending["state"].encode(), state.encode()) or not code:
             raise ValueError("Invalid callback")
         metadata = auth.metadata()
         with auth.client() as client:
             tokens = client.fetch_token(metadata["token_endpoint"], grant_type="authorization_code",
-                                        code=code, code_verifier=pending.verifier)
+                                        code=code, code_verifier=pending["verifier"])
         keys = httpx2.get(metadata["jwks_uri"], timeout=5, trust_env=False)
         keys.raise_for_status()
-        claims = auth.verify_token(tokens["id_token"], keys.json(), pending.nonce)
+        claims = auth.verify_token(tokens["id_token"], keys.json(), pending["nonce"])
         principal = provisioned(request, auth.settings.issuer, claims["sub"])
         expires = min(time() + 3600, float(claims["exp"]), time() + int(tokens["expires_in"]))
         if not principal or expires <= time() or not tokens["access_token"]:
             raise ValueError("Account is not provisioned")
         key = token_urlsafe(32)
-        with auth.lock:
-            now = time()
-            auth.sessions = {key: item for key, item in auth.sessions.items() if min(item.expires, item.idle_until) > now}
-            if len(auth.sessions) >= 500:
-                raise ValueError("Session capacity reached")
-            auth.sessions.pop(request.cookies.get(COOKIE, ""), None)
-            auth.sessions[key] = Session(principal, claims["sub"], tokens["access_token"], token_urlsafe(32), expires, now + 900)
-        response = redirect(auth.settings.origin + pending.destination)
-        cookie(response, COOKIE, key, int(expires - now))
+        auth.store.put("session", key, {"user_id": str(principal.id), "subject": claims["sub"],
+                                       "access_token": tokens["access_token"], "csrf": token_urlsafe(32)}, expires,
+                       replace=request.cookies.get(COOKIE, ""))
+        response = redirect(auth.settings.origin + pending["destination"])
+        cookie(response, COOKIE, key, max(0, int(expires - time())))
         log.info("Authentication login accepted")
     except (httpx2.HTTPError, OAuthError, JoseError, ValueError, KeyError, TypeError, SQLAlchemyError, DatabaseFailure):
         log.warning("Authentication login rejected")
@@ -294,8 +255,7 @@ def current_session(request: Request, principal: Principal = Depends(authenticat
 @router.post("/logout")
 def logout(request: Request, auth: Authentication = Depends(configured)):
     browser_session(request, auth)
-    with auth.lock:
-        auth.sessions.pop(request.cookies.get(COOKIE, ""), None)
+    auth.store.revoke(request.cookies.get(COOKIE, ""))
     log.info("Authentication logout")
     url = auth.settings.origin + "/"
     try:

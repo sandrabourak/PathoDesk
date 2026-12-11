@@ -2,7 +2,7 @@ import hashlib
 from base64 import urlsafe_b64encode
 from time import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
@@ -12,7 +12,7 @@ from joserfc.jwk import RSAKey
 
 from auth_fixture import TEST_AUTH
 from pathodesk.api import app
-from pathodesk.authentication import COOKIE, Principal
+from pathodesk.authentication import Authentication, COOKIE, Principal, Settings
 
 
 class AuthenticationTests(unittest.TestCase):
@@ -27,7 +27,21 @@ class AuthenticationTests(unittest.TestCase):
         self.client = TestClient(app, base_url="https://127.0.0.1:15173")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        self.auth = app.state.authentication
+        self.auth = Authentication(Settings.from_environment(), None)
+        app.state.authentication = self.auth
+        self.entries = {}
+
+        def put(kind, key, payload, _expires, *, replace=""):
+            self.entries.pop((kind, replace), None)
+            self.entries[kind, key] = payload
+
+        def read(kind, key, *, consume=False):
+            entry = (kind, key)
+            return self.entries.pop(entry, None) if consume else self.entries.get(entry)
+
+        self.auth.store = Mock(put=Mock(side_effect=put), read=Mock(side_effect=read),
+            confirm=Mock(side_effect=lambda key, **_: ("session", key) in self.entries),
+            revoke=Mock(side_effect=lambda key: self.entries.pop(("session", key), None)))
         self.principal = Principal(UUID(int=1), "Synthetic User", ("Pathologist",))
         self.issuer = self.auth.settings.issuer
         self.endpoints = {name: self.issuer + "/" + name for name in (
@@ -42,8 +56,8 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(query["code_challenge_method"], ["S256"])
         self.assertEqual(query["prompt"], ["login"])
         self.assertIn("HttpOnly", response.headers["set-cookie"])
-        pending = next(iter(self.auth.pending.values()))
-        challenge = urlsafe_b64encode(hashlib.sha256(pending.verifier.encode()).digest()).decode().rstrip("=")
+        pending = next(value for (kind, _), value in self.entries.items() if kind == 'login')
+        challenge = urlsafe_b64encode(hashlib.sha256(pending["verifier"].encode()).digest()).decode().rstrip("=")
         self.assertEqual(query["code_challenge"], [challenge])
         claims = {"iss": self.issuer, "aud": [self.auth.settings.client_id], "sub": "synthetic-oidc-subject",
                   "iat": int(time()), "exp": int(time()) + 600, "nonce": query["nonce"][0], "acr": "2"}
@@ -58,12 +72,18 @@ class AuthenticationTests(unittest.TestCase):
             get.return_value.json.return_value = {"keys": [self.key.as_dict(private=False)]}
             response = self.client.get("/api/auth/callback", params={"code": "single-use",
                 "state": state if state is not None else query["state"][0]}, follow_redirects=False)
-        self.assertFalse(self.auth.pending)
+        self.assertFalse(any(kind == 'login' for kind, _ in self.entries))
         if state is None:
-            self.assertEqual(exchange.call_args.kwargs["code_verifier"], pending.verifier)
+            self.assertEqual(exchange.call_args.kwargs["code_verifier"], pending["verifier"])
         else:
             exchange.assert_not_called()
         return response
+
+    def test_configuration_rejects_missing_or_invalid_key_without_leaking_it(self):
+        for value in ("", "not-base64", urlsafe_b64encode(bytes(31)).decode()):
+            with self.subTest(value_length=len(value)), patch.dict("os.environ", {"PATHODESK_SESSION_KEY": value}):
+                with self.assertRaises(ValueError):
+                    Settings.from_environment()
 
     def test_login_session_csrf_logout_and_direct_api(self):
         for path in ("/api/specimen-names", "/api/persistent/organizations", "/api/auth/session"):
@@ -92,23 +112,15 @@ class AuthenticationTests(unittest.TestCase):
                 self.assertTrue(self.login(**options).headers["location"].endswith("/?authentication=failed"))
                 self.assertNotIn(COOKIE, self.client.cookies)
 
-    def test_expiry_revocation_and_temporary_isolation(self):
+    def test_poll_does_not_extend_idle_timeout_and_inactive_user_revokes(self):
         self.login()
-        session = next(iter(self.auth.sessions.values()))
-        original_deadline = session.idle_until
         with patch.object(self.auth, "active", return_value=True), patch(
             "pathodesk.authentication.provisioned", return_value=self.principal
         ):
             self.assertEqual(self.client.get("/api/auth/session").status_code, 200)
-            self.assertEqual(session.idle_until, original_deadline)
-            session.idle_until = time() - 1
-            self.assertEqual(self.client.get("/api/specimen-names").status_code, 401)
-        self.login()
+            self.assertFalse(self.auth.store.confirm.call_args.kwargs["activity"])
         with patch.object(self.auth, "active", return_value=True), patch(
             "pathodesk.authentication.provisioned", return_value=None
         ):
             self.assertEqual(self.client.get("/api/specimen-names").status_code, 401)
-            self.assertFalse(self.auth.sessions)
-        other = Principal(UUID(int=2), "Other", ("Pathologist",))
-        self.assertIsNot(self.auth.repository(self.principal), self.auth.repository(other))
-        self.assertIs(self.auth.repository(self.principal), self.auth.repository(self.principal))
+            self.assertFalse(self.entries)

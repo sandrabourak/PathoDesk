@@ -60,7 +60,34 @@ For password recovery without mail, verify the person's identity through the loc
 
 For the owner's local setup, verify first login and TOTP enrollment with both users, successful subsequent TOTP challenges, rejection of a wrong password and OTP, rejection of an unmapped account, revocation after deactivation, logout, and expiry followed by same-user draft recovery. Check that opening another account drops the prior workspace. Verify attributed registration and editing lease ownership on the actual PostgreSQL application. Confirm the login, TOTP and recovery screens render the inherited forms and the approved local branding.
 
-The browser receives only an opaque Secure, HttpOnly cookie and a CSRF value kept in memory. Provider tokens remain with the backend. The local launcher runs one backend worker. Restart invalidates browser sessions and temporary records. A multi-worker deployment will require a shared session design. No production authorization, invitations or administrative console are enabled here.
+The browser receives an opaque Secure, HttpOnly cookie and a CSRF value kept in memory. PostgreSQL shares session and pending-login state across backend workers. Cookie identifiers are stored as scoped SHA-256 digests. The backend encrypts the provider access token, PKCE verifier and other private state using AES-256-GCM. It binds each encrypted record to its scope, kind and cookie digest. The scope includes the issuer, client ID and browser origin. PostgreSQL controls expiry, atomic consumption and revocation. Each worker periodically removes expired rows in bounded batches. Existing sessions survive backend restarts using the same key and browser origin until they expire or are revoked.
+
+Temporary clinical data is available only through the dedicated `-Temporary` launcher. It uses one worker and a PostgreSQL session lock to prevent a second worker from serving a conflicting in-memory workspace. Losing that lock makes the workspace unavailable. A workspace's backend restart discards its temporary clinical records. Authentication sessions remain independent of those records. Use a separate browser profile if you need to run both origins concurrently on the same host, because cookies are shared across ports. The regular multi-worker launcher serves the persistent workflow.
+
+## Upgrade and configure the local session key
+
+1. Stop PathoDesk. As the migration owner, run `python -m alembic upgrade head`, confirm `0004_shared_auth_state` is the current revision, then reapply the [restricted application grants](database-migrations.md#role-provisioning). Keep previously mapped accounts. Apply the provisioning transaction above only for accounts that have yet to be linked.
+2. On Windows, create the per-user DPAPI-encrypted key once using the following PowerShell commands. Run the launcher under the same Windows account. The file is outside the repository. Keep its directory private and keep the encryption key separate from database backups.
+
+   ```powershell
+   $sessionKeyFile = Join-Path $env:LOCALAPPDATA 'PathoDesk\session-key.dpapi'
+   if (Test-Path -LiteralPath $sessionKeyFile) { throw 'The session key already exists.' }
+   New-Item -ItemType Directory -Force (Split-Path $sessionKeyFile) | Out-Null
+   $sessionKeyBytes = New-Object byte[] 32
+   $sessionRng = [Security.Cryptography.RandomNumberGenerator]::Create()
+   try {
+       $sessionRng.GetBytes($sessionKeyBytes)
+       $sessionSecureKey = ConvertTo-SecureString ([Convert]::ToBase64String($sessionKeyBytes)) -AsPlainText -Force
+       try { $sessionSecureKey | ConvertFrom-SecureString | Set-Content -LiteralPath $sessionKeyFile }
+       finally { $sessionSecureKey.Dispose() }
+   } finally {
+       [Array]::Clear($sessionKeyBytes, 0, $sessionKeyBytes.Length)
+       $sessionRng.Dispose()
+   }
+   ```
+
+3. Start Keycloak and run the [Windows launcher](gui.md#everyday-postgresql-startup). It defaults to two persistent API workers. Sign in with each provisioned account and confirm the displayed identity. In a synthetic draft, save and reopen the report, restart the backend while the session is still valid, and verify continued access. Sign out and confirm the protected workspace is unavailable until sign-in.
+4. For a managed launch, inject the same Base64-encoded random 32-byte value as `PATHODESK_SESSION_KEY` into every worker through a secret manager. An environment value overrides the Windows key file. For key replacement, stop every worker and have the migration owner delete rows from `browser_auth_state` before restarting with a new shared key. This revokes all browser sessions and pending logins without touching user mappings or clinical records. Do not mix keys while rolling out a replacement. Exclude the authentication table data from clinical backups where possible. After restoring a backup, clear that table before serving requests to prevent old sessions from becoming active again.
 
 ### Verification on 11 December 2026
 
@@ -68,3 +95,9 @@ The browser receives only an opaque Secure, HttpOnly cookie and a CSRF value kep
 - The complete backend suite passed 129 tests with no skips on the isolated cluster. This included identity migration, restricted grants, account deactivation and editing-lease attribution, as well as native PostgreSQL backup and recovery. No disposable schema remained.
 - The standard browser suite passed 118 tests. The persistent browser test passed separately using live PostgreSQL, and the workspace lock and same-user recovery regression passed separately. The TypeScript check, production build and diff whitespace check passed.
 - The owner's regular PostgreSQL database and accounts were left untouched. Follow the provisioning procedure above, then use the Windows launcher to test both daily accounts. Provider-side password recovery remains an administrator procedure.
+
+### Shared-session completion verification
+
+- Edge verified a real Keycloak login with the authorization request and callback handled by separate API workers. The browser retained its original session after both workers restarted. Both workers rejected the session after logout and after the mapped account was deactivated. The dedicated temporary API lost its synthetic patient record on restart while the authentication session remained valid.
+- All 131 backend tests passed on disposable PostgreSQL with restricted application and maintenance roles. Coverage includes atomic single-use login state, concurrent renewal and revocation, expired-row cleanup, encryption-key and origin isolation, editing-lease attribution, and exclusive ownership and restart behavior of the temporary workspace. Zero disposable schemas remained.
+- The regular Playwright suite passed 119 tests. Its PostgreSQL-dependent test passed in a separate live run. TypeScript, the Vite production build, Windows DPAPI key round-trip and Git whitespace checks passed.

@@ -3,14 +3,15 @@ param(
     [switch]$UsePasswordFile,
     [switch]$NoBrowser,
     [ValidateRange(1024, 65535)][int]$ApiPort = 8000,
-    [ValidateRange(1024, 65535)][int]$WebPort = 5173
+    [ValidateRange(1024, 65535)][int]$WebPort = 5173,
+    [ValidateRange(1, 8)][int]$Workers = 2
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $processVariables = 'PGPASSWORD', 'PATHODESK_DATABASE_ENABLED', 'PATHODESK_DATABASE_URL',
     'PATHODESK_DATABASE_SCHEMA', 'PATHODESK_LAB_TIMEZONE', 'PATHODESK_WEB_ORIGIN', 'PATHODESK_OIDC_CLIENT_SECRET',
-    'PATHODESK_API_PORT', 'PATHODESK_WEB_PORT'
+    'PATHODESK_API_PORT', 'PATHODESK_WEB_PORT', 'PATHODESK_SESSION_KEY', 'PATHODESK_TEMPORARY_WORKSPACE'
 $original = @{}
 foreach ($key in $processVariables) { $original[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 $backend = $null
@@ -46,6 +47,21 @@ Push-Location $root
 try {
     $env:PATHODESK_API_PORT = [string]$ApiPort
     $env:PATHODESK_WEB_PORT = [string]$WebPort
+    $env:PATHODESK_TEMPORARY_WORKSPACE = '0'
+    if ($Temporary) {
+        if ($PSBoundParameters.ContainsKey('Workers') -and $Workers -ne 1) {
+            throw 'The dedicated temporary workspace requires exactly one worker.'
+        }
+        $Workers = 1
+        $env:PATHODESK_TEMPORARY_WORKSPACE = '1'
+    }
+    if (!$env:PATHODESK_SESSION_KEY) {
+        $keyFile = Join-Path $env:LOCALAPPDATA 'PathoDesk\session-key.dpapi'
+        if (!(Test-Path -LiteralPath $keyFile)) { throw 'Create the protected browser session key using docs/authentication.md.' }
+        $secret = ConvertTo-SecureString -String (Get-Content -LiteralPath $keyFile -Raw).Trim()
+        try { $env:PATHODESK_SESSION_KEY = [pscredential]::new('session', $secret).GetNetworkCredential().Password }
+        finally { $secret.Dispose() }
+    }
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     $env:PATHODESK_WEB_ORIGIN = "http://127.0.0.1:$WebPort"
     if (!$env:PATHODESK_OIDC_ISSUER -or !$env:PATHODESK_OIDC_CLIENT_ID) {
@@ -82,12 +98,12 @@ try {
     }
     $current = $preflight | ConvertFrom-Json
     Write-Host "Existing PostgreSQL records: $($current.patients) patients, $($current.cases) cases, $($current.specimens) specimens, $($current.drafts) drafts."
-    $backend = Start-Process -FilePath $python -ArgumentList "-m uvicorn pathodesk.api:app --no-access-log --host 127.0.0.1 --port $ApiPort" `
+    $backend = Start-Process -FilePath $python -ArgumentList "-m uvicorn pathodesk.api:app --workers $Workers --no-access-log --host 127.0.0.1 --port $ApiPort" `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "backend-$ApiPort.log") `
         -RedirectStandardError (Join-Path $logs "backend-$ApiPort-error.log")
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     $api = "http://127.0.0.1:$ApiPort"
-    Remove-Item Env:PATHODESK_OIDC_CLIENT_SECRET -ErrorAction SilentlyContinue
+    Remove-Item Env:PATHODESK_OIDC_CLIENT_SECRET, Env:PATHODESK_SESSION_KEY -ErrorAction SilentlyContinue
     $health = Wait-LocalServer $backend "$api/api/health/ready" 'Backend'
     if ($health.database -ne 'ready' -or $health.persistent_api_storage -ne 'postgresql') {
         throw 'The backend did not confirm PostgreSQL and authentication readiness.'
@@ -105,7 +121,13 @@ try {
     throw 'A local server stopped. Check local-data for startup logs.'
 } finally {
     foreach ($process in @($frontend, $backend)) {
-        if ($process -and !$process.HasExited) { Stop-Process -InputObject $process -ErrorAction SilentlyContinue }
+        if ($process -and !$process.HasExited) {
+            if ($process -eq $backend -and $Workers -gt 1) {
+                & taskkill.exe /PID $process.Id /T /F | Out-Null
+            } else {
+                Stop-Process -InputObject $process -ErrorAction SilentlyContinue
+            }
+        }
     }
     foreach ($key in $processVariables) { [Environment]::SetEnvironmentVariable($key, $original[$key], 'Process') }
     Pop-Location

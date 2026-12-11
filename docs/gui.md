@@ -14,7 +14,7 @@ npm.cmd --prefix frontend ci
 
 In the original workspace the launcher uses the existing interpreter at `.local-python\tools\python.exe` when available. The dedicated database `pathodesk`, application schema `pathodesk`, restricted login `pathodesk_app` must already exist. A new workstation needs one-time [database provisioning](database-runtime.md#provision-the-local-development-database). The daily launcher applies no migrations and creates no database objects.
 
-Configure the [local Keycloak realm, identity migration and two synthetic accounts](authentication.md) before the first launch. Keep the realm running while using PathoDesk.
+Configure the [local Keycloak realm, database migrations, session encryption key and two synthetic accounts](authentication.md) before the first launch. Keep the realm running while using PathoDesk.
 
 For saved forms to reopen against exact definitions, archive the authorized local template catalog once. From the project root, run the following in a separate PowerShell terminal. Use `.\.local-python\tools\python.exe` in place of the virtual-environment interpreter if that is the Python environment you installed.
 
@@ -152,13 +152,13 @@ Records entered under a **Temporary session** banner cannot be recovered from Po
 
 ## Temporary session for demonstrations
 
-Temporary mode requires explicit selection. It uses PostgreSQL to verify identities and keeps clinical session data separate and in memory per user. Add the exact callback and logout URLs for the chosen port in Keycloak. Use a distinct port pair if the persistent launcher is already running.
+Temporary mode requires the dedicated single-worker launcher. The regular launcher defaults to two persistent API workers. It uses PostgreSQL to verify identities and keeps clinical session data separate and in memory per user. Add the exact callback and logout URLs for the chosen port in Keycloak. Use a distinct port pair if the persistent launcher is already running.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Start-PathoDesk.ps1 -Temporary -ApiPort 18001 -WebPort 15174
 ```
 
-The launcher opens `http://127.0.0.1:15174/?storage=temporary`. Confirm the **Temporary session** banner. Use **Open synthetic example** for the example report. Session records and saves clear when that backend stops.
+The launcher opens `http://127.0.0.1:15174/?storage=temporary`. Confirm the **Temporary session** banner. Use **Open synthetic example** for the example report. Temporary clinical records and saves clear when that backend stops. Authenticated browser sessions may survive a restart until they expire or are revoked.
 
 ## Run automated tests
 

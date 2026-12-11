@@ -15,11 +15,12 @@ from .db_runtime import DatabaseFailure, DatabaseRuntime
 
 def main() -> None:
     try:
-        auth = Authentication(Settings.from_environment())
-        auth.metadata()
+        identity_settings = Settings.from_environment()
         settings = RuntimeDatabaseSettings.from_environment()
         runtime = DatabaseRuntime(settings)
         try:
+            auth = Authentication(identity_settings, runtime)
+            auth.metadata()
             runtime.verify_ready()
             with runtime.session() as session:
                 session.execute(text("SET TRANSACTION READ ONLY"))
