@@ -53,6 +53,7 @@ class CaseMetadata(RecordModel):
 
 class RegisterCase(CaseMetadata):
     external_accession: StrictStr | None = None
+    clinical_information: StrictStr | None = Field(default=None, max_length=12000)
 
 
 class EditingContext(RecordModel):
@@ -102,3 +103,14 @@ class CorrectSpecimen(DraftAccess, SpecimenMetadata):
 
 class SpecimenOrder(DraftAccess):
     specimen_ids: tuple[UUID, ...]
+
+
+class CaseAssignment(RecordModel):
+    expected_pathologist_id: UUID | None
+    pathologist_id: UUID | None
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+class ForcedLeaseRelease(RecordModel):
+    lease_id: UUID
+    reason: StrictStr = Field(min_length=1, max_length=500)

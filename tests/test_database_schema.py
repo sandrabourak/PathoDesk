@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Barrier
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from alembic import command
@@ -44,7 +44,7 @@ from pathodesk.templates import Template
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 23)
+        self.assertEqual(len(Base.registry.mappers), 25)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -142,7 +142,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0004_shared_auth_state")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0005_clinical_access")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -885,6 +885,7 @@ class PostgreSQLSchemaTests(TestCase):
     def test_verified_identity_owns_persistent_editing_lease(self):
         from time import time
         from pathodesk.authentication import COOKIE, authenticated
+        from pathodesk.api_persistent import clinical_session
         from secrets import token_urlsafe
 
         with self.persistent_environment() as (owner, actor), TestClient(app) as client:
@@ -903,7 +904,9 @@ class PostgreSQLSchemaTests(TestCase):
                     oidc_issuer=TEST_AUTH["PATHODESK_OIDC_ISSUER"], oidc_subject="synthetic-subject",
                     synthetic_access=True,
                 ))
-                connection.execute(insert(roles).values(id=role, name="Pathologist", is_active=True))
+                role = connection.scalar(select(roles.c.id).where(roles.c.name == "Pathologist"))
+                reports = Base.metadata.tables["reports"]
+                connection.execute(update(reports).where(reports.c.id == UUID(case.json()["report_id"])).values(assigned_pathologist_id=actor))
                 connection.execute(insert(memberships).values(user_id=actor, role_id=role))
             auth = app.state.authentication
             key = token_urlsafe(32)
@@ -914,6 +917,7 @@ class PostgreSQLSchemaTests(TestCase):
                        "x-pathodesk-csrf": "synthetic-csrf"}
             with patch.dict(app.dependency_overrides), patch.object(auth, "active", return_value=True):
                 del app.dependency_overrides[authenticated]
+                del app.dependency_overrides[clinical_session]
                 response = client.post(path, headers=headers)
                 self.assertEqual(response.status_code, 201, response.text)
                 with owner() as connection:
@@ -921,6 +925,148 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(connection.scalar(select(locks.c.user_id)), actor)
                     connection.execute(update(users).where(users.c.id == actor).values(is_active=False))
                 self.assertEqual(client.get("/api/auth/session", headers=headers).status_code, 401)
+
+    def test_live_clinical_access_and_handover(self):
+        from secrets import token_urlsafe
+        from time import time
+        from pathodesk.api_persistent import clinical_session
+        from pathodesk.authentication import COOKIE, authenticated
+
+        with self.persistent_environment() as (owner, _), TestClient(app) as client:
+            tables = Base.metadata.tables
+            auth = app.state.authentication
+            actor_headers = {}
+            identities = {}
+            groups = {
+                "accession": ("Accessioning Staff",),
+                "first": ("Pathologist",),
+                "second": ("Pathologist",),
+                "admin": ("Administrator",),
+                "multiple": ("Administrator", "Accessioning Staff"),
+                "external": ("External Clinician",),
+                "developer": ("Development Superadmin",),
+            }
+            with owner() as connection:
+                for name, roles in groups.items():
+                    identities[name] = actor = uuid4()
+                    connection.execute(insert(tables["users"]).values(
+                        id=actor, username=name, first_name="Synthetic", last_name=name,
+                        is_active=True, synthetic_access=True, oidc_issuer=auth.settings.issuer, oidc_subject=name))
+                    for role in roles:
+                        role_id = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.name == role))
+                        connection.execute(insert(tables["user_roles"]).values(user_id=actor, role_id=role_id))
+                distant = uuid4()
+                connection.execute(insert(tables["laboratories"]).values(id=distant, name="Isolated test laboratory"))
+                other_patient = uuid4()
+                connection.execute(insert(tables["patients"]).values(
+                    id=other_patient, laboratory_id=distant, first_name="Excluded", last_name="Synthetic",
+                    birth_date=date(2000, 1, 1), revision=1))
+            for name, actor in identities.items():
+                key = token_urlsafe(32)
+                auth.store.put("session", key, {"user_id": str(actor), "subject": name,
+                    "access_token": "fixture-token", "csrf": "fixture-csrf"}, time() + 120)
+                actor_headers[name] = {"cookie": f"{COOKIE}={key}", "origin": auth.settings.origin,
+                                       "x-pathodesk-csrf": "fixture-csrf"}
+            prefix = "/api/persistent"
+
+            def call(actor, method, path, status, **kwargs):
+                response = client.request(method, prefix + path, headers=actor_headers[actor], **kwargs)
+                self.assertEqual(response.status_code, status, response.text)
+                return response.json() if response.content else None
+
+            with patch.dict(app.dependency_overrides), patch.object(auth, "active", return_value=True):
+                del app.dependency_overrides[authenticated]
+                del app.dependency_overrides[clinical_session]
+                call("admin", "GET", "/patients", 403)
+                call("external", "GET", "/patients", 403)
+                self.assertEqual(call("multiple", "GET", "/patients", 200), [])
+                self.assertEqual(call("accession", "GET", "/patients?given=Excluded", 200), [])
+                call("accession", "GET", f"/patients/{other_patient}", 404)
+                patient = call("accession", "POST", "/patients", 201, json={
+                    "first_name": "Prepared", "last_name": "Synthetic", "birth_date": "1980-01-01",
+                })
+                case = call("accession", "POST", f"/patients/{patient['id']}/cases", 201, json={
+                    "date_received": "2025-01-02", "requesting_physician": "Referrer",
+                    "clinical_information": "Synthetic referral text.",
+                })
+                self.assertIsNone(case["assigned_pathologist_id"])
+                case_path, report = f"/cases/{case['id']}", f"/reports/{case['report_id']}"
+                specimen = call("accession", "POST", case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
+                call("accession", "GET", report + "/draft", 403)
+                call("accession", "PUT", report + "/draft", 403, json={"draft": {"diagnosis": "Forged"}})
+                call("first", "POST", report + "/lease", 403)
+                call("accession", "PUT", case_path + "/assignment", 200, json={
+                    "expected_pathologist_id": None, "pathologist_id": str(identities["first"]), "reason": "Initial assignment",
+                })
+                draft = call("first", "GET", report + "/draft", 200)
+                self.assertEqual(draft["draft"]["sections"]["clinical_information"], "Synthetic referral text.")
+                self.assertEqual(draft["draft"]["reporting_pathologist"], "")
+                lease = call("first", "POST", report + "/lease", 201)
+                call("second", "POST", report + "/lease", 403)
+                draft["draft"]["reporting_pathologist"] = "Spoofed pathologist"
+                draft["draft"]["sections"]["diagnosis"] = "Synthetic findings"
+                save = {"lease_id": lease["lease_id"], "revision": draft["revision"], "draft": draft["draft"]}
+                written = call("first", "PUT", report + "/draft", 200, json=save)
+                self.assertEqual(written["draft"]["reporting_pathologist"], "Synthetic first")
+                saved = written["draft"]
+                specimen_metadata = [{key: value for key, value in item.items()
+                    if key not in {"sections", "expanded_findings", "findings_review_required"}}
+                    for item in saved["case"]["specimens"]]
+                preview = call("second", "POST", report + "/preview", 200, json={
+                    "id": saved["id"], "case_id": saved["case"]["id"],
+                    "patient": {**saved["patient"], "cases": [{**saved["case"], "specimens": specimen_metadata}]},
+                    "reporting_pathologist": "Spoofed pathologist", "diagnosis": "Forged preview diagnosis",
+                })
+                self.assertEqual(preview["report"]["diagnosis"], "Synthetic findings")
+                self.assertEqual(preview["report"]["reporting_pathologist"], "Synthetic first")
+                call("first", "PUT", case_path + "/assignment", 200, json={
+                    "expected_pathologist_id": str(identities["first"]), "pathologist_id": str(identities["second"]),
+                    "reason": "Handover",
+                })
+                call("first", "PUT", report + "/draft", 403, json=save)
+                call("second", "POST", report + "/lease", 201)
+                self.assertEqual(call("second", "GET", report + "/draft", 200)["draft"]["sections"]["diagnosis"], "Synthetic findings")
+                active = call("admin", "GET", report + "/administrative-lease", 200)
+                call("admin", "POST", report + "/administrative-lease/release", 204,
+                     json={"lease_id": active["lease_id"], "reason": "Synthetic intervention"})
+                call("developer", "POST", report + "/lease", 201)
+                with owner() as connection:
+                    # Removing a role grant applies to the already-issued cookie.
+                    code = connection.scalar(select(tables["permissions"].c.id).where(tables["permissions"].c.code == "draft.edit"))
+                    role = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.name == "Pathologist"))
+                    connection.execute(delete(tables["role_permissions"]).where(
+                        tables["role_permissions"].c.permission_id == code, tables["role_permissions"].c.role_id == role))
+                call("second", "POST", report + "/lease", 403)
+
+                version = uuid4()
+                instant = datetime.now(timezone.utc)
+                historical = report + "/versions/" + str(version)
+                with owner() as connection:
+                    connection.execute(insert(tables["report_versions"]).values(
+                        id=version, report_id=UUID(case["report_id"]), case_id=UUID(case["id"]), version_number=1,
+                        completed_at=instant, completed_by=identities["first"], diagnosis="Synthetic issued text",
+                        reporting_pathologist_name="Synthetic first", patient_snapshot={}, case_snapshot={},
+                        letterhead_snapshot={}, template_contributions_snapshot=[], review_state_snapshot={}))
+                    connection.execute(insert(tables["specimen_findings"]).values(
+                        report_version_id=version, specimen_id=UUID(specimen["id"]), case_id=UUID(case["id"]),
+                        specimen_identifier=specimen["identifier"], specimen_name="Synthetic biopsy", position=0))
+                    connection.execute(update(tables["report_versions"]).where(
+                        tables["report_versions"].c.id == version).values(sealed_at=instant))
+                call("external", "GET", historical, 404)
+                with owner() as connection:
+                    connection.execute(insert(tables["issued_report_access"]).values(version_id=version, user_id=identities["external"]))
+                call("external", "GET", historical, 404)
+                with owner() as connection:
+                    connection.execute(insert(tables["report_version_authorizations"]).values(
+                        report_version_id=version, authorized_at=instant, authorized_by=identities["first"],
+                        issued_at=instant, issued_by=identities["first"]))
+                self.assertEqual(call("external", "GET", historical, 200)["report"]["diagnosis"], "Synthetic issued text")
+                self.assertEqual(len(call("external", "GET", "/issued-reports", 200)), 1)
+                call("external", "GET", report + "/versions", 403)
+                call("external", "GET", report + "/draft", 403)
+                with owner() as connection:
+                    connection.execute(delete(tables["issued_report_access"]).where(tables["issued_report_access"].c.version_id == version))
+                call("external", "GET", historical, 404)
 
     def test_persistent_registration_revision_and_case_numbering(self):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:

@@ -73,3 +73,7 @@ The specification has no direct contradiction. Two areas need explicit rules. Ad
 ## Phase 9.1 authentication and user identity
 
 The Keycloak-backed identity and session integration is implemented for local synthetic development. Disposable end-to-end verification with Keycloak, TOTP, Edge and PostgreSQL passed. Shared encrypted session storage supports multiple workers. The owner's regular local realm and two accounts require separate provisioning. See [identity setup and acceptance](authentication.md). Phase 9.2 resource authorization and Phase 9.3 account administration remain separate.
+
+## Phase 9.2 roles, permissions and clinical access
+
+See [clinical access](clinical-access.md) for role grants, the accessioning and handover workflows, and local upgrade steps. Account administration remains Phase 9.3.

@@ -57,7 +57,8 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(promote).toBeHidden();
   await expect(page.getByLabel("Specimen identifier")).not.toHaveValue("Provisional 1");
   await expect(page.getByLabel("Microscopic description", { exact: true })).toHaveValue("Synthetic fragment 🧪.");
-  await page.getByLabel("Reporting pathologist").fill("Synthetic Pathologist");
+  await expect(page.getByLabel("Reporting pathologist")).toHaveAttribute("readonly", "");
+  await page.getByLabel("Comments", { exact: true }).fill("Synthetic report details.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
   expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key !== "pathodesk.report-reading-size"))).toEqual([]);

@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 from .authentication import Authentication, ROLES, Settings
 from .db_config import DatabaseConfigurationError, RuntimeDatabaseSettings
 from .db_models import Role, User, UserRole
+from .permissions import OPERATING_LAB
 from .db_runtime import DatabaseFailure, DatabaseRuntime
 
 
@@ -26,7 +27,7 @@ def main() -> None:
                 session.execute(text("SET TRANSACTION READ ONLY"))
                 actor = session.scalar(select(User.id).join(UserRole, UserRole.user_id == User.id).join(Role, Role.id == UserRole.role_id).where(
                     Role.is_active, Role.name.in_(ROLES), User.oidc_issuer == auth.settings.issuer,
-                    User.oidc_subject.is_not(None), User.is_active, User.synthetic_access).limit(1))
+                    User.oidc_subject.is_not(None), User.is_active, User.synthetic_access, User.laboratory_id == OPERATING_LAB).limit(1))
                 if actor is None:
                     print("No active synthetic user has been provisioned for this Keycloak realm.")
                     raise SystemExit(1)

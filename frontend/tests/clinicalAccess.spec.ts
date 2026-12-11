@@ -1,0 +1,86 @@
+﻿import { expect, test } from "@playwright/test";
+
+const account = "12000000-0000-4000-8000-000000000001";
+const patient = "12000000-0000-4000-8000-000000000002";
+const caseId = "12000000-0000-4000-8000-000000000003";
+const reportId = "12000000-0000-4000-8000-000000000004";
+const pathologist = "12000000-0000-4000-8000-000000000005";
+
+test("accessioning prepares and assigns a case without opening the draft editor", async ({ page }) => {
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic accessioner", roles: ["Accessioning Staff"], csrf: "fixture",
+    permissions: ["patient.read", "patient.register", "patient.correct", "case.read", "case.register", "case.prepare", "case.assign"],
+  } }));
+  await page.route("**/api/health/ready", route => route.fulfill({ json: { database: "ready", persistent_api_storage: "postgresql" } }));
+  const record = { id: caseId, report_id: reportId, accession_number: "SYN-001", created_at: "2025-01-03",
+    date_received: "2025-01-02", assigned_pathologist_id: null as string | null, specimens: [] as { id: string; specimen_name: string }[] };
+  const entry = { id: patient, first_name: "Synthetic", last_name: "Patient", birth_date: "1980-01-01", identifiers: [] };
+  let created = false;
+  await page.route("**/api/persistent/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    if (path.endsWith("/organizations")) return route.fulfill({ json: [] });
+    if (path.endsWith("/pathologists")) return route.fulfill({ json: [{ id: pathologist, name: "Synthetic pathologist" }] });
+    if (path.endsWith("/patients")) return route.fulfill({ json: [entry] });
+    if (path.endsWith("/patients/" + patient)) return route.fulfill({ json: entry });
+    if (path.endsWith(patient + "/cases")) {
+      if (method === "POST") {
+        expect(route.request().postDataJSON()).toMatchObject({ clinical_information: "Synthetic referral." });
+        created = true;
+        return route.fulfill({ status: 201, json: record });
+      }
+      return route.fulfill({ json: created ? [record] : [] });
+    }
+    if (path.endsWith(caseId + "/specimens")) {
+      expect(route.request().postDataJSON()).toMatchObject({ specimen_name: "Synthetic biopsy" });
+      record.specimens.push({ id: "synthetic-specimen", specimen_name: "Synthetic biopsy" });
+      return route.fulfill({ status: 201, json: record.specimens[0] });
+    }
+    if (path.endsWith(caseId + "/assignment")) {
+      expect(route.request().postDataJSON()).toEqual({
+        expected_pathologist_id: null, pathologist_id: pathologist, reason: "Synthetic assignment",
+      });
+      record.assigned_pathologist_id = pathologist;
+      return route.fulfill({ json: { assigned_pathologist_id: pathologist } });
+    }
+    if (path.endsWith("/cases/" + caseId)) return route.fulfill({ json: record });
+    return route.fulfill({ status: 403, json: { detail: { code: "permission_denied" } } });
+  });
+
+  await page.goto("/patients");
+  await page.getByRole("button", { name: "Synthetic Patient", exact: true }).click();
+  await page.getByRole("region", { name: "Patient details" }).getByRole("button", { name: "Register case" }).click();
+  const registration = page.getByRole("dialog", { name: "Register case" });
+  await registration.getByLabel("Date received").fill("2025-01-02");
+  await registration.getByLabel("Supplied clinical information").fill("Synthetic referral.");
+  await registration.getByRole("button", { name: "Create", exact: true }).click();
+  const prepared = page.getByRole("dialog", { name: "Prepare case" });
+  await expect(prepared).toBeVisible();
+  await expect(registration).toBeHidden();
+  await prepared.getByRole("button", { name: "Register specimen" }).click();
+  const specimen = page.getByRole("dialog", { name: "Register specimen" });
+  await specimen.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic biopsy");
+  await specimen.getByRole("button", { name: "Register specimen" }).click();
+  await expect(prepared.getByText("Synthetic biopsy", { exact: true })).toBeVisible();
+  await prepared.getByRole("button", { name: "Case assignment" }).click();
+  const assignment = page.getByRole("dialog", { name: "Case assignment" });
+  await assignment.getByLabel("Assigned pathologist").selectOption({ label: "Synthetic pathologist" });
+  await assignment.getByLabel("Reason").fill("Synthetic assignment");
+  await assignment.getByRole("button", { name: "Save assignment" }).click();
+  await expect(prepared.getByText("Assigned to a pathologist")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Report editor" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Templates" })).toHaveCount(0);
+});
+
+test("external access opens the issued list without patient search or draft actions", async ({ page }) => {
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic external clinician", roles: ["External Clinician"], csrf: "fixture",
+    permissions: ["issued.read"],
+  } }));
+  await page.route("**/api/persistent/issued-reports**", route => route.fulfill({ json: [] }));
+  await page.goto("/patients");
+  await expect(page.getByRole("heading", { name: "Issued reports" })).toBeVisible();
+  await expect(page.getByText("No authorized issued reports.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Patients", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New report" })).toHaveCount(0);
+});

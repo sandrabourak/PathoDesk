@@ -22,9 +22,11 @@ def local_date(session, timezone):
 
 
 def case_details(session, case):
+    report = report_for_case(session, case.id)
     return {
         **fields(case),
-        "report_id": report_for_case(session, case.id).id,
+        "report_id": report.id,
+        "assigned_pathologist_id": report.assigned_pathologist_id,
         "specimens": [fields(row) for row in case_specimens(session, case.id)],
     }
 
@@ -55,7 +57,7 @@ def register_case(session, patient_id, command, actor, timezone):
             today=now.astimezone(timezone).date(), exceptions=patient.demographic_exceptions,
             accession_source="allocate" if command.external_accession is None else "external",
         ))
-        values = command.model_dump(exclude={"external_accession"})
+        values = command.model_dump(include=set(CaseMetadata.model_fields))
         values.update(id=case_id, patient_id=patient_id, created_by=actor, modified_by=actor)
         if command.external_accession is None:
             try:
@@ -69,10 +71,17 @@ def register_case(session, patient_id, command, actor, timezone):
             ).on_conflict_do_nothing(index_elements=[table.c.accession_number]).returning(table.c.id))
             if created is None:
                 raise ClinicalError(409, "accession_already_registered")
-        report = db.Report(id=uuid4(), case_id=case_id, status="draft", created_by=actor, modified_by=actor)
+        principal = session.info.get("principal")
+        assigned = actor if principal and "Pathologist" in principal.roles and "draft.edit" in principal.permissions else None
+        report = db.Report(id=uuid4(), case_id=case_id, status="draft", created_by=actor, modified_by=actor,
+                           assigned_pathologist_id=assigned)
         session.add(report)
         session.flush()
         audit(session, actor, "case.register", "case", case_id, patient=patient_id, report=report.id)
+        if command.clinical_information:
+            from .clinical_drafts import initialize_draft
+
+            initialize_draft(session, report, actor, command.clinical_information)
         result = case_details(session, record(session, db.Case, case_id))
     return result
 

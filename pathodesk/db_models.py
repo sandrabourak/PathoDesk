@@ -11,6 +11,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .permissions import OPERATING_LAB
 from .report_lifecycle import ReportStatus
 
 
@@ -52,6 +53,8 @@ class Patient(Base):
         CheckConstraint("revision >= 1", name="revision_positive"),
     )
 
+    laboratory_id: Mapped[UUID] = mapped_column(ForeignKey("laboratories.id", ondelete="RESTRICT"),
+                                                server_default=text(f"'{OPERATING_LAB}'::uuid"), index=True)
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     first_name: Mapped[str | None] = mapped_column(String)
     middle_names: Mapped[str | None] = mapped_column(String)
@@ -404,6 +407,8 @@ class User(Base):
         CheckConstraint("(oidc_issuer IS NULL) = (oidc_subject IS NULL)", name="oidc_identity_pair"),
     )
 
+    laboratory_id: Mapped[UUID] = mapped_column(ForeignKey("laboratories.id", ondelete="RESTRICT"),
+                                                server_default=text(f"'{OPERATING_LAB}'::uuid"), index=True)
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(String, unique=True)
     email: Mapped[str | None] = mapped_column(String)
@@ -473,3 +478,17 @@ class BrowserAuthState(Base):
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class Laboratory(Base):
+    __tablename__ = "laboratories"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+
+
+class IssuedReportAccess(Base):
+    __tablename__ = "issued_report_access"
+
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("report_versions.id", ondelete="RESTRICT"), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)

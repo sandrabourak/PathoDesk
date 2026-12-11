@@ -8,11 +8,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import Field
+from pydantic import Field, StrictStr
 
 from .__main__ import build_example_report
 from .api_database import database_error, database_lifespan, database_readiness
-from .authentication import authenticated, router as authentication_router
+from .authorization import can_edit, guard, require_declared_policy
+from .authentication import Principal, authenticated, router as authentication_router
 from .api_persistent import Database, router as persistent_router
 from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
@@ -82,7 +83,7 @@ def clinical_error(_: Request, error: ClinicalError) -> JSONResponse:
 
 
 clinical.add_api_route("/api/issuing-authorities", issuing_authorities, methods=["GET"],
-                  response_model=tuple[IssuingAuthority, ...])
+                  response_model=tuple[IssuingAuthority, ...], dependencies=[guard("patient.read")])
 
 
 def specimen_catalog(templates: dict[str, Template]) -> list[SpecimenName]:
@@ -95,7 +96,7 @@ def specimen_catalog(templates: dict[str, Template]) -> list[SpecimenName]:
     return [names[key] for key in sorted(names)]
 
 
-@clinical.get("/api/specimen-names")
+@clinical.get("/api/specimen-names", dependencies=[guard(('template.use', 'case.prepare'))])
 def list_specimen_names() -> list[SpecimenName]:
     return specimen_catalog(library)
 
@@ -170,7 +171,7 @@ def _render_template(template: Template, request: TemplateRequest) -> str:
         raise HTTPException(422, f"{label}: {detail}" if label and separator else message) from exc
 
 
-@clinical.get("/api/templates")
+@clinical.get("/api/templates", dependencies=[guard('template.use')])
 def list_templates(
     section: str | None = None,
     template_specimen_name: str | None = Query(default=None, min_length=1),
@@ -188,76 +189,76 @@ def list_templates(
     ]
 
 
-@clinical.get("/api/templates/{template_id}")
+@clinical.get("/api/templates/{template_id}", dependencies=[guard('template.use')])
 def template_definition(template_id: str) -> Template:
     return _template(template_id)
 
 
-@clinical.post("/api/templates/{template_id}/validate")
+@clinical.post("/api/templates/{template_id}/validate", dependencies=[guard('template.use')])
 def validate_template(template_id: str, request: TemplateRequest) -> dict[str, bool]:
     _generated_text(template_id, request)
     return {"valid": True}
 
 
-@clinical.post("/api/templates/{template_id}/generate")
+@clinical.post("/api/templates/{template_id}/generate", dependencies=[guard('template.use')])
 def generate_template(template_id: str, request: TemplateRequest) -> dict[str, str]:
     return {"text": _generated_text(template_id, request)}
 
 
-@clinical.post("/api/reports/drafts", status_code=201)
+@clinical.post("/api/reports/drafts", status_code=201, dependencies=[guard('temporary.use')])
 def create_draft(request: CreateReport, session: Temporary) -> StoredReport:
     return session.create_report(request)
 
 
-@clinical.post("/api/patients", status_code=201)
+@clinical.post("/api/patients", status_code=201, dependencies=[guard('temporary.use')])
 def register_patient(request: RegisterPatient, session: Temporary) -> RegisteredPatient:
     require_configured_authorities(request.external_identifiers)
     return session.register(request)
 
 
-@clinical.get("/api/temporary/status")
+@clinical.get("/api/temporary/status", dependencies=[guard('temporary.use')])
 def temporary_status(session: Temporary) -> dict[str, bool]:
     return {"available": True}
 
 
-@clinical.get("/api/patients")
+@clinical.get("/api/patients", dependencies=[guard('temporary.use')])
 def search_patients(session: Temporary, q: str = "") -> list[PatientSummary]:
     return session.search(q)
 
 
-@clinical.get("/api/patients/{patient_id}")
+@clinical.get("/api/patients/{patient_id}", dependencies=[guard('temporary.use')])
 def get_patient(patient_id: UUID, session: Temporary) -> RegisteredPatient:
     return session.patient(patient_id)
 
 
-@clinical.put("/api/patients/{patient_id}")
+@clinical.put("/api/patients/{patient_id}", dependencies=[guard('temporary.use')])
 def update_patient(patient_id: UUID, request: UpdatePatient, session: Temporary) -> RegisteredPatient:
     current = session.patient(patient_id).external_identifiers
     require_configured_authorities(tuple(item for item in request.external_identifiers if item not in current))
     return session.update_patient(patient_id, request)
 
 
-@clinical.get("/api/patients/{patient_id}/reports")
+@clinical.get("/api/patients/{patient_id}/reports", dependencies=[guard('temporary.use')])
 def patient_reports(patient_id: UUID, session: Temporary) -> list[ReportSummary]:
     return session.reports(patient_id)
 
 
-@clinical.get("/api/reports/drafts/{report_id}")
+@clinical.get("/api/reports/drafts/{report_id}", dependencies=[guard('temporary.use')])
 def get_draft(report_id: UUID, session: Temporary) -> StoredReport:
     return session.report(report_id)
 
 
-@clinical.put("/api/reports/drafts/{report_id}")
+@clinical.put("/api/reports/drafts/{report_id}", dependencies=[guard('temporary.use')])
 def save_draft(report_id: UUID, request: SaveReport, session: Temporary) -> StoredReport:
     return session.save_report(report_id, request)
 
 
-@clinical.post("/api/reports/drafts/validate")
+@clinical.post("/api/reports/drafts/validate", dependencies=[guard('temporary.use')])
 def validate_draft(draft: ReportDraft) -> ReportDraft:
     return draft
 
 
-@clinical.get("/api/reports/example")
+@clinical.get("/api/reports/example", dependencies=[guard('temporary.use')])
 def example_report() -> PathologyReport:
     data = build_example_report().model_dump()
     catalog = {(entry.specimen_type, entry.anatomical_source): entry.name
@@ -270,7 +271,7 @@ def example_report() -> PathologyReport:
     return PathologyReport.model_validate(data)
 
 
-@clinical.post("/api/reports/example", status_code=201)
+@clinical.post("/api/reports/example", status_code=201, dependencies=[guard('temporary.use')])
 def open_example(session: Temporary) -> StoredReport:
     report = example_report()
     patient = report.patient.model_dump(exclude={"cases"})
@@ -307,24 +308,37 @@ def canonical_report(report: PathologyReport, session: PatientSession) -> Pathol
     return PathologyReport.model_validate({**report.model_dump(), "patient": patient})
 
 
-@clinical.post("/api/reports/validate")
+@clinical.post("/api/reports/validate", dependencies=[guard('temporary.use')])
 def validate_report(report: PathologyReport, session: Temporary) -> ValidatedReport:
     return ValidatedReport(report=canonical_report(report, session))
 
 
-@clinical.post("/api/reports/preview")
+@clinical.post("/api/reports/preview", dependencies=[guard('temporary.use')])
 def preview_report(report: PathologyReport, session: Temporary) -> dict[str, str]:
     return {"text": render_report(canonical_report(report, session))}
 
 
-@persistent_router.post("/reports/{report_id}/draft/contributions/{contribution_id}/template/generate")
+@persistent_router.post("/reports/{report_id}/draft/contributions/{contribution_id}/template/generate",
+                        dependencies=[guard("template.use", "report_id")])
 def generate_archived_template(report_id: UUID, contribution_id: UUID, request: TemplateRequest, database: Database):
     template = Template.model_validate(clinical_drafts.archived_definition(database, report_id, contribution_id))
     return {"text": _render_template(template, request)}
 
 
-@persistent_router.post("/reports/{report_id}/preview")
-def validate_persistent_preview(report_id: UUID, report: PathologyReport, database: Database) -> ValidatedReport:
+class DraftPreviewReport(PathologyReport):
+    reporting_pathologist: StrictStr = ""
+
+
+class ValidatedDraftPreview(RecordModel):
+    valid: Literal[True] = True
+    report: DraftPreviewReport
+
+
+@persistent_router.post("/reports/{report_id}/preview", dependencies=[guard("report.read", "report_id")])
+def validate_persistent_preview(
+    report_id: UUID, report: DraftPreviewReport, database: Database,
+    principal: Annotated[Principal, Depends(authenticated)],
+) -> ValidatedDraftPreview:
     registration = record(database, db.Report, report_id)
     stored = record(database, db.ReportDraft, report_id)
     current = clinical_drafts.draft_details(database, registration, stored)["draft"]
@@ -347,11 +361,24 @@ def validate_persistent_preview(report_id: UUID, report: PathologyReport, databa
     case = report.case.model_dump()
     for key in ("accession_number", "requesting_physician", "requesting_service", "date_received"):
         case[key] = getattr(registered_case, key)
+    values = report.model_dump()
+    if not can_edit(registration, principal.id, principal.permissions):
+        # Read-only users can preview the saved draft, even with a custom client.
+        case["specimens"] = [item.model_dump(exclude={"sections", "expanded_findings", "findings_review_required"})
+                             for item in current.case.specimens]
+        values.update(current.sections.model_dump())
+        values.update(report_date=current.report_date, specimen_findings=[
+            {"specimen_id": item.id, **item.sections.model_dump()} for item in current.case.specimens
+        ])
     patient = {**current.patient.model_dump(), "cases": [case]}
-    return ValidatedReport(report=PathologyReport.model_validate({
-        **report.model_dump(), "patient": patient, "signature": None, "finalized_at": None,
+    return ValidatedDraftPreview(report=DraftPreviewReport.model_validate({
+        **values, "patient": patient, "signature": None, "finalized_at": None,
+        "reporting_pathologist": current.reporting_pathologist, "pathologist_title": current.pathologist_title,
     }))
 
+
+require_declared_policy(clinical)
+require_declared_policy(persistent_router)
 
 app.include_router(authentication_router)
 app.include_router(clinical)

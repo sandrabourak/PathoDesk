@@ -1,3 +1,4 @@
+import { useAccess } from "./access";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import type { SerializedReportDraft } from "./draftSerialization";
@@ -73,7 +74,7 @@ function summary(patient: PatientRecord): PatientSummary {
 }
 
 export type ReportSummary = {
-  id: string; accession_number: string; report_date: string | null; created_at: string;
+  id: string; case_id?: string; accession_number: string; report_date: string | null; created_at: string;
   specimen_names: string[]; reporting_pathologist: string;
 };
 
@@ -111,6 +112,7 @@ function PatientMatchesList({ patients, select, disabled, authorities = null, id
 export function PatientSearch({ select, register, persistent = false, active = true }: {
   select: (id: string) => void; register: (suggestion: RegistrationSuggestion) => void; persistent?: boolean; active?: boolean;
 }) {
+  const { can } = useAccess();
   const [submitted, setSubmitted] = useState({ query: new URLSearchParams(), offset: 0 });
   const [patients, setPatients] = useState<PatientSummary[] | null>(null);
   const [error, setError] = useState("");
@@ -190,14 +192,14 @@ export function PatientSearch({ select, register, persistent = false, active = t
         </fieldset>
       </> : <Field label="Search patients"><input name="q" type="search" placeholder="Name, identifier or date of birth (YYYY-MM-DD)" /></Field>}
       <div className="workspace-actions"><button className="button primary">Search</button>
-        <button className="button secondary" type="button" onClick={event => {
+        {can("patient.register") && <button className="button secondary" type="button" onClick={event => {
           const form = event.currentTarget.form;
           if (!form) return;
           const current = new FormData(form);
           register(persistent ? { first_name: String(current.get("given") ?? "").trim() || undefined,
             last_name: String(current.get("family") ?? "").trim() || undefined }
             : { reference: String(current.get("q") ?? "").trim() || undefined });
-        }}>Register new patient</button></div>
+        }}>Register new patient</button>}</div>
     </form>
     <ErrorText message={error} />
     {!patients && !error && !birthError && !laboratoryError && <p role="status">Searching patients…</p>}
@@ -213,11 +215,12 @@ export function PatientSearch({ select, register, persistent = false, active = t
   </section>;
 }
 
-export function PatientRecordView({ patient, reports, edit, create, open, back, loadMore, busy }: {
+export function PatientRecordView({ patient, reports, edit, create, open, assign, back, loadMore, busy }: {
   patient: PatientRecord; reports: ReportSummary[]; edit: () => void; create: () => void;
-  open: (id: string) => void; back: () => void;
+  open: (id: string) => void; assign?: (caseId: string) => void; back: () => void;
   loadMore?: () => void; busy?: boolean;
 }) {
+  const { can } = useAccess();
   const { authorities } = useIssuingAuthorities();
   const detail = [[ "Laboratory patient number", patient.laboratory_identifier ], ["Date of birth", displayPatientDate(patient.birth_date)],
     ["Sex (administrative)", patient.administrative_gender && administrativeSexLabels[patient.administrative_gender]],
@@ -225,8 +228,8 @@ export function PatientRecordView({ patient, reports, edit, create, open, back, 
   return <div className="form-stack">
     <section className="panel patient-panel" aria-label="Patient details">
       <div className="workspace-actions"><button type="button" className="button secondary" disabled={busy} onClick={back}>Back to patient search</button>
-        <button type="button" className="button secondary" disabled={busy} onClick={edit}>Edit patient details</button>
-        <button type="button" className="button primary" disabled={busy} onClick={create}>Create new report</button></div>
+        {can("patient.correct") && <button type="button" className="button secondary" disabled={busy} onClick={edit}>Edit patient details</button>}
+        {can("case.register") && <button type="button" className="button primary" disabled={busy} onClick={create}>{can("report.read") ? "Create new report" : "Register case"}</button>}</div>
       <dl className="patient-details">{detail.map(([label, value]) => value && <div key={label}>
         <dt>{label}</dt><dd>{value}</dd></div>)}
         {patient.external_identifiers.map(item => <div key={JSON.stringify([item.system, item.value])}>
@@ -237,7 +240,9 @@ export function PatientRecordView({ patient, reports, edit, create, open, back, 
       <h2>Pathology reports</h2>
       {reports.length === 0 && <p>No reports for this patient.</p>}
       <ul className="patient-results">{reports.map(report => <li key={report.id}>
-        <button type="button" className="button secondary" disabled={busy} onClick={() => open(report.id)}>Open report {report.accession_number}</button>
+        <button type="button" className="button secondary" disabled={busy} onClick={() => open(report.id)}>{can("report.read") ? "Open report" : "Prepare case"} {report.accession_number}</button>
+        {assign && report.case_id && <button className="button secondary" disabled={busy}
+          onClick={() => assign(report.case_id!)}>Case assignment</button>}
         <p>{displayDate(report.report_date ?? report.created_at)}
           {report.specimen_names.length > 0 && ` · ${report.specimen_names.join(", ")}`}
           {report.reporting_pathologist && ` · ${report.reporting_pathologist}`}</p>

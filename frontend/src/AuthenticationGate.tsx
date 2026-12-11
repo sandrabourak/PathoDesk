@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api, errorMessage, setBrowserIdentity } from "./api";
+import { AccessContext } from "./access";
+import { RestrictedWorkspace } from "./ClinicalAccess";
 import { Logo } from "./Logo";
 import { DecisionDialog, ErrorText } from "./ui";
 
-type Account = { id: string; name: string; roles: string[]; csrf: string };
+type Account = { id: string; name: string; roles: string[]; csrf: string; permissions?: string[] };
 
 export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account>();
@@ -85,12 +87,14 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
 
   const login = "/api/auth/login?" + new URLSearchParams({ return_to: location.pathname + location.search });
   return <>
-    {account && <div key={account.id} hidden={locked} inert={locked}>
+    {account && <div key={account.id + ":" + (account.permissions?.join(",") ?? "")} hidden={locked} inert={locked}>
       {!locked && <div className="account-bar"><span>{account.name}</span>
         <button type="button" className="button secondary compact" onClick={() => setSigningOut(true)}>Sign out</button>
         <ErrorText message={error} />
       </div>}
-      {children}
+      <AccessContext.Provider value={{ ...account, locked }}>
+        {account.permissions && !account.permissions.includes("patient.read") ? <RestrictedWorkspace /> : children}
+      </AccessContext.Provider>
     </div>}
     {locked && <main className="workspace"><section className="panel welcome">
       <Logo decorative />

@@ -1,3 +1,5 @@
+import { useAccess } from "./access";
+import { CaseAssignment } from "./ClinicalAccess";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
@@ -73,6 +75,7 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
   persistent: boolean; uncertain: boolean; reviewCases: () => void;
   reviewedCases?: ReportSummary[]; acknowledge: () => void; open: (id: string) => void;
 }) {
+  const { can } = useAccess();
   const requestId = useRef(crypto.randomUUID());
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,7 +83,7 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
     if (!pending && !uncertain) create(persistent ? Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value || null]))
       : { ...values, patient_id: patient.id, request_id: requestId.current });
   }
-  return <Modal title="New report" subtitle={patientName(patient)} close={close} size="small-modal">
+  return <Modal title={can("report.read") ? "New report" : "Register case"} subtitle={patientName(patient)} close={close} size="small-modal">
     <form onSubmit={submit}>
       <div className="modal-scroll form-stack">
         {persistent ? <>
@@ -89,6 +92,7 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
           <Field label="Requesting physician"><input name="requesting_physician" /></Field>
           <ReferringOrganization />
           <Field label="External accession"><input name="external_accession" /></Field>
+          <Field label="Supplied clinical information"><textarea name="clinical_information" maxLength={12000} /></Field>
         </> : <>
           <Field label="Case identifier or accession number"><input autoFocus name="accession_number" autoComplete="off" required /></Field>
           <Field label="Initial specimen identifier"><input name="specimen_identifier" autoComplete="off" required /></Field>
@@ -372,15 +376,16 @@ function OptionalFindingField({ specimen, section, update, openTemplate, hasSave
     </button>;
 }
 
-function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosis, readOnly, specimenWorkspace }: {
+function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosis, readOnly, managedIdentity, specimenWorkspace }: {
   draft: Draft; selected?: Specimen; update: DraftEditor; onTemplate: (section: Section) => void;
-  acknowledgeDiagnosis?: () => void; readOnly: boolean; specimenWorkspace: (findings: ReactNode) => ReactNode;
+  acknowledgeDiagnosis?: () => void; readOnly: boolean; managedIdentity: boolean; specimenWorkspace: (findings: ReactNode) => ReactNode;
 }) {
+  const { can } = useAccess();
   function field(section: Section, withTemplate = false) {
     const specimenId = selected?.id ?? "";
     return <SectionField key={section} section={section} readOnly={readOnly} value={sectionText(draft, specimenId, section)}
       change={value => update(previous => updateSection(previous, specimenId, section, value))}
-      openTemplate={withTemplate && (selected || sectionContributions(draft, specimenId, section).length)
+      openTemplate={withTemplate && can("template.use") && (selected || sectionContributions(draft, specimenId, section).length)
         ? () => onTemplate(section) : undefined} />;
   }
   return <section className="panel report-editor" aria-label="Report editor">
@@ -404,10 +409,10 @@ function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosi
         {field("microscopic_description", true)}
         {optionalFindings.map(section => <OptionalFindingField key={section} specimen={selected} section={section}
           update={update} readOnly={readOnly} hasSavedForm={sectionContributions(draft, selected.id, section).length > 0}
-          openTemplate={section === "immunohistochemistry" ? () => onTemplate(section) : undefined} />)}
+          openTemplate={section === "immunohistochemistry" && can("template.use") ? () => onTemplate(section) : undefined} />)}
       </section>)}
       <section className="editor-group"><h3 className="report-group-title">Report details</h3>{field("comments")}
-        <Field label="Reporting pathologist"><input value={draft.pathologist} readOnly={readOnly}
+        <Field label="Reporting pathologist"><input value={draft.pathologist} readOnly={readOnly || managedIdentity}
           onChange={event => update(previous => ({ ...previous, pathologist: event.target.value }))} /></Field>
       </section>
     </div>
@@ -415,6 +420,11 @@ function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosi
 }
 
 export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {}) {
+  const access = useAccess();
+  const canReadReports = access.can("report.read");
+  const [preparedCase, setPreparedCase] = useState<PersistentCase>();
+  const [specimenForCase, setSpecimenForCase] = useState(false);
+  const [assignmentCase, setAssignmentCase] = useState<PersistentCase>();
   const [storage, setStorage] = useState<StorageMode>(initialDraft ? "temporary" : "checking");
   const [canonicalCase, setCanonicalCase] = useState<PersistentCase>();
   const [lease, setLease] = useState<Lease>();
@@ -648,11 +658,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     let record = await readDraft(id);
     let token: Lease | undefined;
     if (leaseRef.current?.id === id) token = leaseRef.current.lease;
-    else {
+    else if (access.can("draft.edit")) {
       await releasePending.current;
       try { token = await acquireLease(id); }
       catch (cause) {
-        if (!(cause instanceof ApiError && cause.status === 409 && record)) throw cause;
+        if (!(cause instanceof ApiError && [403, 409].includes(cause.status) && record)) throw cause;
         setError(errorMessage(cause));
       }
     }
@@ -804,6 +814,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       }
       try {
         setReports(await patientCases(patient.id));
+        if (!canReadReports) {
+          setModal(null);
+          setPreparedCase(registeredCase);
+          return;
+        }
         await loadPersistentReport(registeredCase.report_id, registeredCase.id);
       } catch {
         setUncertainCase(true);
@@ -845,6 +860,13 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function openPatient(id: string) { void navigate({ page: "patient", id }); }
+  function openCasePreparation(id: string) {
+    void perform(async () => {
+      const match = reports.find(item => item.id === id);
+      if (match?.case_id) setPreparedCase(await api<PersistentCase>(persistentPath(`/cases/${match.case_id}`)));
+    });
+  }
+
   function openReport(id: string) {
     void navigate({ page: "report", id });
   }
@@ -1099,10 +1121,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           onClick={() => void navigate({ page: "reports" })}><Icon name="file" size={16} /> Reports</button>
         <button type="button" aria-current={view === "search" || view === "patient" ? "page" : undefined}
           onClick={() => void navigate({ page: "search" })}><Icon name="user" size={16} /> Patients</button>
-        <button type="button" onClick={() => setModal("library")}><Icon name="template" size={16} /> Templates</button>
+        {access.can("template.use") && <button type="button" onClick={() => setModal("library")}><Icon name="template" size={16} /> Templates</button>}
         <button type="button" onClick={() => setModal("settings")}>Settings</button>
       </nav>
-      <button className="button primary nav-new" type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> New report</button>
+      {access.can("case.register") && <button className="button primary nav-new" type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> {canReadReports ? "New report" : "Register case"}</button>}
     </div></header>
     <main className="workspace" id="workspace">
       <div className="workspace-heading">
@@ -1138,7 +1160,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setModal("register");
       }} /></div>}
       {view === "patient" && patient && <PatientRecordView patient={patient} reports={reports} edit={() => setModal("editPatient")}
-        create={openNew} open={openReport} back={() => void navigate({ page: "search" })} busy={busy}
+        create={openNew} open={canReadReports ? openReport : openCasePreparation}
+        assign={access.managed && persistent && access.can("case.handover") ? id => void perform(async () => {
+          setAssignmentCase(await api<PersistentCase>(persistentPath(`/cases/${id}`)));
+        }) : undefined} back={() => void navigate({ page: "search" })} busy={busy}
         loadMore={persistent && moreCases ? () => void perform(async () => {
           const page = await patientCases(patient.id, caseOffset);
           setReports(previous => [...previous, ...page.filter(item => !previous.some(existing => existing.id === item.id))]);
@@ -1149,6 +1174,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       {view === "report" && savedNotice && !dirty && <p role="status">{persistent ? "Draft saved to PostgreSQL." : "Saved for this session."}</p>}
       {persistent && view === "report" && draft && <div className="workspace-actions">
         {dirty && <p role="status">Unsaved changes</p>}
+        {canonicalCase && access.managed && (access.can("case.assign") || access.can("case.handover")) &&
+          <button type="button" className="button secondary" disabled={dirty || busy} onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</button>}
         {!writable && <><p role="status">Read-only. Editing access is unavailable.</p>
           {!lease && !needsReload && <button className="button secondary" disabled={busy}
             onClick={() => void perform(() => refreshEditing(false))}>Retry editing</button>}
@@ -1159,11 +1186,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       {view === "missing" && <p>Use Reports or Patients to open a workspace.</p>}
       {view === "reports" && <section className="panel welcome" aria-labelledby="welcome-title">
         <span className="welcome-icon section-icon"><Icon name="file" size={28} /></span>
-        <h2 id="welcome-title">Start a pathology report</h2>
+        <h2 id="welcome-title">{canReadReports ? "Start a pathology report" : "Prepare a case"}</h2>
         <p>{persistent ? "Find a patient to open a registered report or register a new synthetic case."
           : "Create a draft for a synthetic case or open an example with two specimens."}</p>
         <div className="welcome-actions">
-          <button className="button primary" onClick={openNew} disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> New report</button>
+          <button className="button primary" onClick={openNew} disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> {canReadReports ? "New report" : "Register case"}</button>
           {storage === "temporary" && <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>}
         </div>
       </section>}
@@ -1177,7 +1204,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
           openPatient={revision === undefined ? undefined : () => openPatient(draft.patientId)} />
-        <ReportEditor readOnly={!writable} draft={draft} selected={selected} update={update}
+        <ReportEditor readOnly={!writable} managedIdentity={persistent && access.managed} draft={draft} selected={selected} update={update}
           specimenWorkspace={findings => <SpecimenWorkspace draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
           persistent={persistent} registered={registered} readOnly={!writable}
           registerSpecimen={persistent && !registered && selected ? () => setModal("registerSpecimen") : undefined}
@@ -1198,6 +1225,38 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           setTarget({ specimenId: selected?.id ?? "", section })} />
       </div>}
     </main>
+    {preparedCase && !specimenForCase && !assignmentCase && <Modal title="Prepare case" subtitle={preparedCase.accession_number}
+      close={() => setPreparedCase(undefined)} size="small-modal">
+      <div className="modal-scroll form-stack">
+        <p>Received {preparedCase.date_received}</p>
+        <p>{preparedCase.assigned_pathologist_id ? "Assigned to a pathologist" : "Unassigned"}</p>
+        {preparedCase.specimens.map(item => <p key={item.id}>{item.specimen_name}</p>)}
+        <ErrorText message={error} />
+      </div>
+      <footer className="modal-footer">
+        {access.can("case.assign") && <button className="button secondary" onClick={() => setAssignmentCase(preparedCase)}>Case assignment</button>}
+        {access.can("case.prepare") && <button className="button primary" onClick={() => setSpecimenForCase(true)}>Register specimen</button>}
+      </footer>
+    </Modal>}
+    {preparedCase && specimenForCase && <PersistentSpecimenForm catalog={catalog} correction={false}
+      pending={busy} error={error} close={() => setSpecimenForCase(false)} submit={metadata => void perform(async () => {
+        await post(persistentPath(`/cases/${preparedCase.id}/specimens`), metadata);
+        setPreparedCase(await api<PersistentCase>(persistentPath(`/cases/${preparedCase.id}`)));
+        setSpecimenForCase(false);
+        if (patient) setReports(await patientCases(patient.id));
+      })} />}
+    {assignmentCase && <CaseAssignment record={assignmentCase} close={() => setAssignmentCase(undefined)} saved={() => {
+      const id = assignmentCase.id;
+      setAssignmentCase(undefined);
+      void perform(async () => {
+        const updated = await api<PersistentCase>(persistentPath(`/cases/${id}`));
+        if (preparedCase?.id === id) setPreparedCase(updated);
+        if (canonicalCase?.id === id) {
+          setCanonicalCase(updated);
+          if (updated.assigned_pathologist_id !== access.id && !access.can("draft.override")) letGo();
+        }
+      });
+    }} />}
     {modal === "new" && patient && <NewReport close={close} create={create} pending={busy} error={error} patient={patient}
       persistent={persistent} uncertain={uncertainCase} reviewedCases={reviewedCases} open={openReport}
       acknowledge={() => { setUncertainCase(false); setReviewedCases(undefined); setError(""); }}

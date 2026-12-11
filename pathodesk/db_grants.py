@@ -14,7 +14,7 @@ _INSERT = (
 )
 _UPDATE = ("patients", "cases", "specimens", "reports", "report_drafts", "editing_locks")
 _DELETE = ("report_drafts", "editing_locks")
-_READ_ONLY = ("organizations", "templates", "template_versions", "users", "roles", "permissions", "user_roles", "role_permissions")
+_READ_ONLY = ("laboratories", "issued_report_access", "organizations", "templates", "template_versions", "users", "roles", "permissions", "user_roles", "role_permissions")
 
 AUTH_TABLE = "browser_auth_state"
 

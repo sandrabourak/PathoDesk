@@ -47,7 +47,7 @@ The archive command preserves existing definitions and rejects different content
 3. Enter the Keycloak application client secret and the PostgreSQL `pathodesk_app` password at their hidden prompts. Keep the launcher open. In the browser at `http://127.0.0.1:5173/`, sign in to Keycloak with your everyday Pathologist account and complete TOTP. Wait for **PostgreSQL storage** before working with records.
 4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished.
 
-The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, verifies realm discovery and checks for an active mapped synthetic account, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. Everyday use requires no database or Keycloak administrator password.
+The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, verifies realm discovery and checks for an active mapped synthetic account, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. Everyday use requires no database or Keycloak administrator password. Use the [clinical access guide](clinical-access.md) for role-specific workflows and migration setup.
 
 After updating the checkout, save any open edits, stop the launcher, and start it again. Vite can refresh the browser code while the running Python backend still serves the previous API.
 

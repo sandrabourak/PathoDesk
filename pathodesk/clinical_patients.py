@@ -10,6 +10,7 @@ from . import db_models as db
 from .clinical_commands import PatientDemographics
 from .clinical_repository import ClinicalError, audit, fields, identifier_owner, identifiers, patient_projection, record
 from .drafts import DraftPatientIdentifier
+from .permissions import OPERATING_LAB
 from .patients import identity
 from .patient_matching import demographic_match
 from .numbering import LAB_SYSTEM, format_lab_identifier, laboratory_search_candidates
@@ -33,14 +34,14 @@ def patient_details(session, patient):
 
 def find_identifier(session, system, value):
     identity = identifier_owner(session, system, value)
-    if identity is None:
+    if identity is None or session.get(db.Patient, identity).laboratory_id != OPERATING_LAB:
         raise ClinicalError(404, "record_not_found")
     return patient_details(session, record(session, db.Patient, identity))
 
 
 def search_patients(session, *, given, family, birth_date, laboratory_identifier, identifier, namespace, exact, limit, offset):
     patient, identity = db.Patient, db.PatientIdentifier
-    statement = select(patient)
+    statement = select(patient).where(patient.laboratory_id == OPERATING_LAB)
     for column, value in ((func.concat_ws(" ", patient.first_name, patient.middle_names), given),
                           (patient.last_name, family)):
         if value is not None:
@@ -81,7 +82,7 @@ def _check_demographic_matches(session, patient, confirmed):
     session.execute(select(func.pg_advisory_xact_lock(1346650113, patient.birth_date.toordinal())))
     submitted = identity(patient)
     candidates = session.scalars(select(db.Patient).where(
-        db.Patient.birth_date == patient.birth_date, db.Patient.id != patient.id,
+        db.Patient.laboratory_id == OPERATING_LAB, db.Patient.birth_date == patient.birth_date, db.Patient.id != patient.id,
         db.Patient.first_name.is_not(None), db.Patient.last_name.is_not(None),
     ).order_by(db.Patient.id))
     matches = [
@@ -115,6 +116,9 @@ def _insert_identifiers(session, patient, items, actor, *, skip_existing_lab=Fal
             if owner != patient.id:
                 if skip_existing_lab and item.system == LAB_SYSTEM:
                     return False
+                existing = session.get(db.Patient, owner)
+                if existing is None or existing.laboratory_id != OPERATING_LAB:
+                    raise ClinicalError(409, "identifier_unavailable")
                 raise ClinicalError(409, "identifier_already_registered", patient_id=owner)
     return True
 
@@ -138,7 +142,7 @@ def register_patient(session, command, actor, today):
         raise ClinicalError(422, "laboratory_identifier_reserved")
     values = command.model_dump(include=set(PatientDemographics.model_fields))
     with session.begin():
-        patient = db.Patient(**values, id=uuid4(), revision=1, created_by=actor, modified_by=actor)
+        patient = db.Patient(**values, id=uuid4(), laboratory_id=OPERATING_LAB, revision=1, created_by=actor, modified_by=actor)
         # The sequence is independent of accession numbering and does not
         # recycle failed allocations. Only a committed registration publishes it.
         lab = _allocate_lab_identifier(session)

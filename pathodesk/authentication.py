@@ -26,6 +26,7 @@ from .auth_store import AuthStore
 from .api_database import get_database_runtime
 from .db_models import Role, User, UserRole
 from .db_runtime import DatabaseFailure
+from .permissions import OPERATING_LAB, ROLE_DEFAULTS, effective_permissions
 
 # Use the server diagnostic log without enabling request URL logging.
 log = logging.getLogger("uvicorn.error").getChild("pathodesk.authentication")
@@ -33,7 +34,7 @@ router = APIRouter(prefix="/api/auth")
 COOKIE = "__Host-pathodesk"
 FLOW = "__Host-pathodesk-flow"
 ACR = "2"
-ROLES = ("Development Superadmin", "Administrator", "Accessioning Staff", "Pathologist", "External Clinician")
+ROLES = tuple(ROLE_DEFAULTS)
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 DESTINATION = re.compile(r"/(?:reports|patients)(?:/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?", re.I)
 
@@ -82,6 +83,7 @@ class Principal:
     id: UUID
     name: str
     roles: tuple[str, ...]
+    permissions: frozenset[str] = frozenset()
 
 
 class Authentication:
@@ -144,12 +146,13 @@ def configured(request: Request) -> Authentication:
 def provisioned(request: Request, issuer: str, subject: str) -> Principal | None:
     with get_database_runtime(request).session() as db:
         user = db.scalar(select(User).where(User.oidc_issuer == issuer, User.oidc_subject == subject,
-                                           User.is_active.is_(True), User.synthetic_access.is_(True)))
+                                           User.is_active.is_(True), User.synthetic_access.is_(True),
+                                           User.laboratory_id == OPERATING_LAB))
         if not user:
             return None
         roles = tuple(db.scalars(select(Role.name).join(UserRole).where(
             UserRole.user_id == user.id, Role.is_active.is_(True), Role.name.in_(ROLES)).order_by(Role.name)))
-        return Principal(user.id, f"{user.first_name} {user.last_name}", roles) if roles else None
+        return Principal(user.id, f"{user.first_name} {user.last_name}", roles, effective_permissions(db, user.id)) if roles else None
 
 
 def browser_session(request: Request, auth: Authentication) -> dict:
@@ -249,7 +252,7 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
 @router.get("/session")
 def current_session(request: Request, principal: Principal = Depends(authenticated)):
     return JSONResponse({"id": str(principal.id), "name": principal.name, "roles": principal.roles,
-                         "csrf": request.state.csrf}, headers={"Cache-Control": "no-store"})
+                         "csrf": request.state.csrf, "permissions": sorted(principal.permissions)}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/logout")

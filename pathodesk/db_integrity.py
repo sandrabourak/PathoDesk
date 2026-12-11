@@ -99,6 +99,8 @@ _REGISTERED = {
     "templates", "template_versions", "audit_events",
 }
 _PERMANENT_FIELDS = {
+    "patients": ("laboratory_id",),
+    "users": ("laboratory_id",),
     "patient_identifiers": ("patient_id", "system", "value"),
     "cases": ("patient_id", "accession_number"),
     "specimens": ("case_id", "identifier"),

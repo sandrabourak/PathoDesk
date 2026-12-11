@@ -1,0 +1,56 @@
+# Phase 9.2 clinical access
+
+PathoDesk reads active role memberships and permission grants from PostgreSQL on each authenticated request. Keycloak verifies the identity and MFA. Its token does not supply clinical permissions. Browser sessions continue to use the encrypted shared store. The session endpoint now returns the effective permission codes for the current identity.
+
+| Role | Default access |
+| --- | --- |
+| Development Superadmin | Broad synthetic access including draft override, assignment and forced lease release. |
+| Administrator | Case operations and assignment, including reasoned lease release. Clinical reports and patient search require a separate grant. |
+| Accessioning Staff | Patient registration and correction, case preparation, specimen registration and initial assignment. |
+| Pathologist | Laboratory patients and reports, templates, editing assigned drafts, claiming unassigned cases and controlled handover. |
+| External Clinician | Only explicitly granted clinical versions already sealed, authorized and issued. |
+
+Multiple roles contribute the union of their active permission grants. Future signing, amendments and deletion requests have no active operation in this milestone. Template and preview routes have explicit permissions. Protected clinical routes must declare a policy before the API can start.
+
+## Ownership and editing
+
+The operating laboratory owns patients and provisioned users. Cases inherit ownership through the patient, and reports, specimens and historical versions inherit it through the case. Referring organizations remain independent. This milestone enables one operating laboratory. It checks ownership in queries and before accessing individual resources. Existing identifiers and sequences retain their uniqueness behavior. Configuring a separate operating laboratory and independent numbering remains future work.
+
+Pathologist-created cases are assigned to their creator. Accessioning staff may create an unassigned case with supplied clinical information and register specimens using the restricted preparation operations. They cannot read or submit the full draft. Preparation cannot race a live editing lease. Report identities and clinical attribution are separate from case registration and specimen metadata. The saved reporting-pathologist name comes from the authenticated pathologist when findings are saved. An unassigned draft can be previewed without a reporting pathologist.
+
+Initial assignment and handover use the report lock, an expected assignment and a reason. A handover invalidates the previous lease and keeps saved findings. Administrators can separately release a specific lease with a reason. Assignment and release use existing audit events. Draft saves check current permission and assignment again under that same lock. A read-only user's preview uses saved findings. Temporary workspaces retain per-user synthetic isolation and are available only to users with the temporary-workspace permission.
+
+An issued-report grant is for a specific user and immutable version. A version must also have recorded authorization and issuance. External reads expose clinical report content and findings without internal template or review snapshots. The external workspace rechecks access during viewing and before JSON export.
+
+## Upgrade the regular local installation
+
+1. Save open drafts and stop the launcher. Back up the dedicated development database. As migration owner, run `python -m alembic upgrade head` and confirm `0005_clinical_access` is current.
+2. Reapply the [restricted database grants](database-migrations.md#role-provisioning). The migration backfills the operating laboratory, retains users and existing assignments, and seeds role permissions. The application login has read-only access to the authorization catalogue and issued access grants.
+3. Keep the existing Keycloak realm, issuer/sub mappings and session encryption key. Provision or review memberships under the migration owner using the [identity guide](authentication.md). Give ordinary reporting users the Pathologist role. Use separate synthetic accounts for Accessioning Staff, Administrator and External Clinician when validating those workspaces.
+4. Sign in as Accessioning Staff, register a synthetic case with supplied clinical information, add a specimen and assign a pathologist. Sign out and open that patient and case as the assigned Pathologist. Confirm the prepared clinical information and specimen are present, save a synthetic finding, and verify another pathologist sees the saved draft as read-only. Complete a handover and verify the previous lease can no longer save.
+5. External accounts start with no reports. An authorized migration owner may provision an explicit `issued_report_access(version_id, user_id)` row for an existing issued version in the operating laboratory. Do not create issuance merely to grant access. Verify a recipient sees only that version and can export it.
+
+### Provision an additional synthetic role
+
+Create the human account and require TOTP in Keycloak. Use its exact issuer and subject to insert the PathoDesk user in the operating laboratory as described in the identity guide. The migration already provides the role rows. To assign a role, use the migration owner and the verified PathoDesk user UUID in the following query. Repeat only for explicitly approved additional roles.
+
+```sql
+INSERT INTO pathodesk.user_roles (user_id, role_id)
+SELECT u.id, r.id
+FROM pathodesk.users AS u CROSS JOIN pathodesk.roles AS r
+WHERE u.id = '<verified-pathodesk-user-uuid>'
+  AND u.is_active AND u.synthetic_access
+  AND u.oidc_issuer IS NOT NULL AND u.oidc_subject IS NOT NULL
+  AND r.name = 'Accessioning Staff' AND r.is_active
+ON CONFLICT DO NOTHING;
+```
+
+For revocation, remove the approved role membership or the corresponding grant as migration owner. Open browser sessions reflect the change on the next authorized operation. Revoking a grant does not change author attribution or report assignment. Reassign work separately as needed.
+
+Phase 9.2 uses a synthetic-only deployment. Production access, account-administration interfaces and laboratory administration remain deferred.
+
+## Verification
+
+- The disposable PostgreSQL backend suite passed 132 tests with no skips. It exercised the authorization migration, all five roles, multiple-role grants, laboratory isolation, the accessioning-to-pathologist workflow, handover, clinical identity, lease release and recipient-specific issued-version access. Disposable schemas were removed.
+- The regular Playwright suite passed 121 tests, including the accessioning and external-clinician screens. The PostgreSQL-dependent browser workflow passed separately. TypeScript, the Vite build and Git whitespace checks passed.
+- A live local Keycloak and Edge run verified MFA, cross-worker sign-in, session continuity after worker restart, and that both workers denied clinical access after the same database permission was revoked. Temporary-workspace restart behavior was also verified.

@@ -12,11 +12,14 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import clinical_assignment as assignment
 from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patients as patients, db_models as db
 from .authentication import Principal, authenticated
+from .authorization import guard
+from .permissions import OPERATING_LAB
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
-    CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
+    CaseAssignment, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
     RegisterCase, RegisterPersistentPatient, SavePersistentDraft, SpecimenOrder,
 )
 from .clinical_repository import ClinicalError, case_specimens, fields, record, report_for_case
@@ -47,7 +50,13 @@ def actor_id(principal: Annotated[Principal, Depends(authenticated)]) -> UUID:
 
 
 router = APIRouter(prefix="/api/persistent", route_class=PersistentRoute, dependencies=[Depends(authenticated)])
-Database = Annotated[Session, Depends(get_database_session)]
+def clinical_session(principal: Annotated[Principal, Depends(authenticated)],
+                     session: Annotated[Session, Depends(get_database_session)]):
+    session.info["principal"] = principal
+    return session
+
+
+Database = Annotated[Session, Depends(clinical_session)]
 Actor = Annotated[UUID, Depends(actor_id)]
 
 
@@ -59,7 +68,7 @@ class LeaseToken(RecordModel):
     lease_id: UUID
 
 
-@router.get("/organizations")
+@router.get("/organizations", dependencies=[guard('case.read')])
 def organizations(session: Database, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
     return [fields(row) for row in session.scalars(
         select(db.Organization).where(db.Organization.is_active)
@@ -67,7 +76,7 @@ def organizations(session: Database, limit: int = Query(25, ge=1, le=100), offse
     )]
 
 
-@router.post("/patients", status_code=201)
+@router.post("/patients", status_code=201, dependencies=[guard('patient.register')])
 def register_patient(command: RegisterPersistentPatient, session: Database, actor: Actor, request: Request):
     require_configured_authorities(command.external_identifiers)
     with session.begin():
@@ -75,7 +84,7 @@ def register_patient(command: RegisterPersistentPatient, session: Database, acto
     return patients.register_patient(session, command, actor, today)
 
 
-@router.get("/patients")
+@router.get("/patients", dependencies=[guard('patient.read')])
 def search_patients(
     session: Database, response: Response, given: str | None = None, family: str | None = None,
     birth_date: CalendarDate | None = None, identifier: str | None = None,
@@ -91,17 +100,17 @@ def search_patients(
     return matches
 
 
-@router.get("/patients/by-identifier")
+@router.get("/patients/by-identifier", dependencies=[guard('patient.read')])
 def patient_by_identifier(system: str, value: str, session: Database):
     return patients.find_identifier(session, system, value)
 
 
-@router.get("/patients/{patient_id}")
+@router.get("/patients/{patient_id}", dependencies=[guard('patient.read', 'patient_id')])
 def patient_details(patient_id: UUID, session: Database):
     return patients.patient_details(session, record(session, db.Patient, patient_id))
 
 
-@router.patch("/patients/{patient_id}")
+@router.patch("/patients/{patient_id}", dependencies=[guard('patient.correct', 'patient_id')])
 def correct_patient(patient_id: UUID, command: CorrectPatient, session: Database, actor: Actor, request: Request):
     require_configured_authorities(command.add_identifiers)
     with session.begin():
@@ -109,7 +118,7 @@ def correct_patient(patient_id: UUID, command: CorrectPatient, session: Database
     return patients.correct_patient(session, patient_id, command, actor, today)
 
 
-@router.get("/patients/{patient_id}/cases")
+@router.get("/patients/{patient_id}/cases", dependencies=[guard('case.read', 'patient_id')])
 def patient_cases(patient_id: UUID, session: Database, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
     record(session, db.Patient, patient_id)
     return [cases.case_details(session, case) for case in session.scalars(
@@ -118,58 +127,58 @@ def patient_cases(patient_id: UUID, session: Database, limit: int = Query(25, ge
     )]
 
 
-@router.post("/patients/{patient_id}/cases", status_code=201)
+@router.post("/patients/{patient_id}/cases", status_code=201, dependencies=[guard('case.register', 'patient_id')])
 def register_case(patient_id: UUID, command: RegisterCase, session: Database, actor: Actor, request: Request):
     return cases.register_case(session, patient_id, command, actor, laboratory(request))
 
 
-@router.get("/cases")
+@router.get("/cases", dependencies=[guard('case.read')])
 def search_cases(accession: str, session: Database, exact: bool = False, limit: int = Query(25, ge=1, le=100)):
     criterion = db.Case.accession_number == accession if exact else db.Case.accession_number.contains(accession, autoescape=True)
     return [cases.case_details(session, case) for case in session.scalars(
-        select(db.Case).where(criterion).order_by(db.Case.accession_number).limit(limit)
+        select(db.Case).join(db.Patient).where(criterion, db.Patient.laboratory_id == OPERATING_LAB).order_by(db.Case.accession_number).limit(limit)
     )]
 
 
-@router.get("/cases/{case_id}")
+@router.get("/cases/{case_id}", dependencies=[guard('case.read', 'case_id')])
 def case_details(case_id: UUID, session: Database):
     return cases.case_details(session, record(session, db.Case, case_id))
 
 
-@router.put("/cases/{case_id}")
+@router.put("/cases/{case_id}", dependencies=[guard('case.prepare', 'case_id')])
 def correct_case(case_id: UUID, command: CorrectCase, session: Database, actor: Actor, request: Request):
     return drafts.correct_case(session, case_id, command, actor, laboratory(request))
 
 
-@router.get("/cases/{case_id}/specimens")
+@router.get("/cases/{case_id}/specimens", dependencies=[guard('case.read', 'case_id')])
 def specimens(case_id: UUID, session: Database):
     record(session, db.Case, case_id)
     return [fields(row) for row in case_specimens(session, case_id)]
 
 
-@router.post("/cases/{case_id}/specimens", status_code=201)
+@router.post("/cases/{case_id}/specimens", status_code=201, dependencies=[guard('case.prepare', 'case_id')])
 def register_specimen(case_id: UUID, command: DirectRegisterSpecimen, session: Database, actor: Actor, request: Request):
     return drafts.register_specimen(session, case_id, command, actor, laboratory(request))
 
 
-@router.get("/specimens/{specimen_id}")
+@router.get("/specimens/{specimen_id}", dependencies=[guard('case.read', 'specimen_id')])
 def specimen(specimen_id: UUID, session: Database):
     return fields(record(session, db.Specimen, specimen_id))
 
 
-@router.get("/specimens/{specimen_id}/chronology-exceptions")
+@router.get("/specimens/{specimen_id}/chronology-exceptions", dependencies=[guard('case.read', 'specimen_id')])
 def specimen_chronology_exceptions(specimen_id: UUID, session: Database,
                                   limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
     return cases.specimen_chronology_exceptions(session, specimen_id, limit, offset)
 
 
-@router.put("/cases/{case_id}/specimens/{specimen_id}")
+@router.put("/cases/{case_id}/specimens/{specimen_id}", dependencies=[guard('draft.edit', 'case_id', 'specimen_id')])
 def correct_specimen(case_id: UUID, specimen_id: UUID, command: CorrectSpecimen,
                      session: Database, actor: Actor, request: Request):
     return drafts.correct_specimen(session, case_id, specimen_id, command, actor, laboratory(request))
 
 
-@router.put("/cases/{case_id}/specimen-order")
+@router.put("/cases/{case_id}/specimen-order", dependencies=[guard('draft.edit', 'case_id')])
 def reorder_specimens(case_id: UUID, command: SpecimenOrder, session: Database, actor: Actor):
     return drafts.reorder_specimens(session, case_id, command, actor)
 
@@ -182,7 +191,7 @@ def _report_metadata(session, report):
             "latest_completed_version_id": latest, "current_issued_version_id": session.scalar(current_issued_version(report.id))}
 
 
-@router.get("/patients/{patient_id}/reports")
+@router.get("/patients/{patient_id}/reports", dependencies=[guard('report.read', 'patient_id')])
 def patient_reports(patient_id: UUID, session: Database, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
     record(session, db.Patient, patient_id)
     return [_report_metadata(session, row) for row in session.scalars(
@@ -191,17 +200,17 @@ def patient_reports(patient_id: UUID, session: Database, limit: int = Query(25, 
     )]
 
 
-@router.get("/cases/{case_id}/report")
+@router.get("/cases/{case_id}/report", dependencies=[guard('report.read', 'case_id')])
 def case_report(case_id: UUID, session: Database):
     return _report_metadata(session, report_for_case(session, case_id))
 
 
-@router.get("/reports/{report_id}")
+@router.get("/reports/{report_id}", dependencies=[guard('report.read', 'report_id')])
 def report_metadata(report_id: UUID, session: Database):
     return _report_metadata(session, record(session, db.Report, report_id))
 
 
-@router.get("/reports/{report_id}/versions")
+@router.get("/reports/{report_id}/versions", dependencies=[guard('report.read', 'report_id')])
 def versions(report_id: UUID, session: Database, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
     record(session, db.Report, report_id)
     return [fields(row) for row in session.scalars(
@@ -210,70 +219,120 @@ def versions(report_id: UUID, session: Database, limit: int = Query(25, ge=1, le
     )]
 
 
-@router.get("/reports/{report_id}/versions/{version_id}")
-def historical_version(report_id: UUID, version_id: UUID, session: Database):
+@router.get("/reports/{report_id}/versions/{version_id}", dependencies=[guard(('report.read', 'issued.read'), 'report_id')])
+def historical_version(report_id: UUID, version_id: UUID, session: Database,
+                       principal: Annotated[Principal, Depends(authenticated)]):
     row = record(session, db.ReportVersion, version_id)
     if row.report_id != report_id:
         raise ClinicalError(404, "record_not_found")
     authorization = session.get(db.ReportVersionAuthorization, version_id)
+    external = "report.read" not in principal.permissions
+    if external and (
+        row.sealed_at is None or authorization is None or authorization.issued_at is None
+        or session.get(db.IssuedReportAccess, (version_id, principal.id)) is None
+    ):
+        raise ClinicalError(404, "record_not_found")
     findings = session.scalars(select(db.SpecimenFindings).where(db.SpecimenFindings.report_version_id == version_id)
                                .order_by(db.SpecimenFindings.position, db.SpecimenFindings.id))
+    if external:
+        report_fields = ("diagnosis", "clinical_information", "comments", "report_date",
+                         "reporting_pathologist_name", "pathologist_title", "patient_snapshot", "case_snapshot")
+        specimen_fields = ("specimen_identifier", "specimen_name", "specimen_type", "anatomical_source",
+                           "gross_description", "microscopic_description", "immunohistochemistry",
+                           "special_stains", "molecular_studies")
+        return {"report": {key: getattr(row, key) for key in report_fields},
+                "specimens": [{key: getattr(item, key) for key in specimen_fields} for item in findings],
+                "issued_at": authorization.issued_at}
     return {"version": fields(row), "specimen_findings": [fields(item) for item in findings],
             "authorization": fields(authorization) if authorization else None}
 
 
-@router.post("/reports/{report_id}/lease", status_code=201)
+@router.post("/reports/{report_id}/lease", status_code=201, dependencies=[guard('draft.edit', 'report_id')])
 def acquire_lease(report_id: UUID, session: Database, actor: Actor):
     return drafts.acquire_lease(session, report_id, actor)
 
 
-@router.put("/reports/{report_id}/lease")
+@router.put("/reports/{report_id}/lease", dependencies=[guard('draft.edit', 'report_id')])
 def renew_lease(report_id: UUID, token: LeaseToken, session: Database, actor: Actor):
     return drafts.renew_lease(session, report_id, actor, token.lease_id)
 
 
-@router.delete("/reports/{report_id}/lease", status_code=204)
+@router.delete("/reports/{report_id}/lease", status_code=204, dependencies=[guard('draft.edit', 'report_id')])
 def release_lease(report_id: UUID, token: LeaseToken, session: Database, actor: Actor):
     drafts.release_lease(session, report_id, actor, token.lease_id)
     return Response(status_code=204)
 
 
-@router.get("/reports/{report_id}/draft")
+@router.get("/reports/{report_id}/draft", dependencies=[guard('report.read', 'report_id')])
 def draft_details(report_id: UUID, session: Database):
     return drafts.draft_details(session, record(session, db.Report, report_id), record(session, db.ReportDraft, report_id))
 
 
-@router.post("/reports/{report_id}/draft", status_code=201)
+@router.post("/reports/{report_id}/draft", status_code=201, dependencies=[guard('draft.edit', 'report_id')])
 def create_draft(report_id: UUID, token: LeaseToken, session: Database, actor: Actor):
     return drafts.create_draft(session, report_id, actor, token.lease_id)
 
 
-@router.put("/reports/{report_id}/draft")
+@router.put("/reports/{report_id}/draft", dependencies=[guard('draft.edit', 'report_id')])
 def save_draft(report_id: UUID, command: SavePersistentDraft, session: Database, actor: Actor):
     return drafts.save_draft(session, report_id, command, actor)
 
 
-@router.delete("/reports/{report_id}/draft", status_code=204)
+@router.delete("/reports/{report_id}/draft", status_code=204, dependencies=[guard('draft.edit', 'report_id')])
 def discard_draft(report_id: UUID, command: DraftAccess, session: Database, actor: Actor):
     drafts.discard_draft(session, report_id, command, actor)
     return Response(status_code=204)
 
 
-@router.post("/reports/{report_id}/draft/specimens")
+@router.post("/reports/{report_id}/draft/specimens", dependencies=[guard('draft.edit', 'report_id')])
 def promote_specimen(report_id: UUID, command: PromoteSpecimen, session: Database, actor: Actor, request: Request):
     return drafts.promote_specimen(session, report_id, command, actor, laboratory(request))
 
 
-@router.post("/reports/{report_id}/draft/specimens/{specimen_id}/reset")
+@router.post("/reports/{report_id}/draft/specimens/{specimen_id}/reset", dependencies=[guard('draft.edit', 'report_id')])
 def reset_specimen(report_id: UUID, specimen_id: UUID, command: DraftAccess, session: Database, actor: Actor):
     return drafts.reset_specimen(session, report_id, specimen_id, command, actor)
 
 
-@router.post("/reports/{report_id}/draft/diagnosis-review/acknowledge")
+@router.post("/reports/{report_id}/draft/diagnosis-review/acknowledge", dependencies=[guard('draft.edit', 'report_id')])
 def acknowledge_diagnosis_review(report_id: UUID, command: DraftAccess, session: Database, actor: Actor):
     return drafts.acknowledge_diagnosis_review(session, report_id, command, actor)
 
 
-@router.get("/reports/{report_id}/draft/contributions/{contribution_id}/template")
+@router.get("/reports/{report_id}/draft/contributions/{contribution_id}/template", dependencies=[guard('template.use', 'report_id')])
 def contribution_definition(report_id: UUID, contribution_id: UUID, session: Database):
     return drafts.archived_definition(session, report_id, contribution_id)
+
+@router.get("/pathologists", dependencies=[guard(("case.assign", "case.handover"))])
+def pathologists(session: Database):
+    return assignment.eligible_pathologists(session)
+
+
+@router.put("/cases/{case_id}/assignment", dependencies=[guard(("case.assign", "case.handover"), "case_id")])
+def assign_case(case_id: UUID, command: CaseAssignment, session: Database, actor: Actor):
+    return assignment.assign(session, case_id, command, actor)
+
+
+@router.get("/reports/{report_id}/administrative-lease", dependencies=[guard("lease.force", "report_id")])
+def inspect_lease(report_id: UUID, session: Database):
+    lease = session.get(db.EditingLock, report_id)
+    return {"lease_id": lease.lease_id, "expires_at": lease.expires_at} if lease else None
+
+
+@router.post("/reports/{report_id}/administrative-lease/release", status_code=204,
+             dependencies=[guard("lease.force", "report_id")])
+def force_release(report_id: UUID, command: ForcedLeaseRelease, session: Database, actor: Actor):
+    assignment.force_release(session, report_id, command, actor)
+    return Response(status_code=204)
+
+
+@router.get("/issued-reports", dependencies=[guard("issued.read")])
+def issued_reports(session: Database, principal: Annotated[Principal, Depends(authenticated)], limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
+    version, authorization = db.ReportVersion, db.ReportVersionAuthorization
+    rows = session.execute(select(version.id, version.report_id, version.report_date, authorization.issued_at)
+        .join(db.IssuedReportAccess).join(authorization, authorization.report_version_id == version.id)
+        .join(db.Case, db.Case.id == version.case_id).join(db.Patient)
+        .where(db.IssuedReportAccess.user_id == principal.id, version.sealed_at.is_not(None),
+               authorization.issued_at.is_not(None), db.Patient.laboratory_id == OPERATING_LAB)
+        .order_by(authorization.issued_at.desc(), version.id).limit(limit).offset(offset))
+    return [dict(row._mapping) for row in rows]

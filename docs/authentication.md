@@ -1,6 +1,6 @@
 # Phase 9.1 local identity setup
 
-Use an existing supported local Keycloak installation where available. Keep Keycloak, PostgreSQL, Vite and FastAPI bound to loopback, and use only synthetic PathoDesk records. Outside local development the configured issuer and browser origin must use HTTPS. The first release is scoped to explicitly provisioned synthetic users. It does not enforce production case assignment, role-specific actions or laboratory tenancy.
+Use an existing supported local Keycloak installation where available. Keep Keycloak, PostgreSQL, Vite and FastAPI bound to loopback, and use only synthetic PathoDesk records. Outside local development the configured issuer and browser origin must use HTTPS. The first release is scoped to explicitly provisioned synthetic users. See [clinical access](clinical-access.md) for role-specific actions and local case assignment. Production access and multi-laboratory deployment remain deferred.
 
 ## Start Keycloak locally
 
@@ -26,7 +26,7 @@ Reuse an existing supported installation or obtain the official Windows ZIP for 
 
 In the dedicated realm create separate human identities for the owner as Development Superadmin and for everyday work as Pathologist. Use temporary passwords delivered privately and require password update and OTP enrollment on first login. Obtain the immutable subject of each user from the realm administrator console (Keycloak user ID for the default public subject mapper), and use the exact realm issuer from discovery. Never map an account by username or email alone. Keep identifiers and account information out of source, especially provider credentials and TOTP recovery material.
 
-Stop the existing application launcher, then use the migration owner and the [administrative migration procedure](database-migrations.md#initialize-and-upgrade) to apply `0003_user_identity`. In pgAdmin connected to the dedicated local development database as `pathodesk_migrator`, execute this transaction after replacing the local placeholders. Use distinct accounts and exact IDs. An existing row with a conflicting username or identity causes rollback. Existing historical users keep their UUIDs and remain unavailable for sign-in unless explicitly provisioned.
+Stop the existing application launcher, then use the migration owner and the [administrative migration procedure](database-migrations.md#initialize-and-upgrade) to upgrade to `0005_clinical_access` (which includes `0003_user_identity`). In pgAdmin connected to the dedicated local development database as `pathodesk_migrator`, execute this transaction after replacing the local placeholders. Use distinct accounts and exact IDs. An existing row with a conflicting username or identity causes rollback. Existing historical users keep their UUIDs and remain unavailable for sign-in unless explicitly provisioned.
 
 ```sql
 BEGIN;
@@ -66,7 +66,7 @@ Temporary clinical data is available only through the dedicated `-Temporary` lau
 
 ## Upgrade and configure the local session key
 
-1. Stop PathoDesk. As the migration owner, run `python -m alembic upgrade head`, confirm `0004_shared_auth_state` is the current revision, then reapply the [restricted application grants](database-migrations.md#role-provisioning). Keep previously mapped accounts. Apply the provisioning transaction above only for accounts that have yet to be linked.
+1. Stop PathoDesk. As the migration owner, run `python -m alembic upgrade head`, confirm `0005_clinical_access` is the current revision, then reapply the [restricted application grants](database-migrations.md#role-provisioning). Keep previously mapped accounts. Apply the provisioning transaction above only for accounts that have yet to be linked.
 2. On Windows, create the per-user DPAPI-encrypted key once using the following PowerShell commands. Run the launcher under the same Windows account. The file is outside the repository. Keep its directory private and keep the encryption key separate from database backups.
 
    ```powershell

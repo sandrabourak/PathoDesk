@@ -29,6 +29,12 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
     if (typeof data?.detail === "string") throw new ApiError(data.detail, response.status, data.detail);
     if (typeof data?.detail?.code === "string") {
       const messages: Record<string, string> = {
+        permission_denied: "You do not have permission for this action.",
+        report_not_assigned: "This report can only be edited by its assigned pathologist.",
+        assignment_not_allowed: "You do not have permission to change this assignment.",
+        assignment_changed: "The case assignment has changed. Reopen the case before trying again.",
+        pathologist_not_eligible: "The selected pathologist is no longer eligible.",
+        identifier_unavailable: "This identifier is unavailable.",
         editing_lease_held: "This report is being edited in another session.",
         invalid_or_expired_lease: "Editing access expired. Your unsaved changes are still in this editor.",
         stale_draft_revision: "A newer draft is saved. Review the saved version before making further changes.",
