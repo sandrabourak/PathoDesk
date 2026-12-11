@@ -12,9 +12,11 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account>();
   const [locked, setLocked] = useState(true);
   const [checked, setChecked] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
+  const retrySession = useRef<() => void>(() => {});
 
   useEffect(() => {
     let active = true;
@@ -29,6 +31,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
           if (active && !current.signal.aborted) {
             setBrowserIdentity();
             setLocked(true);
+            setUnavailable(false);
             setError("");
           }
           return;
@@ -39,13 +42,14 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
           setBrowserIdentity(next);
           setAccount(next);
           setLocked(false);
+          setUnavailable(false);
           setError("");
         }
       } catch {
         if (active && !current.signal.aborted) {
           setBrowserIdentity();
           setLocked(true);
-          setError("Identity verification is unavailable. Try again when the service is ready.");
+          setUnavailable(true);
         }
       } finally {
         if (active && !current.signal.aborted) setChecked(true);
@@ -56,6 +60,11 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
       setLocked(true);
       void check();
     }
+    retrySession.current = () => {
+      setChecked(false);
+      setUnavailable(false);
+      void check();
+    };
     void check();
     const timer = window.setInterval(check, 5000);
     window.addEventListener("focus", check);
@@ -96,16 +105,28 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
         {account.permissions && !account.permissions.includes("patient.read") ? <RestrictedWorkspace /> : children}
       </AccessContext.Provider>
     </div>}
-    {locked && <main className="workspace"><section className="panel welcome">
-      <Logo decorative />
-      <h1>{account ? "Workspace locked" : "Sign in to PathoDesk"}</h1>
-      <ErrorText message={error || (new URLSearchParams(location.search).has("authentication")
-        ? "Sign-in failed. Check your credentials, MFA, and account provisioning." : "")} />
-      {!checked ? <p role="status">Checking your session…</p> : account ? <>
-        <p>Sign in as the same user to resume your working copy.</p>
-        <a className="button primary" href={login} target="_blank" rel="noopener noreferrer">Sign in in a new tab</a>
-      </> : <a className="button primary" href={login}>Sign in</a>}
-    </section></main>}
+    {locked && <main className="auth-page">
+      <div className="auth-column">
+        <header className="auth-brand"><Logo /><p>Pathology reporting workspace</p></header>
+        <section className="auth-card" aria-labelledby="auth-heading">
+          <h1 id="auth-heading">{account ? "Workspace locked" : unavailable
+            ? "Sign-in service unavailable" : "Welcome to PathoDesk"}</h1>
+          {!checked ? <p role="status">Checking your session…</p> : unavailable ? <>
+            <ErrorText message="PathoDesk could not check your session. Try again when the sign-in service is ready." />
+            {account && <p>Your working copy will be available after you reconnect as the same user.</p>}
+            <button type="button" className="button primary" onClick={retrySession.current}>Retry connection</button>
+          </> : account ? <>
+            <p>Sign in as the same user to resume your working copy.</p>
+            <a className="button primary" href={login} target="_blank" rel="noopener noreferrer">Sign in in a new tab</a>
+          </> : <>
+            <ErrorText message={new URLSearchParams(location.search).get("authentication") === "failed"
+              ? "Sign-in could not be completed. Try again or contact your administrator." : ""} />
+            <a className="button primary" href={login}>Sign in</a>
+          </>}
+        </section>
+        <footer className="auth-footer"><p>PathoDesk · Local development environment</p><p>Synthetic data only</p></footer>
+      </div>
+    </main>}
     {signingOut && !locked && <DecisionDialog decision={{ title: "Sign out",
       message: "Signing out closes this workspace. Save any draft changes you want to keep before continuing.",
       actions: [{ label: "Sign out", value: "logout" }],

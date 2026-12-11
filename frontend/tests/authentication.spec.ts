@@ -34,3 +34,32 @@ test("expired work stays hidden and only the same user recovers the working copy
   await expect(page.getByText("Synthetic 2", { exact: true })).toBeVisible();
   await expect(comments).not.toHaveValue("Unsaved synthetic private draft");
 });
+
+test("the branded authentication page covers service failure, retry and signed-out reflow", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  let available = false;
+  await page.route("**/api/auth/session", route =>
+    route.fulfill({ status: available ? 401 : 503, json: { detail: "Synthetic session response" } }));
+  await page.goto("/reports?storage=temporary");
+  await expect(page.getByRole("heading", { name: "Sign-in service unavailable" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "PathoDesk" })).toBeVisible();
+  await expect(page.getByText("Synthetic data only", { exact: true })).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry connection" });
+  await retry.focus();
+  await expect(retry).toBeFocused();
+  available = true;
+  await retry.press("Enter");
+  await expect(page.getByRole("heading", { name: "Welcome to PathoDesk" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in", exact: true }))
+    .toHaveAttribute("href", "/api/auth/login?return_to=%2Freports%3Fstorage%3Dtemporary");
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+});
+
+test("a failed sign-in retains a clear retry action", async ({ page }) => {
+  await page.route("**/api/auth/session", route => route.fulfill({ status: 401, json: {} }));
+  await page.goto("/?authentication=failed");
+  await expect(page.getByRole("alert")).toContainText("Sign-in could not be completed");
+  await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
+});

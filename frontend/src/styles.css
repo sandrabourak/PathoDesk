@@ -532,3 +532,30 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   .specimen-workspace .specimen-row { flex-basis: min(100%, 16rem); }
   .specimen-canvas { padding: var(--space-3); }
 }
+
+.auth-page {
+  display: grid;
+  place-items: safe center;
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  padding: var(--space-6) var(--space-4);
+  background: var(--canvas);
+}
+.auth-column { display: grid; gap: var(--space-6); width: min(100%, 25rem); }
+.auth-brand, .auth-footer { text-align: center; color: var(--text-secondary); font-size: var(--size-help); }
+.auth-brand .pathodesk-logo { max-width: 100%; font-size: min(2.2rem, 9vw); }
+.auth-brand p { margin-block-start: var(--space-2); }
+.auth-footer p + p { margin-block-start: var(--space-1); }
+.auth-card {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-6);
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  color: var(--text-secondary);
+  font-size: var(--size-help);
+}
+.auth-card h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
+.auth-card .button { width: 100%; min-height: var(--touch-size); text-decoration: none; }

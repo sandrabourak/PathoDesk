@@ -22,6 +22,21 @@ Reuse an existing supported installation or obtain the official Windows ZIP for 
 
 [Keycloak step-up authentication setup](https://www.keycloak.org/docs/latest/server_admin/index.html#creating-a-browser-login-flow-with-step-up-mechanism) and [Keycloak theme customization](https://www.keycloak.org/ui-customization/themes) describe the realm controls and authentication flow definitions.
 
+## Deploy the PathoDesk login theme
+
+Build the theme from the project root and copy it into the existing Keycloak installation.
+
+```powershell
+$theme = powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Build-KeycloakTheme.ps1
+Copy-Item -LiteralPath $theme -Destination .\local-data\keycloak-26.8.2\keycloak-26.8.2\themes -Recurse -Force
+```
+
+In the local Keycloak Admin Console, select the **pathodesk** realm and open **Realm settings ? Themes**. Set **Login theme** to **pathodesk** and save. If a browser still shows the old theme, restart the existing Keycloak process with the same startup command and reload in a fresh tab. Keep the existing realm database and client configuration.
+
+The theme inherits the Keycloak forms for credentials, password updates, authenticator enrollment and verification. Its footer, messages and stylesheet supply the PathoDesk branding, and a small presentation script arranges supporting text and labels. Keycloak continues to handle credentials, form validation, security tokens and authentication actions. The React sign-in gate uses the same palette and spacing, including a retry action when session verification is unavailable.
+
+Verification screenshots are stored locally under `local-data/authentication-screenshots/`. Keep account names, passwords, OTP codes and enrollment secrets out of screenshot captures.
+
 ## Provision the first two PathoDesk users
 
 In the dedicated realm create separate human identities for the owner as Development Superadmin and for everyday work as Pathologist. Use temporary passwords delivered privately and require password update and OTP enrollment on first login. Obtain the immutable subject of each user from the realm administrator console (Keycloak user ID for the default public subject mapper), and use the exact realm issuer from discovery. Never map an account by username or email alone. Keep identifiers and account information out of source, especially provider credentials and TOTP recovery material.
