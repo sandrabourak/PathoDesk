@@ -1,5 +1,278 @@
 import { expect, test } from "@playwright/test";
 
+for (const prefilled of [false, true]) {
+  test(`manual name entry reaches duplicate review ${prefilled ? "after replacing a search suggestion" : "from a blank form"}`, async ({ page }) => {
+    await page.route("**/api/health/ready", route => route.fulfill({
+      json: { database: "ready", persistent_api_storage: "postgresql" },
+    }));
+    await page.route("**/api/persistent/patients**", route => {
+      if (route.request().method() !== "POST") return route.fulfill({ json: [] });
+      expect(route.request().postDataJSON()).toMatchObject({
+        first_name: "Ahmod", last_name: "A", birth_date: "2001-01-01", confirmed_matches: [],
+      });
+      return route.fulfill({ status: 409, json: { detail: { code: "potential_duplicates", matches: [{
+        id: "10000000-0000-4000-8000-000000000091", first_name: "Ahmad", last_name: "A",
+        birth_date: "2001-01-01", match_reason: "first_name_one_edit",
+      }] } } });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Patients" }).click();
+    if (prefilled) await page.getByLabel("First name", { exact: true }).fill("Ahm");
+    await page.getByRole("button", { name: "Register new patient" }).click();
+    const form = page.getByRole("dialog", { name: "Register patient" });
+    const confirm = form.getByRole("button", { name: "Confirm First name" });
+    await expect(confirm).toHaveCount(prefilled ? 1 : 0);
+    await form.getByLabel("First name", { exact: true }).fill("ahmod");
+    await form.getByLabel("Last name", { exact: true }).fill("A");
+    await form.getByLabel("Date of birth", { exact: true }).fill("01.01.2001");
+    await expect(confirm).toHaveCount(0);
+    await form.getByRole("button", { name: "Register patient", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Potential duplicate patient" })).toBeVisible();
+  });
+}
+
+test("duplicate registration reviews all candidates and requires explicit confirmation after edits", async ({ page }) => {
+  const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "synthetic",
+    last_name: "review", birth_date: "1980-02-29", laboratory_identifier: "LAB-000105-5",
+    administrative_gender: "female", match_reason: "exact_names" };
+  const second = { ...first, id: "10000000-0000-4000-8000-000000000092",
+    middle_names: "Example", laboratory_identifier: "LAB-000108-6", match_reason: "first_name_one_edit" };
+  const confirmations: string[][] = [];
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      confirmations.push(body.confirmed_matches);
+      if (!body.confirmed_matches.length) return route.fulfill({
+        status: 409, json: { detail: { code: "potential_duplicates", matches: [first, second] } },
+      });
+      expect(body.email).toBe("review@example.invalid");
+      return route.fulfill({ json: { ...first, identifiers: [] } });
+    }
+    return route.fulfill({ json: route.request().url().endsWith(first.id) ? { ...first, identifiers: [] } : [] });
+  });
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const form = page.getByRole("dialog", { name: "Register patient" });
+  const review = page.getByRole("dialog", { name: "Potential duplicate patient" });
+  const register = form.getByRole("button", { name: "Register patient", exact: true });
+  await form.getByLabel("First name", { exact: true }).fill("Synthetic");
+  await form.getByLabel("Last name", { exact: true }).fill("Review");
+  await form.getByLabel("Date of birth", { exact: true }).fill("29.02.1980");
+  await form.getByRole("button", { name: "Email", exact: true }).click();
+  await form.getByRole("textbox", { name: "Email" }).fill("review@example.invalid");
+  await register.click();
+  await expect(review.getByText("LAB-000105-5")).toBeVisible();
+  await expect(review.getByText("LAB-000108-6")).toBeVisible();
+  await expect(review.getByRole("heading", { name: "Existing patient records" })).toBeVisible();
+  await expect(review.getByText("Matching names and date of birth.")).toBeVisible();
+  await expect(review.getByText(/First name differs by one edit/)).toBeVisible();
+  const back = review.getByRole("button", { name: "Return to registration" });
+  await expect(back).toBeFocused();
+  await back.press("Enter");
+  await expect(form.getByRole("textbox", { name: "Email" })).toHaveValue("review@example.invalid");
+  await form.getByLabel("Middle names").fill("Amended");
+  await register.click();
+  const distinct = review.getByRole("button", { name: "Register as a different patient" });
+  await distinct.click();
+  await page.getByRole("dialog", { name: "Register a different patient", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(confirmations).toEqual([[], []]);
+  await distinct.click();
+  await page.getByRole("dialog", { name: "Register a different patient", exact: true }).getByRole("button", { name: "Confirm registration", exact: true }).click();
+  await expect(review).toHaveCount(0);
+  expect(confirmations).toEqual([[], [], [first.id, second.id]]);
+});
+
+test("identifier search presents all matches with authority context and supports narrowing", async ({ page }) => {
+  const first = { id: "10000000-0000-4000-8000-000000000091", first_name: "Synthetic", last_name: "North",
+    birth_date: "1980-01-01", identifiers: [
+      { system: "https://pathodesk.example/laboratory-patient", value: "LAB-000000000572-4" },
+      { system: "urn:synthetic:north", value: "00017" },
+      { system: "urn:synthetic:historical", value: "OLD-17" },
+    ] };
+  const second = { ...first, id: "10000000-0000-4000-8000-000000000092", last_name: "South",
+    identifiers: [{ system: "urn:synthetic:south", value: "00017" }] };
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/issuing-authorities", route => route.fulfill({ json: [
+    { system: "urn:synthetic:north", name: "Synthetic North Hospital" },
+    { system: "urn:synthetic:south", name: "Synthetic South Hospital" },
+  ] }));
+  await page.route("**/api/persistent/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/cases")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith(first.id)) return route.fulfill({ json: first });
+    return route.fulfill({ json: url.searchParams.get("namespace") === "urn:synthetic:north" ? [first] : [first, second] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("button", { name: "Search external identifiers" }).click();
+  await page.getByLabel("External patient number").fill("00017");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Synthetic North Hospital · 00017", { exact: true })).toBeVisible();
+  await expect(page.getByText("Synthetic South Hospital · 00017", { exact: true })).toBeVisible();
+  await page.getByLabel("Issuing institution or system").selectOption({ label: "Synthetic North Hospital" });
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Synthetic North", exact: true }).click();
+  await expect(page.getByText("LAB-000000000572-4", { exact: true })).toBeVisible();
+  await expect(page.getByText("External patient number · Synthetic North Hospital", { exact: true })).toBeVisible();
+  await expect(page.getByText("External patient number · Issuing authority unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByText("OLD-17", { exact: true })).toBeVisible();
+  await expect(page.getByText("urn:synthetic:historical")).toHaveCount(0);
+});
+
+test("laboratory search submits an exact sequence without requiring a checksum", async ({ page }) => {
+  const patient = { id: "10000000-0000-4000-8000-000000000091", first_name: "Synthetic", last_name: "North",
+    birth_date: "1980-02-29", identifiers: [
+      { system: "https://pathodesk.example/laboratory-patient", value: "LAB-000000000105-5" },
+    ] };
+  const unrelated = { ...patient, id: "10000000-0000-4000-8000-000000000092", last_name: "South" };
+  const requests: URLSearchParams[] = [];
+  let releasePrevious: () => void = () => {};
+  const previous = new Promise<void>(resolve => { releasePrevious = resolve; });
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/patients?*", async route => {
+    const query = new URL(route.request().url()).searchParams;
+    requests.push(query);
+    const identifier = query.get("laboratory_identifier");
+    if (identifier === "000999") await previous;
+    if (identifier === "000888") return route.fulfill({ json: [unrelated] });
+    const matches = ["000105", "000105-5", "000000000105-5"];
+    await route.fulfill({ headers: { "X-PathoDesk-Laboratory-Search": "applied" },
+      json: identifier === null || identifier === "000999" ? [unrelated]
+      : matches.includes(identifier) ? [patient] : [] }).catch(() => {});
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  const field = page.getByRole("textbox", { name: "Laboratory patient number" });
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toBeVisible();
+  await field.pressSequentially("105");
+  await field.press("Enter");
+  await expect(field).toHaveValue("000105-");
+  await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+  expect(requests.at(-1)?.get("laboratory_identifier")).toBe("000105");
+
+  await field.fill("999");
+  await field.press("Enter");
+  await expect.poll(() => requests.at(-1)?.get("laboratory_identifier")).toBe("000999");
+  await field.fill("105-9");
+  await field.press("Enter");
+  await expect(page.getByText("No matching patients.")).toBeVisible();
+  releasePrevious();
+  await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
+
+  await field.fill("888");
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("The running backend did not confirm the laboratory filter.");
+  await expect(page.locator(".patient-results li")).toHaveCount(0);
+
+  await field.fill("");
+  await field.pressSequentially("0001055");
+  await expect(field).toHaveValue("000105-5");
+  await page.getByLabel("Date of birth", { exact: true }).pressSequentially("29021980");
+  await field.press("Enter");
+  await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
+  expect(requests.at(-1)?.get("birth_date")).toBe("1980-02-29");
+  for (const text of ["LAB-000000000105-5", "0001055"]) {
+    await field.evaluate((input, pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text", pasted);
+      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, text);
+    await expect(field).toHaveValue(text.startsWith("LAB") ? "000000000105-5" : "000105-5");
+    await field.press("Enter");
+    await expect(page.getByRole("button", { name: "Synthetic North" })).toBeVisible();
+  }
+  await field.press("End");
+  await field.press("Backspace");
+  await expect(field).toHaveValue("000105-");
+});
+
+test("registration confirms structured search suggestions and validates dates and demographic reasons inline", async ({ page }) => {
+  const patient = "10000000-0000-4000-8000-000000000091";
+  let submissions = 0;
+  const record = { id: patient, first_name: "Ana-María", last_name: "von der Leyen", birth_date: null,
+    identifiers: [], revision: 1 };
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/issuing-authorities", route => route.fulfill({ json: [] }));
+  await page.route("**/api/persistent/**", async route => {
+    if (route.request().method() === "POST") {
+      submissions++;
+      expect(route.request().postDataJSON()).toMatchObject({ first_name: "Ana-María", last_name: "von der Leyen",
+        birth_date: null, demographic_exceptions: { birth_date: "Date unavailable in referral." } });
+      if (submissions === 1) return route.fulfill({ status: 422, json: {
+        detail: { code: "invalid_request", issues: [{ code: "string_pattern_mismatch", path: ["body", "first_name"] }] },
+      } });
+      return route.fulfill({ json: record });
+    }
+    return route.fulfill({ json: route.request().url().endsWith(patient) ? record : [] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByLabel("First name", { exact: true }).fill("ana");
+  await page.getByLabel("Last name", { exact: true }).fill("von der Leyen");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Register new patient" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByRole("button", { name: "Add external identifier" }).click();
+  await expect(form.getByText(/Configure an issuing authority/)).toBeVisible();
+  await expect(form.getByLabel(/External patient number/)).toHaveCount(0);
+  const submit = form.getByRole("button", { name: "Register patient", exact: true });
+  const first = form.getByLabel("First name", { exact: true });
+  const birth = form.getByLabel("Date of birth", { exact: true });
+  const confirm = form.getByRole("button", { name: "Confirm First name" });
+  await expect(first).toHaveValue("ana");
+  await expect(form.getByLabel("Last name", { exact: true })).toHaveValue("von der Leyen");
+  await first.focus();
+  await first.press("Tab");
+  await expect(first).toHaveValue("Ana");
+  await birth.fill("29.02.1980");
+  await submit.click();
+  await expect(form.getByText("Confirm First name before registering.")).toBeVisible();
+  expect(submissions).toBe(0);
+  await confirm.click();
+  await expect(confirm).toHaveAttribute("aria-pressed", "true");
+  await first.fill("Ana-María");
+  await expect(confirm).toHaveCount(0);
+  await form.getByRole("button", { name: "Confirm Last name" }).click();
+  for (const date of ["31.02.1980", "29.02.1900", "12.05.2090"]) {
+    await birth.fill(date);
+    await submit.click();
+    await expect(birth).toHaveAttribute("aria-invalid", "true");
+  }
+  await birth.fill("");
+  await submit.click();
+  await form.getByRole("button", { name: "Add reason for missing Date of birth" }).click();
+  const reason = form.getByLabel("Reason for missing Date of birth", { exact: true });
+  await expect(reason).toBeFocused();
+  await reason.fill("Date unavailable in referral.");
+  await birth.fill("29.02.1980");
+  await expect(reason).toHaveCount(0);
+  await birth.fill("");
+  await submit.click();
+  await expect(reason).toHaveValue("");
+  await reason.fill("Date unavailable in referral.");
+  expect(submissions).toBe(0);
+  await submit.click();
+  await expect(first).toHaveAttribute("aria-invalid", "true");
+  await expect(first).toHaveValue("Ana-María");
+  await expect(form.getByText("Enter a valid First name.")).toBeVisible();
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "Ana-María von der Leyen" })).toBeVisible();
+  expect(submissions).toBe(2);
+});
+
 test("configured but unavailable storage never opens the temporary clinical workflow", async ({ page }) => {
   await page.route("**/api/health/ready", route => route.fulfill({
     status: 503, json: { database: "not_ready", persistent_api_storage: "postgresql" },
@@ -204,7 +477,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
   await expect(comments).toHaveValue("Synthetic unsaved content.");
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
   await expect(comments).toHaveAttribute("readonly", "");
   await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Add specimen", exact: true })).toBeDisabled();
@@ -215,18 +488,20 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   expect(await gross.evaluate(element => (element as HTMLTextAreaElement).selectionEnd)).toBe("Gross findings B".length);
   await expect(page.getByRole("button", { name: "Open templates for Gross description" })).toBeDisabled();
   expect(saved.draft.sections.comments).toBe("Synthetic saved content.");
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Reopen saved draft" }).click();
+  await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Discard unsaved changes and continue", exact: true }).click();
   await expect(comments).toHaveValue("Synthetic saved content.");
   await page.clock.fastForward(121_000);
   await expect.poll(() => leaseRenewals).toBe(1);
   await comments.fill("Synthetic unsaved after renewal.");
+  unavailable = true;
   failRenewal = true;
   await page.clock.fastForward(121_000);
-  await expect(page.getByText(/Editing access was lost/)).toBeVisible();
+  await expect(page.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
   await expect(comments).toHaveValue("Synthetic unsaved after renewal.");
   caseTimestamp = "2026-01-03T11:00:00.123457Z";
-  await page.getByRole("button", { name: "Retry editing" }).click();
+  failRenewal = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByText(/The saved draft has changed/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
   expect(temporary).toEqual([]);

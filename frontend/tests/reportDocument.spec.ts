@@ -1,4 +1,4 @@
-import { newReportForm, registerPatient } from "./patientWorkflow";
+import { editCaseDetails, newReportForm, registerPatient } from "./patientWorkflow";
 import { expect, test } from "@playwright/test";
 
 for (const service of ["Synthetic referral clinic", ""]) {
@@ -9,7 +9,7 @@ for (const service of ["Synthetic referral clinic", ""]) {
     await creation.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic specimen");
     await page.getByLabel("Reporting pathologist").fill("Dr. Example");
-    await page.getByLabel("Requesting service").fill(service);
+    await editCaseDetails(page, { "Requesting service": service });
     const validation = page.waitForResponse(response => response.url().endsWith("/api/reports/validate")
       && response.request().method() === "POST");
     await page.getByRole("button", { name: "Preview report" }).click();
@@ -50,11 +50,15 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await demographics.getByLabel("Last name").fill("Example-Familyname-With-Several-Established-Components");
   await demographics.getByRole("button", { name: "Save patient details" }).click();
   await expect(page.getByRole("heading", { name: "Synthetic Very Long Forename Example-Familyname-With-Several-Established-Components" })).toBeVisible();
-  await page.getByRole("link", { name: "Reports" }).click();
-  await page.getByLabel("Requesting service").fill("Synthetic consultation service");
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports", exact: true }).click();
+  await page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ }).click();
+  await editCaseDetails(page, { "Requesting service": "Synthetic consultation service" });
   await page.getByRole("combobox", { name: "Specimen name" }).fill(
     "Synthetic gastric specimen with a deliberately long descriptive name",
   );
+  await page.getByRole("combobox", { name: "Specimen name" }).press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity" })
+    .getByRole("button", { name: "Keep findings for review" }).click();
   await page.getByLabel("Collection date").fill("");
   await page.getByLabel("Comments", { exact: true }).fill("");
   const previewButton = page.getByRole("button", { name: "Preview report" });
@@ -147,8 +151,8 @@ test("a delayed validation cannot make a replacement draft printable", async ({ 
   await dialog.getByRole("button", { name: "Back to report" }).click();
   await registerPatient(page, "Synthetic", "Preview replacement");
   const creation = await newReportForm(page, "SYN-PREVIEW-NEW-CASE");
-  page.once("dialog", dialog => dialog.accept());
   await creation.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Discard unsaved changes and continue", exact: true }).click();
   await expect(creation).toHaveCount(0);
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic replacement specimen");
   await page.getByLabel("Reporting pathologist").fill("Dr. Example");

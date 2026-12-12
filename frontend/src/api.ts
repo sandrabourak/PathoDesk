@@ -4,20 +4,49 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, options?: RequestInit): Promise<T> {
+let browserIdentity: { id: string; csrf: string } | undefined;
+export function setBrowserIdentity(identity?: { id: string; csrf: string }) {
+  browserIdentity = identity;
+}
+
+export function isBrowserUser(id: string | undefined) {
+  return id !== undefined && browserIdentity?.id === id;
+}
+
+export async function api<T>(path: string, options?: RequestInit, validateResponse?: (response: Response) => void): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, options);
+    const headers = new Headers(options?.headers);
+    if (browserIdentity) {
+      headers.set("X-PathoDesk-User", browserIdentity.id);
+      if (options?.method && options.method !== "GET") headers.set("X-PathoDesk-CSRF", browserIdentity.csrf);
+    }
+    response = await fetch(`/api${path}`, { ...options, headers, cache: "no-store" });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new Error("Could not reach the local PathoDesk API. Check that the backend is running.");
   }
   const data = await response.json().catch(() => null);
+  if (response.status === 401) window.dispatchEvent(new Event("pathodesk:session-required"));
   if (response.status === 204) return undefined as T;
   if (!response.ok || data === null) {
     if (typeof data?.detail === "string") throw new ApiError(data.detail, response.status, data.detail);
     if (typeof data?.detail?.code === "string") {
       const messages: Record<string, string> = {
+        permission_denied: "You do not have permission for this action.",
+        fresh_authentication_required: "This action requires fresh identity verification. Your entries are kept here.",
+        identity_administration_unavailable: "The dedicated Keycloak administration client is not configured.",
+        identity_provider_failed: "Keycloak could not complete the request. Review the provider settings before retrying.",
+        provider_account_not_managed: "A realm administrator must approve this existing identity for PathoDesk account management.",
+        activation_unavailable: "The activation code is invalid, expired or already used.",
+        activation_required: "Complete activation or issue a new recovery code for this account.",
+        account_changed: "The account changed. Refresh the directory before editing it.",
+        last_administrator: "This action would remove the last active Administrator.",
+        report_not_assigned: "This report can only be edited by its assigned pathologist.",
+        assignment_not_allowed: "You do not have permission to change this assignment.",
+        assignment_changed: "The case assignment has changed. Reopen the case before trying again.",
+        pathologist_not_eligible: "The selected pathologist is no longer eligible.",
+        identifier_unavailable: "This identifier is unavailable.",
         editing_lease_held: "This report is being edited in another session.",
         invalid_or_expired_lease: "Editing access expired. Your unsaved changes are still in this editor.",
         stale_draft_revision: "A newer draft is saved. Review the saved version before making further changes.",
@@ -29,6 +58,10 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
         incompatible_template_association: "Select a compatible specimen name from the catalog or enter the specimen as free text.",
         correct_provisional_identity_before_registration: "Correct and save the provisional specimen name in the editor before registering it.",
         accession_already_registered: "This accession already belongs to a registered case.",
+        laboratory_identifier_sequence_exhausted: "The laboratory patient numbering capacity has been reached. Contact the laboratory administrator.",
+        laboratory_identifier_reserved: "PathoDesk assigns the laboratory patient number during registration.",
+        issuing_authority_not_configured: "The selected issuing authority is no longer configured. Reopen the form to refresh the list.",
+        issuing_authorities_unavailable: "The issuing authority directory is unavailable.",
         amendment_workflow_required: "This report requires the separate amendment workflow.",
         template_unavailable: "The archived template version is unavailable. The saved form and report text are preserved.",
         template_incompatible: "The archived template does not apply to the current specimen context. The saved form and report text are preserved.",
@@ -53,7 +86,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
       throw new ApiError(messages[code] ?? code.replaceAll("_", " "), response.status, data.detail);
     }
     if (Array.isArray(data?.detail)) {
-      throw new Error(data.detail.map((issue: { loc: (string | number)[]; msg: string }) => {
+      throw new ApiError(data.detail.map((issue: { loc: (string | number)[]; msg: string }) => {
         const field = issue.loc.at(-1);
         const labels: Record<string, string> = {
           given_names: "First name", family_name: "Last name", first_name: "First name", last_name: "Last name",
@@ -67,11 +100,12 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
         const message = issue.msg.replace(/^Value error, /, "")
           .replace("String should have at least 1 character", "Enter a value");
         return field && field !== "body" ? `${labels[field] ?? String(field).replaceAll("_", " ")}: ${message}` : message;
-      }).join("\n"));
+      }).join("\n"), response.status, data.detail);
     }
     throw new ApiError("The local API could not complete this request. Check that the backend is running and try again.",
       response.status, data?.detail);
   }
+  validateResponse?.(response);
   return data as T;
 }
 

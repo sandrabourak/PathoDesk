@@ -14,6 +14,14 @@ class DatabaseConfigurationError(ValueError):
     """Configuration failure with a message that contains no secret values."""
 
 
+DEMO_DATABASE = "pathodesk_demo"
+DEMO_ROLE = "pathodesk_demo_app"
+DEMO_OWNER = "pathodesk_demo_migrator"
+DEMO_SCHEMA = "pathodesk_demo"
+DEMO_MARKER = "PathoDesk disposable synthetic demo v1"
+DEMO_LOCK = 1847653193
+
+
 def _database_url(raw_url: str | None) -> URL:
     if not raw_url:
         raise DatabaseConfigurationError("Set PATHODESK_DATABASE_URL to a PostgreSQL psycopg URL")
@@ -76,10 +84,14 @@ class RuntimeDatabaseSettings:
     @classmethod
     def from_environment(cls):
         url = _database_url(os.environ.get("PATHODESK_DATABASE_URL"))
-        if url.username != "pathodesk_app" or url.database != "pathodesk":
+        schema = database_schema(os.environ.get("PATHODESK_DATABASE_SCHEMA", "pathodesk"))
+        demo = (url.username, url.database, schema) == (DEMO_ROLE, DEMO_DATABASE, DEMO_SCHEMA)
+        if not (demo and os.environ.get("PATHODESK_DISPOSABLE_DEMO") == "1") and (
+            url.username != "pathodesk_app" or url.database != "pathodesk"
+        ):
             raise DatabaseConfigurationError("Use the restricted pathodesk_app role and dedicated pathodesk database")
         return cls(
-            url, database_schema(os.environ.get("PATHODESK_DATABASE_SCHEMA", "pathodesk")), laboratory_timezone(),
+            url, schema, laboratory_timezone(),
             pool_size=_bounded_integer("PATHODESK_DB_POOL_SIZE", 5, 1, 20),
             max_overflow=_bounded_integer("PATHODESK_DB_MAX_OVERFLOW", 2, 0, 20),
             pool_timeout=_bounded_integer("PATHODESK_DB_POOL_TIMEOUT", 5, 1, 60),

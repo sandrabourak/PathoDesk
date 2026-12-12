@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
 
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app, library
 from pathodesk.templates import Template, load_templates
 
@@ -40,6 +41,7 @@ class PathoDeskApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(load_templates(root)[template.id], template)
 
     async def asyncSetUp(self):
+        self.enterContext(authenticated_fixture())
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
         self.gastric_context = {"specimen_type": "Endoscopic biopsy", "anatomical_source": "Gastric antrum"}
@@ -71,6 +73,19 @@ class PathoDeskApiTests(unittest.IsolatedAsyncioTestCase):
             **identifiers, "patient_id": " ", "accession_number": "CASE",
         })
         self.assertEqual(invalid.status_code, 422)
+
+    async def test_patient_registration_requires_a_valid_calendar_date(self):
+        body = {"request_id": str(uuid4()), "first_name": "Ana-María", "last_name": "O’Neill-McDonald"}
+        for value in (None, "20220-05-12", "1900-02-29", "1980-02-30", "2090-05-12"):
+            with self.subTest(value=value):
+                rejected = await self.client.post("/api/patients", json={**body, "birth_date": value})
+                self.assertEqual(rejected.status_code, 422)
+                self.assertEqual(rejected.json()["detail"][0]["loc"], ["body", "birth_date"])
+        created = await self.client.post("/api/patients", json={**body, "birth_date": "1980-02-29"})
+        self.assertEqual(created.status_code, 201)
+        retrieved = await self.client.get(f"/api/patients/{created.json()['id']}")
+        self.assertEqual(retrieved.json()["birth_date"], "1980-02-29")
+        self.assertEqual(retrieved.json()["last_name"], body["last_name"])
 
     async def test_template_catalog_definition_and_filter(self):
         summaries = (await self.client.get("/api/templates")).json()

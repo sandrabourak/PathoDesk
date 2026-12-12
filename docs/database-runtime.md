@@ -31,7 +31,7 @@ try {
 }
 ```
 
-For ordinary startup, use the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It configures the restricted login, schema, timezone and active development actor, checks readiness, and starts both servers. Keep the migration-owner session separate from everyday use.
+For ordinary startup, use the [Windows launcher procedure](gui.md#everyday-postgresql-startup). It configures the restricted login, schema and timezone, and verifies the local Keycloak realm and mapped users, checks readiness, and starts both servers. Keep the migration-owner session separate from everyday use.
 
 ## Engine, sessions and transactions
 
@@ -51,13 +51,26 @@ Use `with session.begin():` at the service boundary, or `with runtime.transactio
 
 Restart the backend after changes to database grants, credentials or runtime connection configuration. This disposes the pool and establishes fresh, verified connections under the new settings.
 
+### PostgreSQL locale for patient-name search
+
+Patient-name search compares lowercased strings. PostgreSQL lowercases the stored name using the column's collation, normally inherited from the database, and Python lowercases the supplied search text. Provision new installations with UTF-8 and Unicode-aware case mapping. The disposable verification uses ICU `de-DE`. The `C` and `POSIX` collations can leave accented uppercase letters unchanged, causing case-insensitive searches to miss matching names. Case-insensitive search preserves diacritics. [PostgreSQL collation support](https://www.postgresql.org/docs/current/collation.html)
+
+Run this read-only check on the PathoDesk database. The case mapping result should be true.
+
+```sql
+SELECT current_setting('server_encoding') AS encoding,
+       lower(U&'\00C4NA') = U&'\00E4na' AS accented_case_mapping;
+```
+
+Changing the locale of an existing installation requires a separately approved database change.
+
 ## Readiness and error handling
 
-`GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 for `ready`. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`. The original clinical routes still report `clinical_storage: temporary_session`. The separate `persistent_api_storage` field reports the Step 11 actor configuration as `postgresql` or `disabled`. The persistent routes validate readiness and actor access independently. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.
+`GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 when PostgreSQL is ready and the authentication settings are configured. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`. The original clinical routes still report `clinical_storage: temporary_session`. The separate `persistent_api_storage` field reports whether the persistent API is configured as `postgresql` or `disabled`. `authentication: configured` reports local configuration, while the launcher separately checks provider discovery. Each request independently verifies the current provider session and mapped PathoDesk user. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.
 
 Readiness performs catalog inspection in a read-only transaction. It compares all required effective table and column privileges with the same policy used to provision grants. It rejects unexpected privileges such as schema creation, unauthorized deletion, historical modification, truncation, trigger administration, grant options and migration tracking access. It checks every required integrity trigger for its table, target function, event, execution level, deferral and enabled state in normal application sessions. No extra grants are required.
 
-Readiness does not read the contents of `alembic_version`. Confirm that `alembic current` reports `0002_lab_identifier_sequence (head)` and check schema drift with `alembic check` under the migrator identity before enabling the application. Startup performs no migration. Readiness does not verify trigger function bodies, exact migration revisions or the entire server security configuration.
+Readiness does not read the contents of `alembic_version`. Confirm that `alembic current` reports `0009_account_credential_state (head)` and check schema drift with `alembic check` under the migrator identity before enabling the application. Startup performs no migration. Readiness does not verify trigger function bodies, exact migration revisions or the entire server security configuration.
 
 Database failures retain an internal category and SQLSTATE where available. Constraint failures map to a generic 409. Connectivity, authentication, timeout, serialization and deadlock failures return a generic 503. Unexpected transaction errors return a generic 500. Public responses must never include raw driver errors, SQL, credentials, or clinical values. Future services may retry an entire serializable or deadlocked transaction with bounded attempts after confirming it did not commit and that the operation is safe to retry. The foundation performs no automatic write retries.
 

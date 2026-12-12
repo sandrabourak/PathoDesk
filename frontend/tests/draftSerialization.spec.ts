@@ -1,3 +1,4 @@
+import { editorMetadataValue } from "./patientWorkflow";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { restoreDraft, serializeDraft, type SerializedReportDraft } from "../src/draftSerialization";
@@ -82,8 +83,8 @@ test("working draft round-trips through the backend and restores confirmed templ
   await mountDraft(page, saved);
   await expect(page.getByText("Review retained findings for Specimen A.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Specimen A$/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Patient identifier")).toHaveValue("000012");
-  await expect(page.getByLabel("Patient identifier")).toHaveAttribute("readonly", "");
+  await expect(editorMetadataValue(page, "Patient identifier")).toHaveText("000012");
+  await expect(page.getByRole("region", { name: "Patient information" }).locator("input")).toHaveCount(0);
   const expected = updatePrimaryPatientIdentifier(restored, "000078");
   expect(expected.identifiers).toEqual([fixture.patient.identifiers[0], { ...fixture.patient.identifiers[1], value: "000078" }]);
   const generation = page.waitForRequest(item => item.url().endsWith("/generate"));
@@ -192,13 +193,13 @@ test("removing immunohistochemistry clears its saved form even when its text was
   const remove = page.getByRole("button", { name: "Remove immunohistochemistry section" });
   const open = page.getByRole("button", { name: "Open templates for Immunohistochemistry" });
   const template = page.getByRole("dialog", { name: "Immunohistochemistry template" });
-  page.once("dialog", dialog => dialog.dismiss());
   await remove.click();
+  await page.getByRole("dialog", { name: "Remove immunohistochemistry", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await open.click();
   await expect(template.getByRole("combobox", { name: "Applicable template" })).toContainText("synthetic_ihc");
   await template.getByRole("button", { name: "Close dialog" }).click();
-  page.once("dialog", dialog => dialog.accept());
   await remove.click();
+  await page.getByRole("dialog", { name: "Remove immunohistochemistry", exact: true }).getByRole("button", { name: "Remove section", exact: true }).click();
   await page.getByRole("button", { name: "Add immunohistochemistry" }).click();
   await expect(page.getByRole("textbox", { name: "Immunohistochemistry", exact: true })).toHaveValue("");
   await open.click();

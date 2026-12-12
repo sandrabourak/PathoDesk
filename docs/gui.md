@@ -12,15 +12,9 @@ python -m venv .venv
 npm.cmd --prefix frontend ci
 ```
 
-In the original workspace the launcher uses the existing interpreter at `.local-python\tools\python.exe` when available. The dedicated database `pathodesk`, application schema `pathodesk`, restricted login `pathodesk_app` and approved synthetic development actor must already exist. A new workstation needs one-time [database provisioning](database-runtime.md#provision-the-local-development-database). The daily launcher applies no migrations and creates no database objects.
+In the original workspace the launcher uses the existing interpreter at `.local-python\tools\python.exe` when available. The dedicated database `pathodesk`, application schema `pathodesk`, restricted login `pathodesk_app` must already exist. A new workstation needs one-time [database provisioning](database-runtime.md#provision-the-local-development-database). The daily launcher applies no migrations and creates no database objects.
 
-If the launcher reports a missing development actor, connect to the **`pathodesk` development database as `pathodesk_migrator`** in pgAdmin and run this one-time setup. It adds the approved actor if missing and leaves any existing actor record intact. If an existing actor is inactive, resolve that separately before launch.
-
-```sql
-INSERT INTO pathodesk.users (id, username, first_name, last_name, is_active)
-VALUES (gen_random_uuid(), 'pathodesk-step11-development', 'Synthetic', 'Development', true)
-ON CONFLICT (username) DO NOTHING;
-```
+Configure the [local Keycloak realm, database migrations, session encryption key and two synthetic accounts](authentication.md) before the first launch. Keep the realm running while using PathoDesk.
 
 For saved forms to reopen against exact definitions, archive the authorized local template catalog once. From the project root, run the following in a separate PowerShell terminal. Use `.\.local-python\tools\python.exe` in place of the virtual-environment interpreter if that is the Python environment you installed.
 
@@ -42,16 +36,20 @@ The archive command preserves existing definitions and rejects different content
 ## Everyday PostgreSQL startup
 
 1. Open PowerShell in the PathoDesk project root. Close any old PathoDesk backend and Vite terminals using ports 8000 and 5173.
-2. Run the launcher.
+2. Set the non-secret issuer and client ID for your local realm, then run the launcher. Use the same values configured in Keycloak.
 
    ```powershell
+   $env:PATHODESK_OIDC_ISSUER = 'http://127.0.0.1:8080/realms/pathodesk'
+   $env:PATHODESK_OIDC_CLIENT_ID = 'pathodesk-web'
    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Start-PathoDesk.ps1
    ```
 
-3. Enter the **`pathodesk_app` password** at the hidden prompt. Keep the launcher terminal open. The browser opens at `http://127.0.0.1:5173/`. Wait for **PostgreSQL storage** before registering records or opening a draft.
-4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished.
+3. Enter the Keycloak application client secret and the PostgreSQL `pathodesk_app` password at their hidden prompts. Keep the launcher open. In the browser at `http://127.0.0.1:5173/`, sign in to Keycloak with your everyday Pathologist account and complete TOTP. Wait for **PostgreSQL storage** before working with records.
+4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished. Windows stops the backend and frontend processes owned by that launcher, including their workers. PostgreSQL and Keycloak continue running.
 
-The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, finds the existing active synthetic actor, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. You do not need to set environment variables or enter an administrator password for everyday use.
+The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, verifies realm discovery and checks for an active mapped synthetic account, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. Everyday use requires no database or Keycloak administrator password. Use the [clinical access guide](clinical-access.md) for role-specific workflows and migration setup.
+
+After updating the checkout, save any open edits, stop the launcher, and start it again. Vite can refresh the browser code while the running Python backend still serves the previous API.
 
 If you already maintain a libpq password file protected by your Windows user account, pass `-UsePasswordFile` to skip the prompt. The launcher recognizes the usual `%APPDATA%\postgresql\pgpass.conf` location or a locally configured `PGPASSFILE`. The entry must match host `127.0.0.1`, port `5432`, database `pathodesk` and role `pathodesk_app`. Keep that file outside the repository. The default prompt passes the credential only to the PostgreSQL preflight and backend process.
 
@@ -61,15 +59,37 @@ If you already maintain a libpq password file protected by your Windows user acc
 | --- | --- |
 | Port 8000 or 5173 is occupied | Stop the old PathoDesk terminals you own. To run alongside them, pass a distinct pair such as `-ApiPort 18442 -WebPort 15442` and open the URL printed by the launcher. |
 | PostgreSQL service or listener check fails | Start the PostgreSQL Windows service from Services if stopped. Keep port 5432 bound only to loopback. |
-| PostgreSQL preflight or synthetic actor check fails | Verify the application-role password and the existing development database setup. The launcher leaves the database unchanged. |
+| Preflight or synthetic identity check fails | Verify Keycloak discovery, the mapped active user and role, the applied identity migration and the application-role password. The launcher leaves the database unchanged. |
 | The browser reports persistent storage unavailable | Use the launcher, open the exact URL it prints, and click **Retry connection**. Normal startup stays blocked until PostgreSQL is ready. |
+| The running backend did not confirm the laboratory filter | Save open edits, stop the launcher serving that browser tab, and restart it from the updated checkout. |
 | A local server fails to start | Read the matching backend or frontend error log under the ignored `local-data/` directory. |
 
 For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready`. Ordinary startup requires `database: ready` and `persistent_api_storage: postgresql`. The separate `clinical_storage: temporary_session` field identifies the legacy API contract and does not determine the editor's active mode.
 
+## Navigate the workspace
+
+The logo and **Reports** return to the Reports overview. **Patients** returns to the search workspace with its current criteria. Breadcrumbs lead to the parent workspace, and browser Back and Forward follow visited pages. The report editor also links to the associated patient record. Templates, Settings, preview, and registration open as dialogs over the current destination.
+
+| Destination | Route |
+| --- | --- |
+| Reports overview | `/` or `/reports` |
+| Report editor | `/reports/<report UUID>` |
+| Patient search | `/patients` |
+| Patient record | `/patients/<patient UUID>` |
+
+Direct routes retrieve the current records, subject to availability and editing access. Temporary mode carries `?storage=temporary` through navigation. The browser stores route IDs and a numeric history position. Search input, filters, scroll positions, and selected specimens are kept in page memory. Refresh and tab closure clear that context.
+
+**Recently opened reports** shows up to 20 successful opens in recency order. Reopening moves the report to the top. Filter by accession, patient name, or laboratory number. The overview reads record details from the existing APIs and marks the active unsaved report. Refresh clears recent access history. Opening a report leaves its clinical modification timestamp and versions alone.
+
+A visit to another workspace can keep the current working copy. A clean PostgreSQL draft releases its lease when leaving the editor. A dirty working copy can keep and renew its lease in the background. Returning after a lease release checks the current saved revision and case before allowing edits. If access or the saved baseline changes, the editor keeps unsaved content available for review. In-app confirmations protect replacement, browser history transitions with a dirty draft, and dirty patient forms. **Save draft and continue** waits for success. **Discard unsaved changes** preserves the last saved draft. **Discard working draft** remains a separate explicit action.
+
+Browser refresh, tab closure and leaving the site can still show the browser's own unsaved-work warning. Navigation between existing app history entries restores the prior URL before asking for a decision.
+
+Navigation verification covered direct routes, refresh, Back and Forward, cancelled navigation, a failed save followed by a successful retry, and delayed record retrieval. A live check on ports 5173 and 8000 registered a synthetic patient and two reports, confirmed **Draft saved to PostgreSQL**, reopened the saved draft, and checked recent ordering and search restoration. The disposable PostgreSQL backend and browser integration suites passed, with the optional maintenance-role check skipped.
+
 ## Work with persistent records
 
-- Use **Patients** to search by name, date of birth or identifier. Registration needs names and birth date or an explicit reason for missing data. Review identifier matches or demographic duplicates before proceeding. PostgreSQL issues the permanent laboratory identifier in the form `LAB-` plus twelve digits and a Damm check digit. Existing identifiers stay unchanged.
+- Use **Patients** to search by name, date of birth, laboratory patient number or external patient number. Select an issuing authority to narrow identifier searches. When the same external number matches different authorities, review the authority, demographics and laboratory number before choosing a patient. Registration needs names and birth date or an explicit reason for missing data. PostgreSQL issues new permanent numbers in the form `LAB-NNNNNN-C` with six sequence digits and a calculated Damm check digit. Previously issued numbers keep their stored format.
 - Choose **Create new report** from a patient record. Provide the required case receipt date and any referral details. The server issues the accession and creates the case and report together. Use **Load more reports** for additional cases.
 - Use **Add specimen** to register one directly or record provisional findings before registering it. Registration assigns the permanent specimen identifier, normally the accession followed by an alphabetical suffix. Promotion preserves the provisional specimen UUID and its findings. Use the correction and reorder actions to manage registered metadata. Reset clears draft findings. Provisional specimens support removal and undo. Registered specimens remain associated with the case.
 - Select a specimen name from the catalog to enable applicable templates. A custom name supports manual reporting. Review the generated text before inserting it, and choose **Append** or **Replace** when available. Saved forms reopen with their original archived definition when available. If inserted text has been edited or deleted, review its replacement location explicitly.
@@ -78,7 +98,40 @@ For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.
 
 Acknowledging a specimen or Diagnosis review does not authorize or sign a report. The editor supports working drafts and local synthetic use. Production authentication, authorization, issuance and registered specimen cancellation remain out of scope. The educational template catalog is clinically unvalidated. Private G085 files need an authorized local copy.
 
+### Register a patient
+
+Use the separate **First name** and **Last name** search fields to carry a name into registration. The tick beside each suggestion confirms that field. Typing a replacement makes it a manual entry and removes the confirmation control for that field. A single mixed search, such as the temporary editor's search, stays visible as a reference. Ordinary lowercase names capitalize when you leave the field. Compound names, surname particles and existing capitalization retain their spelling.
+
+Enter the sequence in **Laboratory patient number** and press Enter. For example, `105` displays as `LAB-000105-X` and finds the exact sequence in either stored format. The final X indicates an optional checksum. After six sequence digits, the next digit enters the checksum position. You can also paste a complete current or historical number. If you supply a checksum, it must match the stored value. Search also accepts DD.MM.YYYY and the same calendar as registration. Expand **Search external identifiers** to enter an external patient number and optionally choose its issuer or require an exact external number.
+
+Enter the date of birth as DD.MM.YYYY or use the calendar icon. You can also paste a complete ISO date. When a required demographic is unavailable, record the reason at the end of the persistent registration form. Expand **Address**, **Telephone** or **Email** as needed. Collapsing a row keeps its values. For a known external identifier, select **Add external identifier**, choose its established issuing institution or system, and enter the number as issued, including leading zeroes.
+
+If registration detects a potential duplicate, review the candidate names, laboratory numbers, and matching reasons in the **Potential duplicate patient** dialog. Open an existing record to abandon registration, return to keep editing the form, or choose **Register as a different patient** and confirm. The backend checks the candidates again and continues to enforce external identifier uniqueness.
+
+### Configure external issuing authorities
+
+Set `PATHODESK_ISSUING_AUTHORITIES` in the same PowerShell session before running the normal launcher. This example uses a fictional hospital with two distinct systems.
+
+```powershell
+$env:PATHODESK_ISSUING_AUTHORITIES = @'
+[
+  {"system":"urn:synthetic:sample-hospital:mrn","name":"Synthetic Sample Hospital — MRN"},
+  {"system":"urn:synthetic:sample-hospital:ehr","name":"Synthetic Sample Hospital — EHR"}
+]
+'@
+```
+
+For an installation, use each issuing system's confirmed canonical URI and a distinct human-readable label. Keep the mapping with the installation configuration and start PathoDesk from that environment. An unset directory leaves external identifier entry unavailable while registration remains usable. Historical identifiers with an unavailable authority keep their original number and namespace. Patient screens show **Issuing authority unavailable**.
+
+Enter **Date of birth** as `DD.MM.YYYY` or use **Calendar**. A complete ISO date pasted into the field is also accepted and displays as `DD.MM.YYYY`. The API still receives `YYYY-MM-DD` and stores a calendar date. A partial date cannot stand in for a known date. In PostgreSQL mode, a dagger marks demographics that can be omitted for an explicit reason. Use the inline link to enter that reason at the bottom of the form. An asterisk marks a required field. Temporary mode requires the three identity fields and does not store demographic exceptions.
+
+Review invalid fields in place and retry after correcting them. Existing patient and report data are independent. The patient breadcrumb shows the current patient, and the report breadcrumb shows the current report accession.
+
 ### Editing and preview details
+
+The report editor shows patient and case details in read-only summaries at the top. Use **Open patient record** for demographic changes, **Correct case details** for a registered case, or **Edit case details** in a temporary session. The editor displays a case receipt date when available. It has no separate draft-generation date.
+
+The specimen selector uses notebook-style buttons with a pressed state and a check mark. Click a specimen or use Left and Right Arrow while a specimen button has focus. Accents rotate by specimen position through powder blue, blush pink, mint cream, soft apricot, and lilac mist. The selected accent carries into the specimen fields and findings. Reordering specimens changes their position-based accents.
 
 The template picker uses the selected specimen and report section. Type part of a name such as `gastric bi`, then confirm a catalog suggestion with the mouse or keyboard. The template dialog keeps report-owned forms tied to their original specimen context. Removing a provisional specimen or resetting specimen findings leaves shared content intact. A meaningful specimen identity change can require review before using the retained findings.
 
@@ -97,15 +150,31 @@ Legacy snapshots are validated through the backend before restoration. Specimen-
 
 Records entered under a **Temporary session** banner cannot be recovered from PostgreSQL after the session backend stops. Existing PostgreSQL records should reappear when the persistent launcher connects to the dedicated database.
 
+## Account administration and demo maintenance
+
+The [administration guide](administration.md) describes the profile, invitation and recovery workflows, the dedicated Keycloak service account, and the separate disposable demo launcher setup. Use the everyday launcher above for ordinary synthetic development.
+
+## Saving and recovering an active report
+
+After session expiry, the sign-in tab verifies the same account and directs the user back to their original editing tab. To move editing deliberately, use **Save and continue in another tab** in the original editor. It confirms any pending save and releases that editor's lease before opening the report. The destination tab acquires a lease through the normal checks.
+
+Persistent drafts save after about 1.5 seconds of quiet editing and at most 15 seconds of continuous editing before starting a save. The editor shows saving, saved, unsaved and failed states. **Save draft** is available for an explicit save. The editor keeps newer typing while an earlier save is in flight. Navigation can save a pending draft before leaving, and sign-out offers to save or discard unsaved report changes. A failed save keeps the workspace open.
+
+When verification is temporarily unavailable the editor stays locked and retries automatically. Sign back in as the same user after expiry to return to the in-memory working copy. Unsaved clinical content stays in the tab. When the saved revision or canonical demographics no longer match, the editor keeps the working copy for review.
+
+An eligible pathologist can claim an unassigned case from its overview. Cases outside the user's editing scope open for authorized reading without requesting a lease. An initial assignment records the operation automatically. Handover, unassignment and forced release require an explicit reason.
+
+Phase 9.4 verification covered delayed autosave responses, reconciliation after a lost response, conflicting demographics, concurrent lease ownership, permission changes, cross-tab sign-out and retention after a failed sign-out save. The disposable PostgreSQL backend suite passed 139 tests. Playwright passed 130 browser tests, with the PostgreSQL-dependent browser workflow run separately. Disposable Keycloak verification covered renewal, contextual MFA, invitation, recovery and cross-worker revocation. The regular local installation was outside these verification runs.
+
 ## Temporary session for demonstrations
 
-Temporary mode requires explicit selection and remains separate from PostgreSQL. Use a distinct port pair if the persistent launcher is already running.
+Temporary mode requires the dedicated single-worker launcher. The regular launcher defaults to two persistent API workers. It uses PostgreSQL to verify identities and keeps clinical session data separate and in memory per user. Add the exact callback and logout URLs for the chosen port in Keycloak. Use a distinct port pair if the persistent launcher is already running.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Start-PathoDesk.ps1 -Temporary -ApiPort 18001 -WebPort 15174
 ```
 
-The launcher opens `http://127.0.0.1:15174/?storage=temporary`. Confirm the **Temporary session** banner. Use **Open synthetic example** for the example report. Session records and saves clear when that backend stops.
+The launcher opens `http://127.0.0.1:15174/?storage=temporary`. Confirm the **Temporary session** banner. Use **Open synthetic example** for the example report. Temporary clinical records and saves clear when that backend stops. Authenticated browser sessions may survive a restart until they expire or are revoked.
 
 ## Run automated tests
 
@@ -120,4 +189,4 @@ npm.cmd --prefix frontend run build
 
 Playwright normally uses its own ports 18000 and 15173. Temporary browser tests explicitly select temporary mode. Live database tests require an isolated, disposable PostgreSQL schema. Keep those tests separate from the [persistent editor acceptance workflow](database-persistence.md#final-step-12-review).
 
-See the [persistent API reference](database-persistence.md#endpoints) for endpoint contracts. Interactive API documentation is available at `http://127.0.0.1:8000/docs` while the default backend runs.
+See the [persistent API reference](database-persistence.md#endpoints) for endpoint contracts.

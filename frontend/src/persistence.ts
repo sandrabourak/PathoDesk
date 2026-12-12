@@ -6,10 +6,15 @@ import { laboratoryIdentifierSystem } from "./report";
 export type StorageMode = "checking" | "temporary" | "persistent" | "unavailable";
 export type Lease = { lease_id: string; expires_at: string };
 export type PersistentDraft = StoredReport & {
+  last_save_id?: string | null;
   templates: Record<string, { state: "available" | "unavailable" | "incompatible"; archive_id: string | null }>;
 };
+export type ReportAccess = {
+  case_id: string; status?: string; assigned_pathologist_id?: string | null; can_edit?: boolean; can_claim?: boolean;
+  can_assign?: boolean;
+};
 export type PersistentCase = {
-  id: string; report_id: string; accession_number: string; created_at: string; modified_at: string;
+  id: string; report_id: string; assigned_pathologist_id?: string | null; accession_number: string; created_at: string; modified_at: string;
   date_received: string; requesting_service: string | null; requesting_physician: string | null;
   organization_id: string | null; specimens: { id: string; specimen_name: string }[];
 };
@@ -17,8 +22,11 @@ type PersistentPatient = Omit<PatientRecord, "external_identifiers" | "laborator
 
 export async function storageMode(signal: AbortSignal): Promise<StorageMode> {
   const requested = new URLSearchParams(location.search).get("storage");
-  if (requested === "temporary") return "temporary";
   try {
+    if (requested === "temporary") {
+      const status = await api<{ available: boolean }>("/temporary/status", { signal });
+      return status.available ? "temporary" : "unavailable";
+    }
     const response = await fetch("/api/health/ready", { signal });
     const status = await response.json();
     if (response.ok && status.database === "ready" && status.persistent_api_storage === "postgresql") return "persistent";
@@ -39,7 +47,12 @@ export function patientRecord(record: PersistentPatient): PatientRecord {
 }
 
 export async function persistentPatients(query: URLSearchParams, signal: AbortSignal) {
-  const records = await api<PersistentPatient[]>(persistentPath(`/patients?${query}`), { signal });
+  const records = await api<PersistentPatient[]>(persistentPath(`/patients?${query}`), { signal }, response => {
+    if (query.has("laboratory_identifier") && response.headers.get("X-PathoDesk-Laboratory-Search") !== "applied") {
+      throw new ApiError("The running backend did not confirm the laboratory filter. Restart PathoDesk and retry the search.",
+        response.status, null);
+    }
+  });
   return records.map(patientRecord);
 }
 
@@ -52,7 +65,7 @@ export const casePageSize = 25;
 export async function patientCases(id: string, offset = 0): Promise<ReportSummary[]> {
   const query = offset ? `?limit=${casePageSize}&offset=${offset}` : "";
   const cases = await api<PersistentCase[]>(persistentPath(`/patients/${id}/cases${query}`));
-  return cases.map(item => ({ id: item.report_id, accession_number: item.accession_number,
+  return cases.map(item => ({ id: item.report_id, case_id: item.id, accession_number: item.accession_number,
     report_date: null, created_at: item.created_at, reporting_pathologist: "",
     specimen_names: item.specimens.map(specimen => specimen.specimen_name) }));
 }

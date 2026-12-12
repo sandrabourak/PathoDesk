@@ -1,4 +1,4 @@
-import { newReportForm, registerPatient } from "./patientWorkflow";
+import { editorMetadataValue, editCaseDetails, newReportForm, registerPatient } from "./patientWorkflow";
 import { expect, test } from "@playwright/test";
 
 test("case and specimen fields stay independent and only populated findings print", async ({ page }) => {
@@ -7,8 +7,8 @@ test("case and specimen fields stay independent and only populated findings prin
   await registerPatient(page, "Synthetic", "Clinical fields");
   const creation = await newReportForm(page, "SYN-FIELDS-C");
   await creation.getByRole("button", { name: "Create", exact: true }).click();
-  const physician = page.getByLabel("Requesting physician");
-  const received = page.getByLabel("Date received");
+  const physician = editorMetadataValue(page, "Requesting physician");
+  const received = editorMetadataValue(page, "Date received");
   const preservation = page.getByRole("combobox", { name: "Fixative / preservation" });
   const name = page.getByRole("combobox", { name: "Specimen name" });
   const previewButton = page.getByRole("button", { name: "Preview report" });
@@ -21,8 +21,8 @@ test("case and specimen fields stay independent and only populated findings prin
   const remove = (section: string) => page.getByRole("button", { name: `Remove ${section.toLowerCase()} section` });
   const field = (section: string) => page.getByRole("textbox", { name: section, exact: true });
 
-  await expect(physician).toHaveValue("");
-  await expect(received).toHaveValue("");
+  await expect(physician).toHaveText("—");
+  await expect(received).toHaveText("—");
   await expect(preservation).toHaveValue("");
   await name.fill("Synthetic specimen A");
   await page.getByLabel("Reporting pathologist").fill("Dr. Example");
@@ -34,8 +34,7 @@ test("case and specimen fields stay independent and only populated findings prin
   }
   await closePreview();
 
-  await physician.fill("Dr. Synthetic Referrer");
-  await received.fill("2026-01-19");
+  await editCaseDetails(page, { "Requesting physician": "Dr. Synthetic Referrer", "Date received": "2026-01-19" });
   await page.getByLabel("Collection date").fill("2026-01-16");
   await preservation.fill("formalin");
   await page.getByRole("option", { name: "10% neutral buffered formalin", exact: true }).click();
@@ -62,13 +61,13 @@ test("case and specimen fields stay independent and only populated findings prin
   await expect(preservation).toHaveValue("10% neutral buffered formalin");
   await expect(field("Immunohistochemistry")).toHaveValue("");
   await expect(field("Special stains")).toHaveValue("Synthetic stain result A.");
-  page.once("dialog", dialog => dialog.dismiss());
   await remove("Special stains").click();
+  await page.getByRole("dialog", { name: "Remove special stains", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(field("Special stains")).toHaveValue("Synthetic stain result A.");
 
   await switchSpecimen("B");
   await expect(preservation).toHaveValue("Synthetic custom medium");
-  await expect(received).toHaveValue("2026-01-19");
+  await expect(received).toHaveText("19.01.2026");
   await previewButton.click();
   await expect(report).toContainText("Dr. Synthetic Referrer");
   await expect(report).toContainText("19/01/2026");
@@ -82,8 +81,8 @@ test("case and specimen fields stay independent and only populated findings prin
   await expect(specimens.last()).not.toContainText("Special stains");
   await expect(report.getByRole("heading", { name: "Immunohistochemistry" })).toHaveCount(0);
   await closePreview();
-  page.once("dialog", dialog => dialog.accept());
   await remove("Molecular studies").click();
+  await page.getByRole("dialog", { name: "Remove molecular studies", exact: true }).getByRole("button", { name: "Remove section", exact: true }).click();
   await expect(field("Molecular studies")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

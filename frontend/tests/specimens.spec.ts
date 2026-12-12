@@ -47,15 +47,15 @@ test("specimen rows follow live names, predictive selection and keyboard actions
   const longName = "Synthetic gastrointestinal specimen with an unusually long descriptive label";
   await name.fill(longName);
   await expect(a.locator("strong")).toHaveText("Gastric antrum biopsy");
-  page.once("dialog", dialog => dialog.accept());
   await name.press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await expect(a.locator("strong")).toHaveText(longName);
   await expect(a.locator("strong")).toHaveAttribute("title", longName);
   await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue("Two tan tissue fragments.");
   await name.fill("gastric antrum biopsy");
   await name.press("ArrowDown");
-  page.once("dialog", dialog => dialog.accept());
   await name.press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await expect(a.locator("strong")).toHaveText("Gastric antrum biopsy");
 
   const bActions = page.getByRole("button", { name: "Actions for specimen B" });
@@ -201,19 +201,14 @@ test("specimen identity changes are confirmed once and block incompatible saved 
   const originalId = await a.getAttribute("id");
   const b = specimen(page, "B");
   const otherName = await b.textContent();
-  const messages: string[] = [];
-  let accept = false;
-  page.on("dialog", async dialog => {
-    messages.push(dialog.message());
-    await (accept ? dialog.accept() : dialog.dismiss());
-  });
+  const confirmation = page.getByRole("dialog", { name: "Change specimen identity" });
   await page.getByLabel("Collection date").fill("2026-03-10");
   await page.getByRole("combobox", { name: "Fixative / preservation" }).fill("Synthetic medium");
   await page.getByLabel("Specimen identifier").fill("A-01");
   await expect(specimen(page, "A-01")).toHaveAttribute("id", originalId!);
   await name.fill(" gastric   ANTRUM biopsy ");
   await name.press("Tab");
-  expect(messages).toEqual([]);
+  await expect(confirmation).toHaveCount(0);
   await expect(review).toHaveCount(0);
 
   const trigger = page.getByRole("button", { name: "Open templates for Gross description" });
@@ -225,21 +220,19 @@ test("specimen identity changes are confirmed once and block incompatible saved 
 
   await name.fill("");
   await name.pressSequentially("Colon biopsy");
-  expect(messages).toEqual([]);
+  await expect(confirmation).toHaveCount(0);
   const option = page.getByRole("option", { name: "Colon biopsy", exact: true });
   await option.click();
-  expect(messages).toHaveLength(1);
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(name).toHaveValue(" gastric   ANTRUM biopsy ");
   await expect(review).toHaveCount(0);
   await trigger.click();
   await expect(template.getByRole("button", { name: "Update template" })).toBeEnabled();
   await template.getByRole("button", { name: "Close dialog" }).click();
 
-  accept = true;
   await name.fill("Colon biopsy");
   await option.click();
-  expect(messages).toHaveLength(2);
-  expect(messages[1]).toContain("Keep the existing findings for review?");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await expect(gross).toHaveValue(grossBefore);
   await expect(b).toHaveText(otherName!);
   await expect(review).toBeVisible();
@@ -257,6 +250,7 @@ test("specimen identity changes are confirmed once and block incompatible saved 
 
   await name.fill("Second custom specimen name");
   await name.press("Enter");
+  await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
   await expect(review).toBeVisible();
   const removal = await ask(page, "A-01", "Remove specimen");
   await removal.getByRole("button", { name: "Remove specimen" }).click();
@@ -281,7 +275,7 @@ test("specimen identity changes are confirmed once and block incompatible saved 
   await addSpecimen(page, "C");
   await name.fill("Duodenal biopsy");
   await page.getByRole("option", { name: "Duodenal biopsy", exact: true }).click();
-  expect(messages).toHaveLength(3);
+  await expect(confirmation).toHaveCount(0);
   await expect(review).toHaveCount(0);
 });
 

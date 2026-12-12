@@ -7,7 +7,7 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 
-from .db_config import RuntimeDatabaseSettings, create_database_engine
+from .db_config import DEMO_DATABASE, DEMO_LOCK, DEMO_MARKER, DEMO_ROLE, DEMO_SCHEMA, RuntimeDatabaseSettings, create_database_engine
 from .db_grants import (
     APPLICATION_COLUMN_UPDATES, APPLICATION_SEQUENCE_GRANTS, APPLICATION_TABLE_GRANTS, PRIVILEGED_ROLE_NAMES,
 )
@@ -72,6 +72,18 @@ class DatabaseRuntime:
         self.engine = create_database_engine(settings)
         self._sessions = sessionmaker(self.engine, expire_on_commit=False, close_resets_only=False)
         event.listen(self.engine, "connect", self._verify_connection)
+        if settings.url.database == DEMO_DATABASE and settings.schema == DEMO_SCHEMA:
+            event.listen(self.engine, "begin", self._demo_access)
+
+    @staticmethod
+    def _demo_access(connection):
+        if connection.get_execution_options().get("pathodesk_read_only"):
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+        marked = connection.scalar(text("SELECT shobj_description(oid, 'pg_database') = :marker "
+                                        "FROM pg_database WHERE datname = current_database()"), {"marker": DEMO_MARKER})
+        if not marked:
+            raise DatabaseFailure(DatabaseProblem.IDENTITY)
+        connection.execute(text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": DEMO_LOCK})
 
     def _verify_connection(self, dbapi_connection, _):
         with dbapi_connection.cursor() as cursor:
@@ -94,12 +106,19 @@ class DatabaseRuntime:
         if (database != self.settings.url.database or login != self.settings.url.username
                 or role != login or not restricted or can_create):
             raise DatabaseFailure(DatabaseProblem.IDENTITY)
+        if database == DEMO_DATABASE and login != DEMO_ROLE:
+            raise DatabaseFailure(DatabaseProblem.IDENTITY)
 
     @contextmanager
-    def session(self):
+    def session(self, *, read_only=False):
         """One unit of work. Closing the session rolls back uncommitted changes."""
         try:
             with self._sessions() as session:
+                if read_only:
+                    if self.settings.url.database == DEMO_DATABASE and self.settings.schema == DEMO_SCHEMA:
+                        session.connection(execution_options={"pathodesk_read_only": True})
+                    else:
+                        session.execute(text("SET TRANSACTION READ ONLY"))
                 yield session
         except SQLAlchemyError as error:
             raise _failure(error) from None
@@ -111,8 +130,7 @@ class DatabaseRuntime:
             yield session
 
     def verify_ready(self) -> None:
-        with self.session() as session:
-            session.execute(text("SET TRANSACTION READ ONLY"))
+        with self.session(read_only=True) as session:
             schema = self.settings.schema
             if not _privileges_match(session, schema) or not _triggers_match(session, schema):
                 raise DatabaseFailure(DatabaseProblem.SCHEMA)

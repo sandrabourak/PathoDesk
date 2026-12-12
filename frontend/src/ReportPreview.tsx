@@ -1,3 +1,4 @@
+import { useAccess } from "./access";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { errorMessage, post } from "./api";
@@ -101,6 +102,7 @@ function printString(value: string) {
 }
 
 export function ReportPreview({ draft, close, persistent = false }: { draft: Draft; close: () => void; persistent?: boolean }) {
+  const { available } = useAccess();
   const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot } | { source: Draft; error: string } | null>(null);
   const [generated] = useState(() => new Intl.DateTimeFormat("en-GB").format(new Date()));
   const current = result?.source === draft ? result : null;
@@ -137,7 +139,7 @@ export function ReportPreview({ draft, close, persistent = false }: { draft: Dra
       <button className="button secondary" onClick={close}>Back to report</button>
       <button className="button primary" disabled={!report} onClick={() => { if (report) window.print(); }}>Print / Save PDF</button>
     </footer>
-    {report && createPortal(<div className="report-print">
+    {report && available && createPortal(<div className="report-print">
       <style>{`@media print { @page pathology {
         @bottom-left { content: ${printString(`${institution}\n${identifier}`)}; white-space: pre; }
       } }`}</style>

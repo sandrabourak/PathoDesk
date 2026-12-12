@@ -1,21 +1,26 @@
 from copy import deepcopy
 from datetime import date, datetime, timedelta
+import os
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
+from auth_fixture import authenticated_fixture
 from pathodesk.api import app
 from pathodesk.patients import PatientSession
 
 
 class PatientWorkflowTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        authorities = patch.dict(os.environ, {"PATHODESK_ISSUING_AUTHORITIES":
+            '[{"system":"urn:synthetic:referrer","name":"Synthetic Referrer"},'
+            '{"system":"urn:synthetic:other","name":"Synthetic Other"}]'})
+        authorities.start()
+        self.addCleanup(authorities.stop)
         self.session = PatientSession()
-        patcher = patch("pathodesk.api.session", self.session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(authenticated_fixture(repository=self.session))
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
 
@@ -48,6 +53,7 @@ class PatientWorkflowTests(IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 422)
         patient = await self.register()
         self.assertEqual(patient["revision"], 1)
+
         self.assertEqual(patient["created_at"], patient["modified_at"])
         self.assertIsNotNone(datetime.fromisoformat(patient["created_at"]).tzinfo)
         self.assertIsNone(patient["administrative_gender"])
@@ -66,6 +72,63 @@ class PatientWorkflowTests(IsolatedAsyncioTestCase):
             self.assertIn(full["id"], [entry["id"] for entry in found], query)
         self.assertEqual((await self.client.get(f"/api/patients/{full['id']}")).json(), full)
         self.assertEqual(full["external_identifiers"][0]["value"], "000007")
+
+    async def test_issuing_authorities_and_independent_session_numbers(self):
+        directory = await self.client.get("/api/issuing-authorities")
+        self.assertEqual(directory.json(), [
+            {"system": "urn:synthetic:other", "name": "Synthetic Other"},
+            {"system": "urn:synthetic:referrer", "name": "Synthetic Referrer"},
+        ])
+        pair = {"system": "urn:synthetic:referrer", "value": "00042"}
+        first = await self.register(external_identifiers=[pair])
+        conflict = await self.client.post("/api/patients", json=self.registration(
+            first_name="Different", external_identifiers=[pair]))
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["detail"]["patient_id"], first["id"])
+        second = await self.register(first_name="Different",
+                                     external_identifiers=[{**pair, "system": "urn:synthetic:other"}])
+        results = await self.client.get("/api/patients", params={"q": "00042"})
+        self.assertEqual({row["id"] for row in results.json()}, {first["id"], second["id"]})
+        self.assertNotEqual(self.session._number_prefix, PatientSession()._number_prefix)
+        self.assertNotEqual(first["laboratory_identifier"], second["laboratory_identifier"])
+        with patch.dict(os.environ, {"PATHODESK_ISSUING_AUTHORITIES": "[]"}):
+            unknown = await self.client.post("/api/patients", json=self.registration(
+                first_name="Unconfigured", external_identifiers=[pair]))
+            self.assertEqual(unknown.json()["detail"]["code"], "issuing_authority_not_configured")
+            retained = await self.client.get(f"/api/patients/{first['id']}")
+            self.assertEqual(retained.json()["external_identifiers"], [pair])
+            edited = await self.client.put(f"/api/patients/{first['id']}", json={
+                "first_name": first["first_name"], "last_name": first["last_name"],
+                "birth_date": first["birth_date"], "revision": 1, "external_identifiers": [],
+                "comments": "Synthetic correction",
+            })
+            self.assertEqual(edited.status_code, 200, edited.text)
+            self.assertEqual(edited.json()["external_identifiers"], [pair])
+        with patch.dict(os.environ, {"PATHODESK_ISSUING_AUTHORITIES":
+                '[{"system":"urn:synthetic:one","name":"Synthetic"},'
+                '{"system":"urn:synthetic:two","name":"synthetic"}]'}):
+            self.assertEqual((await self.client.get("/api/issuing-authorities")).status_code, 503)
+            await self.register(first_name="No external number", birth_date="1984-05-12")
+
+    async def test_one_edit_duplicate_review_requires_all_candidates_to_be_confirmed(self):
+        def payload(first, confirmed=()):
+            return self.registration(first_name=first, last_name="A", birth_date="2001-01-01",
+                                     confirmed_matches=list(confirmed))
+
+        endpoint = "/api/patients"
+        original = (await self.client.post(endpoint, json=payload("Ahmed"))).json()
+        warning = await self.client.post(endpoint, json=payload("Ahmad"))
+        self.assertEqual(warning.status_code, 409)
+        candidate, = warning.json()["detail"]["matches"]
+        self.assertEqual(candidate["match_reason"], "first_name_one_edit")
+        self.assertEqual(candidate["id"], original["id"])
+        distinct = await self.client.post(endpoint, json=payload("Ahmad", [original["id"]]))
+        self.assertEqual(distinct.status_code, 201)
+        refreshed = await self.client.post(endpoint, json=payload("Ahmed", [original["id"]]))
+        self.assertEqual(refreshed.status_code, 409)
+        self.assertEqual({row["id"]: row["match_reason"] for row in refreshed.json()["detail"]["matches"]}, {
+            original["id"]: "exact_names", distinct.json()["id"]: "first_name_one_edit",
+        })
 
     async def test_duplicates_need_explicit_confirmation_and_replays_are_idempotent(self):
         request = self.registration(middle_names="First")

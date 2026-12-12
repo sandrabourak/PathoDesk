@@ -1,6 +1,5 @@
 """Canonical registration, identity verification and demographic corrections."""
 
-from difflib import SequenceMatcher
 from uuid import uuid4
 
 from sqlalchemy import Sequence, exists, func, select
@@ -11,8 +10,10 @@ from . import db_models as db
 from .clinical_commands import PatientDemographics
 from .clinical_repository import ClinicalError, audit, fields, identifier_owner, identifiers, patient_projection, record
 from .drafts import DraftPatientIdentifier
-from .patients import LAB_SYSTEM, matching_name
-from .numbering import damm_check_digit
+from .permissions import OPERATING_LAB
+from .patients import identity
+from .patient_matching import demographic_match
+from .numbering import LAB_SYSTEM, format_lab_identifier, laboratory_search_candidates
 from .workflow_validation import validate_patient_registration
 
 
@@ -33,24 +34,39 @@ def patient_details(session, patient):
 
 def find_identifier(session, system, value):
     identity = identifier_owner(session, system, value)
-    if identity is None:
+    if identity is None or session.get(db.Patient, identity).laboratory_id != OPERATING_LAB:
         raise ClinicalError(404, "record_not_found")
     return patient_details(session, record(session, db.Patient, identity))
 
 
-def search_patients(session, *, given, family, birth_date, identifier, namespace, exact, limit, offset):
+def search_patients(session, *, given, family, birth_date, laboratory_identifier, identifier, namespace, exact, limit, offset):
     patient, identity = db.Patient, db.PatientIdentifier
-    statement = select(patient)
+    statement = select(patient).where(patient.laboratory_id == OPERATING_LAB)
     for column, value in ((func.concat_ws(" ", patient.first_name, patient.middle_names), given),
                           (patient.last_name, family)):
         if value is not None:
             statement = statement.where(func.lower(column).contains(value.lower(), autoescape=True))
     if birth_date is not None:
         statement = statement.where(patient.birth_date == birth_date)
+    # Older callers may explicitly select the reserved namespace using the
+    # original identifier filter. It follows the same strict matching rules.
+    if namespace == LAB_SYSTEM and identifier is not None:
+        if laboratory_identifier is not None:
+            return []
+        laboratory_identifier, identifier, namespace = identifier, None, None
+    if laboratory_identifier is not None:
+        candidates = laboratory_search_candidates(laboratory_identifier)
+        if not candidates:
+            return []
+        statement = statement.where(exists(select(identity.id).where(
+            identity.patient_id == patient.id, identity.system == LAB_SYSTEM, identity.value.in_(candidates),
+        )))
     if identifier is not None or namespace is not None:
         matching = select(identity.id).where(identity.patient_id == patient.id)
         if namespace is not None:
             matching = matching.where(identity.system == namespace)
+        else:
+            matching = matching.where(identity.system != LAB_SYSTEM)
         if identifier is not None:
             matching = matching.where(identity.value == identifier if exact else identity.value.contains(identifier, autoescape=True))
         statement = statement.where(exists(matching))
@@ -64,19 +80,29 @@ def _check_demographic_matches(session, patient, confirmed):
     # Serialize same-date decisions so concurrent registration cannot miss a
     # newly committed demographic candidate. Identifier uniqueness is separate.
     session.execute(select(func.pg_advisory_xact_lock(1346650113, patient.birth_date.toordinal())))
-    first, last = matching_name(patient.first_name), matching_name(patient.last_name)
+    submitted = identity(patient)
     candidates = session.scalars(select(db.Patient).where(
-        db.Patient.birth_date == patient.birth_date, db.Patient.id != patient.id,
+        db.Patient.laboratory_id == OPERATING_LAB, db.Patient.birth_date == patient.birth_date, db.Patient.id != patient.id,
         db.Patient.first_name.is_not(None), db.Patient.last_name.is_not(None),
     ).order_by(db.Patient.id))
     matches = [
-        {"id": row.id, "first_name": row.first_name, "last_name": row.last_name, "birth_date": row.birth_date}
+        (row, reason)
         for row in candidates
-        if SequenceMatcher(None, first, matching_name(row.first_name), autojunk=False).ratio() >= .85
-        and SequenceMatcher(None, last, matching_name(row.last_name), autojunk=False).ratio() >= .85
+        if (reason := demographic_match(submitted, identity(row)))
     ]
-    if any(item["id"] not in confirmed for item in matches):
-        raise ClinicalError(409, "potential_duplicates", matches=matches)
+    if any(row.id not in confirmed for row, _ in matches):
+        reviews = []
+        for row, reason in matches:
+            details = patient_details(session, row)
+            numbers = details["identifiers"]
+            reviews.append({
+                **{key: details[key] for key in ("id", "first_name", "middle_names", "last_name",
+                                                  "birth_date", "administrative_gender")},
+                "laboratory_identifier": next((item["value"] for item in numbers if item["system"] == LAB_SYSTEM), ""),
+                "external_identifiers": [item for item in numbers if item["system"] != LAB_SYSTEM],
+                "match_reason": reason,
+            })
+        raise ClinicalError(409, "potential_duplicates", matches=reviews)
 
 
 def _insert_identifiers(session, patient, items, actor, *, skip_existing_lab=False):
@@ -90,6 +116,9 @@ def _insert_identifiers(session, patient, items, actor, *, skip_existing_lab=Fal
             if owner != patient.id:
                 if skip_existing_lab and item.system == LAB_SYSTEM:
                     return False
+                existing = session.get(db.Patient, owner)
+                if existing is None or existing.laboratory_id != OPERATING_LAB:
+                    raise ClinicalError(409, "identifier_unavailable")
                 raise ClinicalError(409, "identifier_already_registered", patient_id=owner)
     return True
 
@@ -101,8 +130,11 @@ def _allocate_lab_identifier(session):
         if error.orig.sqlstate == "2200H":
             raise ClinicalError(409, "laboratory_identifier_sequence_exhausted") from None
         raise
-    digits = f"{value:012d}"
-    return DraftPatientIdentifier(system=LAB_SYSTEM, value=f"LAB-{digits}-{damm_check_digit(digits)}")
+    try:
+        identifier = format_lab_identifier(value)
+    except OverflowError:
+        raise ClinicalError(409, "laboratory_identifier_sequence_exhausted") from None
+    return DraftPatientIdentifier(system=LAB_SYSTEM, value=identifier)
 
 
 def register_patient(session, command, actor, today):
@@ -110,7 +142,7 @@ def register_patient(session, command, actor, today):
         raise ClinicalError(422, "laboratory_identifier_reserved")
     values = command.model_dump(include=set(PatientDemographics.model_fields))
     with session.begin():
-        patient = db.Patient(**values, id=uuid4(), revision=1, created_by=actor, modified_by=actor)
+        patient = db.Patient(**values, id=uuid4(), laboratory_id=OPERATING_LAB, revision=1, created_by=actor, modified_by=actor)
         # The sequence is independent of accession numbering and does not
         # recycle failed allocations. Only a committed registration publishes it.
         lab = _allocate_lab_identifier(session)

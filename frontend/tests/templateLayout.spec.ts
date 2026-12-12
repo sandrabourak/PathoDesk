@@ -15,8 +15,9 @@ test("gross template stays bounded and a one-element template uses natural heigh
   expect(await gross.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(280);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Colonic EMR");
-  page.once("dialog", dialog => dialog.accept());
   await page.getByRole("option", { name: "Colonic EMR", exact: true }).click();
+  await page.getByRole("dialog", { name: "Change specimen identity" })
+    .getByRole("button", { name: "Keep findings for review" }).click();
   await page.getByRole("button", { name: "Open templates for Microscopic description" }).click();
   const microscopy = page.getByRole("dialog", { name: "Microscopic description template" });
   await microscopy.getByLabel("Applicable template").selectOption("g085_malignant_polyp_addendum");

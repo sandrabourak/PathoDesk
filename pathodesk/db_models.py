@@ -6,11 +6,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint,
-    Integer, MetaData, String, Text, UniqueConstraint, func, text,
+    Integer, LargeBinary, MetaData, String, Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .permissions import OPERATING_LAB
 from .report_lifecycle import ReportStatus
 
 
@@ -52,6 +53,8 @@ class Patient(Base):
         CheckConstraint("revision >= 1", name="revision_positive"),
     )
 
+    laboratory_id: Mapped[UUID] = mapped_column(ForeignKey("laboratories.id", ondelete="RESTRICT"),
+                                                server_default=text(f"'{OPERATING_LAB}'::uuid"), index=True)
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     first_name: Mapped[str | None] = mapped_column(String)
     middle_names: Mapped[str | None] = mapped_column(String)
@@ -399,7 +402,14 @@ class DeletionRequest(Base):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc_identity"),
+        CheckConstraint("(oidc_issuer IS NULL) = (oidc_subject IS NULL)", name="oidc_identity_pair"),
+        CheckConstraint("credential_state IN ('invitation', 'recovery')", name="credential_state"),
+    )
 
+    laboratory_id: Mapped[UUID] = mapped_column(ForeignKey("laboratories.id", ondelete="RESTRICT"),
+                                                server_default=text(f"'{OPERATING_LAB}'::uuid"), index=True)
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     username: Mapped[str] = mapped_column(String, unique=True)
     email: Mapped[str | None] = mapped_column(String)
@@ -411,6 +421,11 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credential_state: Mapped[str | None] = mapped_column(String)
+    oidc_issuer: Mapped[str | None] = mapped_column(String)
+    oidc_subject: Mapped[str | None] = mapped_column(String)
+    synthetic_access: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    session_generation: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
 
 class Role(Base):
@@ -449,3 +464,82 @@ class RolePermission(Base):
     permission_id: Mapped[UUID] = mapped_column(ForeignKey("permissions.id", ondelete="RESTRICT"), primary_key=True)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     granted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+class BrowserAuthState(Base):
+    """Short-lived encrypted browser sessions and pending OIDC logins."""
+
+    __tablename__ = "browser_auth_state"
+    __table_args__ = (
+        CheckConstraint("kind IN ('login', 'session')", name="kind"),
+        CheckConstraint("valid_until <= expires_at", name="deadlines"),
+    )
+
+    key_hash: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    scope: Mapped[bytes] = mapped_column(LargeBinary)
+    kind: Mapped[str] = mapped_column(String)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class Laboratory(Base):
+    __tablename__ = "laboratories"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+
+
+class IssuedReportAccess(Base):
+    __tablename__ = "issued_report_access"
+
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("report_versions.id", ondelete="RESTRICT"), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+
+
+class WorkspacePreferences(Base):
+    __tablename__ = "workspace_preferences"
+    __table_args__ = (
+        CheckConstraint(
+            "reading_size IN ('compact', 'comfortable', 'large', 'extra-large')", name="reading_size",
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    reading_size: Mapped[str] = mapped_column(String, server_default="comfortable")
+
+
+class RecentReport(Base):
+    __tablename__ = "recent_reports"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    report_id: Mapped[UUID] = mapped_column(ForeignKey("reports.id", ondelete="RESTRICT"), primary_key=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccountActivation(Base):
+    __tablename__ = "account_activations"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    digest: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DisabledDemoTemplate(Base):
+    __tablename__ = "disabled_demo_templates"
+
+    template_key: Mapped[str] = mapped_column(String, primary_key=True)
+    disabled_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+class DemoMaintenanceApproval(Base):
+    __tablename__ = "demo_maintenance_approvals"
+    __table_args__ = (
+        CheckConstraint("operation IN ('remove', 'load', 'reset')", name="operation"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    operation: Mapped[str] = mapped_column(String)
+    fingerprint: Mapped[str] = mapped_column(String)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

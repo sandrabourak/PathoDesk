@@ -7,12 +7,13 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, tuple_
 
 from . import db_models as db
+from .authorization import can_edit, live_permissions, report_editor
 from .clinical_cases import apply_case_correction, case_details, insert_specimen, specimen_values
 from .clinical_repository import (
     ClinicalError, audit, case_projection, case_specimens, fields, identifiers, patient_projection,
     record, report_for_case, specimen_projection,
 )
-from .drafts import DraftSpecimenSections, ReportDraft
+from .drafts import DraftReportSections, DraftSpecimenSections, ReportDraft
 from .templates import Template
 
 FORMAT_VERSION = 1
@@ -20,10 +21,12 @@ LEASE_DURATION = timedelta(minutes=5)
 WORKING_STATUSES = {"draft", "in_progress", "amendment_in_progress"}
 
 
-def _lock_report(session, report_id):
+def _lock_report(session, report_id, actor=None):
     report = record(session, db.Report, report_id, lock=True)
     if report.status not in WORKING_STATUSES:
         raise ClinicalError(409, "report_not_editable")
+    if actor is not None:
+        report_editor(session, report, actor)
     return report
 
 
@@ -40,7 +43,7 @@ def _lease(session, report_id, actor, lease_id):
 
 def acquire_lease(session, report_id, actor):
     with session.begin():
-        _lock_report(session, report_id)
+        _lock_report(session, report_id, actor)
         now = _now(session)
         lease = session.get(db.EditingLock, report_id)
         if lease is not None and lease.expires_at > now:
@@ -58,7 +61,7 @@ def acquire_lease(session, report_id, actor):
 
 def renew_lease(session, report_id, actor, lease_id):
     with session.begin():
-        _lock_report(session, report_id)
+        _lock_report(session, report_id, actor)
         lease = _lease(session, report_id, actor, lease_id)
         lease.renewed_at = _now(session)
         lease.expires_at = lease.renewed_at + LEASE_DURATION
@@ -69,7 +72,7 @@ def renew_lease(session, report_id, actor, lease_id):
 
 def release_lease(session, report_id, actor, lease_id):
     with session.begin():
-        record(session, db.Report, report_id, lock=True)
+        report_editor(session, record(session, db.Report, report_id, lock=True), actor)
         session.delete(_lease(session, report_id, actor, lease_id))
         audit(session, actor, "lease.release", "report", report_id, report=report_id)
 
@@ -254,10 +257,15 @@ def _template_states(session, draft, stored):
 
 def draft_details(session, report, stored):
     draft = _reconstruct(session, report, _wire(stored))
+    last_save_id = session.scalar(select(db.DraftChange.change_group_id).where(
+        db.DraftChange.report_id == report.id, db.DraftChange.revision_after == stored.revision,
+        db.DraftChange.operation == "save",
+    ))
     return {
         "draft": draft, "revision": stored.revision, "format_version": stored.format_version,
         "created_at": stored.created_at, "modified_at": stored.modified_at,
         "base_version_id": stored.base_version_id, "templates": _template_states(session, draft, stored),
+        "last_save_id": last_save_id,
     }
 
 
@@ -271,39 +279,44 @@ def archived_definition(session, report_id, contribution_id):
     return record(session, db.TemplateVersion, state["archive_id"]).definition
 
 
-def _change(session, report_id, actor, operation, before, previous, after, replacement):
+def _change(session, report_id, actor, operation, before, previous, after, replacement, *, save_id=None):
     session.add(db.DraftChange(
         report_id=report_id, actor_id=actor, revision_before=before, revision_after=after,
         format_version=FORMAT_VERSION, resource_type="report_draft", resource_id=report_id,
-        operation=operation, previous_value=previous, new_value=replacement, change_group_id=uuid4(),
+        operation=operation, previous_value=previous, new_value=replacement, change_group_id=save_id or uuid4(),
     ))
     audit(session, actor, "draft." + operation, "report", report_id, report=report_id)
 
 
+def initialize_draft(session, report, actor, clinical_information=""):
+    if session.get(db.ReportDraft, report.id):
+        raise ClinicalError(409, "draft_already_exists")
+    case, patient, rows = _canonical(session, report)
+    draft = ReportDraft(id=report.id, patient=patient, case=case_projection(case, map(specimen_projection, rows)),
+                        sections=DraftReportSections(clinical_information=clinical_information))
+    previous_revision = session.scalar(select(func.max(db.DraftChange.revision_after)).where(db.DraftChange.report_id == report.id))
+    revision = (previous_revision or 0) + 1
+    payload = _envelope(session, draft)
+    stored = db.ReportDraft(report_id=report.id, payload=payload, revision=revision, format_version=FORMAT_VERSION,
+                            created_by=actor, modified_by=actor)
+    session.add(stored)
+    _change(session, report.id, actor, "create", previous_revision, None, revision, payload)
+    session.flush()
+    return stored
+
+
 def create_draft(session, report_id, actor, lease_id):
     with session.begin():
-        report = _lock_report(session, report_id)
+        report = _lock_report(session, report_id, actor)
         _lease(session, report_id, actor, lease_id)
         if report.status == "amendment_in_progress":
             raise ClinicalError(409, "amendment_workflow_required")
-        if session.get(db.ReportDraft, report_id):
-            raise ClinicalError(409, "draft_already_exists")
-        case, patient, rows = _canonical(session, report)
-        draft = ReportDraft(id=report_id, patient=patient, case=case_projection(case, map(specimen_projection, rows)))
-        previous_revision = session.scalar(select(func.max(db.DraftChange.revision_after)).where(db.DraftChange.report_id == report_id))
-        revision = (previous_revision or 0) + 1
-        payload = _envelope(session, draft)
-        stored = db.ReportDraft(report_id=report_id, payload=payload, revision=revision, format_version=FORMAT_VERSION,
-                                created_by=actor, modified_by=actor)
-        session.add(stored)
-        _change(session, report_id, actor, "create", previous_revision, None, revision, payload)
-        session.flush()
-        result = draft_details(session, report, stored)
+        result = draft_details(session, report, initialize_draft(session, report, actor))
     return result
 
 
 def _access(session, report_id, command, actor):
-    report = _lock_report(session, report_id)
+    report = _lock_report(session, report_id, actor)
     _lease(session, report_id, actor, command.lease_id)
     stored = record(session, db.ReportDraft, report_id)
     if command.revision != stored.revision:
@@ -315,6 +328,18 @@ def _conditional_access(session, report, command, actor):
     """Check optional editor context while holding the same report lock as draft writes."""
     stored = session.get(db.ReportDraft, report.id)
     lease = session.get(db.EditingLock, report.id)
+    principal = session.info.get("principal")
+    codes = live_permissions(session, actor) if principal is not None else frozenset()
+    if principal is not None and "case.prepare" not in codes:
+        raise ClinicalError(403, "permission_denied")
+    if principal is not None and not can_edit(report, actor, codes):
+        if command.lease_id is not None or command.draft_revision is not None:
+            raise ClinicalError(403, "permission_denied")
+        if lease is not None and lease.expires_at > _now(session):
+            raise ClinicalError(409, "editing_lease_held")
+        if report.status not in {"draft", "in_progress"}:
+            raise ClinicalError(409, "report_not_editable")
+        return stored
     if stored is not None or (lease is not None and lease.expires_at > _now(session)) or command.lease_id is not None:
         _lease(session, report.id, actor, command.lease_id)
     if stored is not None and command.draft_revision != stored.revision:
@@ -324,10 +349,11 @@ def _conditional_access(session, report, command, actor):
     return stored
 
 
-def _write(session, report, stored, draft, actor, *, operation="save"):
+def _write(session, report, stored, draft, actor, *, operation="save", save_id=None):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
     payload = _envelope(session, draft, stored)
-    _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload)
+    _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload,
+            save_id=save_id)
     stored.payload = payload
     stored.revision += 1
     stored.modified_at = func.clock_timestamp()
@@ -390,7 +416,10 @@ def save_draft(session, report_id, command, actor):
         report, stored = _access(session, report_id, command, actor)
         current = _reconstruct(session, report, _wire(stored))
         _validate_save(session, report, command.draft, current)
-        draft = command.draft
+        principal = session.info.get("principal")
+        name = (principal.name if principal and "Pathologist" in principal.roles
+                else current.reporting_pathologist)
+        draft = command.draft.model_copy(update={"reporting_pathologist": name, "pathologist_title": current.pathologist_title}) if principal else command.draft
         previous = {item.id: item for item in current.case.specimens}
         for item in draft.case.specimens:
             before = previous.get(item.id)
@@ -404,7 +433,7 @@ def save_draft(session, report_id, command, actor):
         draft = draft.model_copy(update={"diagnosis_review_required": bool(draft.sections.diagnosis.strip()) and (
             draft.diagnosis_review_required or current.diagnosis_review_required or _support_removed(current, draft)
         )})
-        result = _write(session, report, stored, draft, actor)
+        result = _write(session, report, stored, draft, actor, save_id=command.save_id)
     return result
 
 

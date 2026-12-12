@@ -15,10 +15,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
 
 from . import clinical_cases, clinical_drafts, clinical_patients, db_models as db
-from .api_persistent import DEV_ACTOR
 from .clinical_commands import CorrectSpecimen, DirectRegisterSpecimen, RegisterCase, SavePersistentDraft
 from .clinical_repository import ClinicalError, audit
-from .db_config import RuntimeDatabaseSettings, create_database_engine
+from .db_config import DEMO_DATABASE, DEMO_ROLE, RuntimeDatabaseSettings, create_database_engine
 from .db_runtime import DatabaseFailure, DatabaseRuntime
 from .diagnosis import append_specimen_diagnosis
 from .drafts import DraftReportSections, DraftSpecimenSections, DraftTemplateContribution, ReportDraft
@@ -28,6 +27,7 @@ from .templates import Template, generate_text, load_templates
 
 
 GROSS_TEMPLATE = "g085_general_mucosal_biopsy_gross"
+DATASET_ACTOR_USERNAME = "pathodesk-step11-development"
 LOCK = 147915223
 
 
@@ -38,6 +38,11 @@ def check_target(settings, target):
     if target == "test" and pair == ("pathodesk_test", "pathodesk_test_app"):
         suffix = settings.schema.removeprefix("pathodesk_test_")
         if settings.schema.startswith("pathodesk_test_") and len(suffix) == 32 and all(c in "0123456789abcdef" for c in suffix):
+            return
+    if target == "demo" and pair == (DEMO_DATABASE, DEMO_ROLE):
+        prefix = "pathodesk_demo_stage_"
+        suffix = settings.schema.removeprefix(prefix)
+        if settings.schema.startswith(prefix) and len(suffix) == 32 and all(c in "0123456789abcdef" for c in suffix):
             return
     raise ValueError("Select the approved development database or a UUID-named disposable test schema using its restricted login.")
 
@@ -279,9 +284,9 @@ def populate(runtime, target, seed, plan, index_path, *, resume=False, progress=
         lock.commit()
         try:
             with runtime.session() as session, session.begin():
-                actor = session.scalar(select(db.User.id).where(db.User.username == DEV_ACTOR, db.User.is_active))
+                actor = session.scalar(select(db.User.id).where(db.User.username == DATASET_ACTOR_USERNAME, db.User.is_active))
                 if actor is None:
-                    raise ValueError("The approved active synthetic development actor is required.")
+                    raise ValueError("The approved active offline synthetic dataset actor is required.")
                 markers = {event.action: event for event in session.scalars(
                     select(db.AuditEvent).where(db.AuditEvent.resource_id == fingerprint)
                 )}

@@ -38,6 +38,10 @@ The phase and step labels below track database design within the project roadmap
 
 The [approved conceptual ERD](database-erd.md) records entities, relationships and snapshot boundaries. The [logical data dictionary](database-data-dictionary.md) documents the tables and columns. The [logical key design](database-keys.md) defines primary and foreign keys. The [approved Steps 5–7 policies](database-policies.md) govern identifiers, validation and technology. The [schema foundation](database-schema.md) records Step 8. The [migration guide](database-migrations.md) records migration commands and privileges. The [database runtime guide](database-runtime.md) describes the connection layer. The [persistent clinical API](database-persistence.md) records Step 11 and the requirements for editor integration.
 
+## Application-wide navigation integration
+
+The navigation milestone adds routed Reports and Patients workspaces, individual report and patient routes, in-app discard and save decisions, and a session-scoped recent report list. It builds on the Phase 7 draft and lease APIs and leaves the remaining Phase 8 patient-management work independent. See the [navigation guide](gui.md#navigate-the-workspace) for route and persistence behaviour.
+
 ## Architecture and tooling
 
 The [synthetic dataset guide](synthetic-dataset.md) documents the generator, its recovery procedure and the local scenario index.
@@ -65,3 +69,21 @@ The [database design context](../DATABASE_DESIGN_CONTEXT.md) records pre-databas
 | Milestone 7 | Confirm the target MII profile and version, exchange workflow, and deployment ownership. |
 
 The specification has no direct contradiction. Two areas need explicit rules. Administrative corrections must respect the integrity of signed content, including any identifying fields included in a signed snapshot. Deletion requests must be reconciled with retention of signed versions and audit events before any permanent removal is implemented.
+
+## Phase 9.1 authentication and user identity
+
+The Keycloak-backed identity and session integration is implemented for local synthetic development. Disposable end-to-end verification with Keycloak, TOTP, Edge and PostgreSQL passed. Shared encrypted session storage supports multiple workers. The owner's regular local realm and two accounts require separate provisioning. See [identity setup and acceptance](authentication.md). Phase 9.2 resource authorization and Phase 9.3 account administration remain separate.
+
+## Phase 9.2 roles, permissions and clinical access
+
+See [clinical access](clinical-access.md) for role grants, the accessioning and handover workflows, and local upgrade steps. Account administration remains Phase 9.3.
+
+### Phase 9.3 administration and personalization
+
+The [administration guide](administration.md) covers the account directory, invitation and recovery, profile preferences, persistent recent-report history, and controlled maintenance of the separate disposable demo.
+
+### Phase 9.4 workspace stabilization
+
+The [editor guide](gui.md) describes persistent autosave, conflict recovery and sign-out protection. The [authentication guide](authentication.md) describes workspace locking and same-user recovery. Future work queues, signing, amendments and advanced laboratory administration stay in their planned phases.
+
+The Phase 9 acceptance corrections separate suspension from credential recovery, add confidential printable invitation handoffs, move editing between tabs through save and lease release, and place the Windows launcher children in a dedicated process job. Automated email delivery remains deferred to identity deployment setup.
