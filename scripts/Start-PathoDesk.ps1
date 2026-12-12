@@ -18,6 +18,8 @@ $original = @{}
 foreach ($key in $processVariables) { $original[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 $backend = $null
 $frontend = $null
+$job = $null
+. (Join-Path $PSScriptRoot 'LauncherJob.ps1')
 
 function Wait-LocalServer($process, [string]$url, [string]$label) {
     for ($attempt = 0; $attempt -lt 50; $attempt++) {
@@ -115,7 +117,10 @@ try {
     }
     $current = $preflight | ConvertFrom-Json
     Write-Host "Existing PostgreSQL records: $($current.patients) patients, $($current.cases) cases, $($current.specimens) specimens, $($current.drafts) drafts."
-    $backend = Start-Process -FilePath $python -ArgumentList "-m uvicorn pathodesk.api:app --workers $Workers --no-access-log --host 127.0.0.1 --port $ApiPort" `
+    $jobName = 'Local\PathoDesk-' + [guid]::NewGuid().ToString('N')
+    $job = [PathoDeskLauncherJob]::Create($jobName)
+    $childScript = Join-Path $PSScriptRoot 'launcher_child.py'
+    $backend = Start-Process -FilePath $python -ArgumentList ('"{0}" "{1}" "{2}" -m uvicorn pathodesk.api:app --workers {3} --no-access-log --host 127.0.0.1 --port {4}' -f $childScript, $jobName, $python, $Workers, $ApiPort) `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "backend-$ApiPort.log") `
         -RedirectStandardError (Join-Path $logs "backend-$ApiPort-error.log")
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
@@ -125,7 +130,7 @@ try {
     if ($health.database -ne 'ready' -or $health.persistent_api_storage -ne 'postgresql') {
         throw 'The backend did not confirm PostgreSQL and authentication readiness.'
     }
-    $frontend = Start-Process -FilePath $node -ArgumentList ('"{0}" --bypass-lock' -f $vite) -WorkingDirectory (Join-Path $root 'frontend') `
+    $frontend = Start-Process -FilePath $python -ArgumentList ('"{0}" "{1}" "{2}" "{3}" --bypass-lock' -f $childScript, $jobName, $node, $vite) -WorkingDirectory (Join-Path $root 'frontend') `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "frontend-$WebPort.log") `
         -RedirectStandardError (Join-Path $logs "frontend-$WebPort-error.log")
     $url = "http://127.0.0.1:$WebPort/"
@@ -137,15 +142,7 @@ try {
     while (!$frontend.HasExited -and !$backend.HasExited) { Start-Sleep -Milliseconds 500 }
     throw 'A local server stopped. Check local-data for startup logs.'
 } finally {
-    foreach ($process in @($frontend, $backend)) {
-        if ($process -and !$process.HasExited) {
-            if ($process -eq $backend -and $Workers -gt 1) {
-                & taskkill.exe /PID $process.Id /T /F | Out-Null
-            } else {
-                Stop-Process -InputObject $process -ErrorAction SilentlyContinue
-            }
-        }
-    }
+    if ($job) { $job.Dispose() }
     foreach ($key in $processVariables) { [Environment]::SetEnvironmentVariable($key, $original[$key], 'Process') }
     Pop-Location
 }

@@ -85,3 +85,5 @@ The [administration guide](administration.md) covers the account directory, invi
 ### Phase 9.4 workspace stabilization
 
 The [editor guide](gui.md) describes persistent autosave, conflict recovery and sign-out protection. The [authentication guide](authentication.md) describes workspace locking and same-user recovery. Future work queues, signing, amendments and advanced laboratory administration stay in their planned phases.
+
+The Phase 9 acceptance corrections separate suspension from credential recovery, add confidential printable invitation handoffs, move editing between tabs through save and lease release, and place the Windows launcher children in a dedicated process job. Automated email delivery remains deferred to identity deployment setup.

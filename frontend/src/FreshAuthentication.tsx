@@ -22,6 +22,7 @@ export function FreshAuthenticationResult() {
   const query = new URLSearchParams(location.search);
   const failed = query.get("authentication") === "failed";
   const closeAfter = query.get("close") === "1";
+  const resumed = query.get("resume") === "1";
   useEffect(() => {
     if (failed) return;
     if (typeof BroadcastChannel === "function") {
@@ -36,6 +37,7 @@ export function FreshAuthenticationResult() {
     <section className="auth-card">
       <h1>{failed ? "Identity verification incomplete" : "Identity verified"}</h1>
       <p>{failed ? "Return to the original tab and verify with the same account, or sign in again if that session ended."
+        : resumed ? "Return to the original PathoDesk tab to continue editing. Your working copy and selected specimen are still there."
         : "Return to the original tab to finish the action. Your entries are still there."}</p>
       <button className="button secondary" onClick={() => window.close()}>Close this tab</button>
     </section>

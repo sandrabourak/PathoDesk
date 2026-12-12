@@ -65,8 +65,11 @@ class AuthenticationTests(unittest.TestCase):
         metadata.start()
         self.addCleanup(metadata.stop)
 
-    def login(self, *, change=None, principal=True, state=None, token_error=False, step_up=False):
-        response = self.client.get("/api/auth/login", params={"return_to": "//elsewhere", "step_up": step_up},
+    def login(self, *, change=None, principal=True, state=None, token_error=False, step_up=False, resume_user=None):
+        parameters = {"return_to": "//elsewhere", "step_up": step_up}
+        if resume_user is not None:
+            parameters["resume_user"] = str(resume_user)
+        response = self.client.get("/api/auth/login", params=parameters,
                                    follow_redirects=False)
         query = parse_qs(urlsplit(response.headers["location"]).query)
         self.assertEqual(query["code_challenge_method"], ["S256"])
@@ -98,6 +101,14 @@ class AuthenticationTests(unittest.TestCase):
         else:
             exchange.assert_not_called()
         return response
+
+    def test_workspace_reauthentication_uses_neutral_return_and_binds_expected_user(self):
+        response = self.login(resume_user=UUID(int=2))
+        self.assertTrue(response.headers["location"].endswith("/authentication-verified?authentication=failed"))
+        self.assertNotIn(COOKIE, self.client.cookies)
+        response = self.login(resume_user=self.principal.id)
+        self.assertTrue(response.headers["location"].endswith("/authentication-verified?resume=1"))
+        self.assertIn(COOKIE, self.client.cookies)
 
     def test_configuration_rejects_missing_or_invalid_key_without_leaking_it(self):
         for value in ("", "not-base64", urlsafe_b64encode(bytes(31)).decode()):

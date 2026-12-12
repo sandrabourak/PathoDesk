@@ -31,6 +31,17 @@ test("the account directory is reachable without clinical access and denies an u
 
 test("an administrator can prepare a local invitation and the recipient can activate it", async ({ page }) => {
   const activationCode = "a".repeat(43);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (value: string) => { document.body.dataset.clipboard = value; },
+    } });
+    const getter = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow")!.get!;
+    Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { get() {
+      const current = getter.call(this) as Window;
+      if (current) current.print = () => { document.body.dataset.invitationPrint = "requested"; };
+      return current;
+    } });
+  });
   let verified = false;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
@@ -46,6 +57,7 @@ test("an administrator can prepare a local invitation and the recipient can acti
     if (!verified) return route.fulfill({ status: 403, json: { detail: { code: "fresh_authentication_required" } } });
     return route.fulfill({ json: {
       activation_code: activationCode, username: "synthetic-invite", expires_at: "2030-01-01T12:00:00Z",
+      recipient: "Synthetic Invite", roles: ["Pathologist"], activation_url: new URL("/activate", route.request().url()).href,
     } });
   });
   await page.goto("/administration");
@@ -64,6 +76,15 @@ test("an administrator can prepare a local invitation and the recipient can acti
   verified = true;
   await invite.getByRole("button", { name: "Create invitation" }).click();
   await expect(invite.getByLabel("Activation code")).toHaveValue(activationCode);
+  await invite.getByRole("button", { name: "Copy username", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-clipboard", "synthetic-invite");
+  await invite.getByRole("button", { name: "Copy activation code" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-clipboard", activationCode);
+  await invite.getByRole("button", { name: "Copy invitation", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-clipboard", /Assigned roles: Pathologist/);
+  await invite.getByRole("button", { name: "Print / Save invitation as PDF" }).click();
+  await expect(page.frameLocator('iframe[title="Printable PathoDesk invitation"]').getByText("Recipient: Synthetic Invite")).toHaveCount(1);
+  await expect(page.locator("body")).toHaveAttribute("data-invitation-print", "requested");
   await invite.getByRole("button", { name: "Done" }).click();
 
   await page.route("**/api/administration/activate", route => {

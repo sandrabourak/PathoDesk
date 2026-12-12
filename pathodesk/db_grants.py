@@ -31,7 +31,7 @@ APPLICATION_COLUMN_UPDATES = {
     "workspace_preferences": ("reading_size",),
     "recent_reports": ("opened_at",),
     "users": ("email", "first_name", "last_name", "professional_title", "organization_id", "is_active",
-              "modified_at", "deactivated_at", "session_generation"),
+              "modified_at", "deactivated_at", "credential_state", "session_generation"),
     "account_activations": ("digest", "expires_at"),
     "accession_counters": ("last_sequence",),
     "report_versions": ("sealed_at",),

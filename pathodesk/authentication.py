@@ -254,6 +254,7 @@ def redirect(url: str):
 
 @router.get("/login")
 def login(request: Request, return_to: str = "/", step_up: bool = False, close_after: bool = False,
+          resume_user: UUID | None = None,
           auth: Authentication = Depends(configured)):
     state, nonce, verifier, key = (token_urlsafe(32) for _ in range(4))
     opened = time()
@@ -270,6 +271,8 @@ def login(request: Request, return_to: str = "/", step_up: bool = False, close_a
     except (httpx2.HTTPError, OAuthError, ValueError):
         raise HTTPException(503, "Login provider unavailable.") from None
     pending = {"state": state, "nonce": nonce, "verifier": verifier, "destination": local_destination(return_to)}
+    if resume_user is not None and not step_up:
+        pending["resume_user"] = str(resume_user)
     if existing is not None:
         pending["step_up"] = {"user_id": existing["user_id"], "cookie": existing_cookie, "opened": opened,
                               "close_after": close_after}
@@ -296,7 +299,7 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
         keys.raise_for_status()
         claims = auth.verify_token(tokens["id_token"], keys.json(), pending["nonce"])
         principal = provisioned(request, auth.settings.issuer, claims["sub"])
-        if not principal:
+        if not principal or (pending.get("resume_user") and pending["resume_user"] != str(principal.id)):
             raise ValueError("Account is not provisioned")
         fields = auth.token_fields(tokens, issued_at)
         auth_time = claims.get("auth_time")
@@ -322,12 +325,15 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
             auth.store.put("session", key, {"user_id": str(principal.id), "subject": claims["sub"], **fields,
                                            "csrf": token_urlsafe(32), "generation": principal.session_generation,
                                            "auth_time": auth_time}, expires, replace=request.cookies.get(COOKIE, ""))
-            response = redirect(auth.settings.origin + pending["destination"])
+            destination = "/authentication-verified?resume=1" if pending.get("resume_user") else pending["destination"]
+            response = redirect(auth.settings.origin + destination)
             cookie(response, COOKIE, key, max(0, int(expires - time())))
         log.info("Authentication login accepted")
     except (httpx2.HTTPError, OAuthError, JoseError, ValueError, KeyError, TypeError, SQLAlchemyError, DatabaseFailure):
         log.warning("Authentication login rejected")
-        failure = "/authentication-verified?authentication=failed" if step_up else "/?authentication=failed"
+        failure = "/authentication-verified?authentication=failed" if step_up or (
+            pending and pending.get("resume_user")
+        ) else "/?authentication=failed"
         response = redirect(auth.settings.origin + failure)
     cookie(response, FLOW, "", 0)
     return response

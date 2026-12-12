@@ -4,6 +4,8 @@ Alembic revision **`0001_initial`** installs the approved [22-table PostgreSQL s
 
 Revision **`0006_workspace_preferences`** adds per-user reading preferences, recent report references and the account directory permission. Revision **`0007_account_administration`** adds session generations, hashed activation challenges and administrative permissions. Revision **`0008_demo_maintenance`** adds the demo approval and catalog tables and enforces monotonic session generations. Upgrade as migration owner and reapply restricted grants. See the [administration guide](administration.md) for local setup.
 
+Revision **`0009_account_credential_state`** separates invitation and recovery from administrative suspension. It classifies pending challenges using existing audit events and preserves existing suspension timestamps. An inactive mapped account with no pending challenge remains blocked pending explicit reactivation. The migration leaves active accounts and historical identity mappings in place. Reapply the restricted grants so the backend can update the new column.
+
 See the [local database runtime guide](database-runtime.md) for PowerShell initialization, separate login configuration and FastAPI readiness verification.
 
 ## Files and configuration

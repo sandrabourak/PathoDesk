@@ -9,7 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -183,14 +183,17 @@ def profile(command):
     return {"firstName": command.first_name, "lastName": command.last_name, "email": command.email}
 
 
-def challenge(session, user):
+def challenge(session, user, request):
     token = token_urlsafe(32)
     digest = sha256(token.encode()).digest()
     expires = datetime.now(timezone.utc) + timedelta(minutes=30)
     session.execute(insert(db.AccountActivation).values(
         user_id=user.id, digest=digest, expires_at=expires,
     ).on_conflict_do_update(index_elements=["user_id"], set_={"digest": digest, "expires_at": expires}))
-    return JSONResponse({"activation_code": token, "expires_at": expires.isoformat(), "username": user.username},
+    return JSONResponse({"activation_code": token, "expires_at": expires.isoformat(), "username": user.username,
+                         "recipient": f"{user.first_name} {user.last_name}", "roles": sorted(account_roles(session, user.id)),
+                         "activation_url": configured(request).settings.origin + "/activate",
+                         "suspended": user.deactivated_at is not None},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -202,7 +205,7 @@ def invite(command: Invitation, request: Request, session: Database, principal: 
         existing = session.get(db.User, command.invitation_id)
         if existing:
             user, roles = target_account(session, principal, permissions, command.invitation_id)
-            if (user.is_active or user.deactivated_at is not None or user.email != command.email
+            if (user.credential_state != "invitation" or user.deactivated_at is not None or user.email != command.email
                     or roles != set(command.roles) or user.username != f"pathodesk-{command.invitation_id.hex}"):
                 raise ClinicalError(409, "invitation_conflict")
         else:
@@ -210,12 +213,12 @@ def invite(command: Invitation, request: Request, session: Database, principal: 
             username = f"pathodesk-{command.invitation_id.hex}"
             subject = provider.provision(username, command.invitation_id, profile(command))
             user = db.User(id=command.invitation_id, username=username, oidc_issuer=provider.issuer, oidc_subject=subject,
-                           laboratory_id=OPERATING_LAB, synthetic_access=True, is_active=False,
+                           laboratory_id=OPERATING_LAB, synthetic_access=True, is_active=False, credential_state="invitation",
                            **command.model_dump(exclude={"invitation_id", "roles"}))
             session.add(user)
             session.flush()
             apply_roles(session, user.id, role_ids, principal.id)
-        response = challenge(session, user)
+        response = challenge(session, user, request)
         audit(session, principal.id, "account.invited", "user", user.id)
     return response
 
@@ -250,17 +253,19 @@ def status(user_id: UUID, active: bool, command: VerifiedAction, request: Reques
         user, roles = target_account(session, principal, permissions, user_id)
         if not command.identity_verified:
             raise ClinicalError(422, "identity_verification_required")
-        if user.is_active == active:
+        suspended = user.deactivated_at is not None
+        if suspended == (not active):
+            if active and not user.is_active:
+                raise ClinicalError(409, "activation_required")
             return
-        if session.get(db.AccountActivation, user.id) is not None or (active and user.deactivated_at is None):
-            raise ClinicalError(409, "activation_required")
         if not active:
             preserve_administrator(session, user, roles)
         provider = provider_for(request, user)
-        provider.update(user.oidc_subject, enabled=active)
+        enabled = active and user.credential_state is None
+        provider.update(user.oidc_subject, enabled=enabled)
         if not active:
             provider.revoke(user.oidc_subject)
-        user.is_active = active
+        user.is_active = enabled
         user.session_generation += 1
         user.modified_at = func.clock_timestamp()
         user.deactivated_at = None if active else func.clock_timestamp()
@@ -276,6 +281,8 @@ def recover(user_id: UUID, command: Recovery, request: Request, session: Databas
         user, roles = target_account(session, principal, permissions, user_id)
         if not command.identity_verified:
             raise ClinicalError(422, "identity_verification_required")
+        if command.reset_mfa and user.credential_state == "invitation":
+            raise ClinicalError(409, "activation_required")
         preserve_administrator(session, user, roles)
         provider = provider_for(request, user)
         provider.update(user.oidc_subject, enabled=False)
@@ -285,7 +292,9 @@ def recover(user_id: UUID, command: Recovery, request: Request, session: Databas
         user.is_active = False
         user.session_generation += 1
         user.modified_at = func.clock_timestamp()
-        response = challenge(session, user)
+        if user.credential_state != "invitation":
+            user.credential_state = "recovery"
+        response = challenge(session, user, request)
         audit(session, principal.id, "account.mfa_reset" if command.reset_mfa else "account.recovery_started",
               "user", user.id, details={"reason": command.reason})
     return response
@@ -305,14 +314,16 @@ def activate(command: Activation, request: Request):
         if activation is None:
             raise ClinicalError(404, "activation_unavailable")
         user = session.get(db.User, activation.user_id)
-        if user.is_active or not user.synthetic_access or user.laboratory_id != OPERATING_LAB:
+        if user.is_active or user.credential_state is None or not user.synthetic_access or user.laboratory_id != OPERATING_LAB:
             raise ClinicalError(404, "activation_unavailable")
         provider = provider_for(request, user)
         provider.password(user.oidc_subject, command.password.get_secret_value())
-        provider.update(user.oidc_subject, enabled=True)
+        enabled = user.deactivated_at is None
+        provider.update(user.oidc_subject, enabled=enabled)
         session.delete(activation)
-        user.is_active = True
-        user.deactivated_at = None
+        user.is_active = enabled
+        user.credential_state = None
         user.session_generation += 1
         user.modified_at = func.clock_timestamp()
         audit(session, user.id, "account.activated", "user", user.id)
+    return JSONResponse({"can_sign_in": enabled}, headers={"Cache-Control": "no-store"}) if not enabled else Response(status_code=204)

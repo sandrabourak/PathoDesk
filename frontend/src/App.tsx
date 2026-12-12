@@ -1406,6 +1406,22 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
             {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
           <button className="button secondary" onClick={() => setModal("preview")}><Icon name="eye" size={17} /> Preview report</button>
+        {persistent && writable && <button className="button secondary" disabled={busy} onClick={() => {
+          const tab = window.open("about:blank", "_blank");
+          if (!tab) { setError("Allow popups to continue editing in another tab."); return; }
+          tab.opener = null;
+          let transferred = false;
+          void perform(async () => {
+            const held = leaseRef.current;
+            if (!held || held.id !== draft.reportId || tab.closed) return;
+            if (dirty) await saveWorkingCopy();
+            await releaseLease(held.id, held.lease);
+            leaseRef.current = undefined;
+            setLease(undefined);
+            transferred = true;
+            tab.location.replace(destinationUrl({ page: "report", id: held.id }));
+          }).finally(() => { if (!transferred) tab.close(); });
+        }}>Save and continue in another tab</button>}
           {persistent && <button className="button secondary" disabled={busy || !writable}
             onClick={() => setModal("discardDraft")}>Discard working draft</button>}
         </div>}

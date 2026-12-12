@@ -45,7 +45,7 @@ The archive command preserves existing definitions and rejects different content
    ```
 
 3. Enter the Keycloak application client secret and the PostgreSQL `pathodesk_app` password at their hidden prompts. Keep the launcher open. In the browser at `http://127.0.0.1:5173/`, sign in to Keycloak with your everyday Pathologist account and complete TOTP. Wait for **PostgreSQL storage** before working with records.
-4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished.
+4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished. Windows stops the backend and frontend processes owned by that launcher, including their workers. PostgreSQL and Keycloak continue running.
 
 The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, verifies realm discovery and checks for an active mapped synthetic account, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. Everyday use requires no database or Keycloak administrator password. Use the [clinical access guide](clinical-access.md) for role-specific workflows and migration setup.
 
@@ -155,6 +155,8 @@ Records entered under a **Temporary session** banner cannot be recovered from Po
 The [administration guide](administration.md) describes the profile, invitation and recovery workflows, the dedicated Keycloak service account, and the separate disposable demo launcher setup. Use the everyday launcher above for ordinary synthetic development.
 
 ## Saving and recovering an active report
+
+After session expiry, the sign-in tab verifies the same account and directs the user back to their original editing tab. To move editing deliberately, use **Save and continue in another tab** in the original editor. It confirms any pending save and releases that editor's lease before opening the report. The destination tab acquires a lease through the normal checks.
 
 Persistent drafts save after about 1.5 seconds of quiet editing and at most 15 seconds of continuous editing before starting a save. The editor shows saving, saved, unsaved and failed states. **Save draft** is available for an explicit save. The editor keeps newer typing while an earlier save is in flight. Navigation can save a pending draft before leaving, and sign-out offers to save or discard unsaved report changes. A failed save keeps the workspace open.
 

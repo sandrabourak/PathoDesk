@@ -29,6 +29,8 @@ class AccountSummary(BaseModel):
     organization_id: UUID | None
     modified_at: datetime
     active: bool
+    suspended: bool
+    credential_state: Literal["invitation", "recovery"] | None
     roles: list[str]
 
 
@@ -62,7 +64,7 @@ def development_overview(request: Request, session: Database, principal: Princip
 @router.get("/users", response_model=list[AccountSummary], dependencies=[guard("account.directory")])
 def users(session: Database, principal: Principal = Depends(authenticated),
           name: str = Query("", max_length=200), role: str | None = Query(None, max_length=100),
-          status: Literal["active", "inactive"] | None = None,
+          status: Literal["active", "inactive", "suspended", "invitation", "recovery"] | None = None,
           offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100)):
     membership = aliased(db.UserRole)
     assigned_role = aliased(db.Role)
@@ -74,8 +76,12 @@ def users(session: Database, principal: Principal = Depends(authenticated),
     )
     if "Development Superadmin" not in principal.roles:
         statement = statement.where(~assigned.where(assigned_role.name.in_(PRIVILEGED)).exists())
-    if status is not None:
+    if status in {"active", "inactive"}:
         statement = statement.where(db.User.is_active.is_(status == "active"))
+    elif status == "suspended":
+        statement = statement.where(db.User.deactivated_at.is_not(None))
+    elif status is not None:
+        statement = statement.where(db.User.credential_state == status)
     if role is not None:
         statement = statement.where(assigned.where(
             assigned_role.name == role, assigned_role.name.in_(tuple(ROLE_DEFAULTS)),
@@ -96,6 +102,7 @@ def users(session: Database, principal: Principal = Depends(authenticated),
     return [
         AccountSummary(id=user.id, first_name=user.first_name, last_name=user.last_name, email=user.email,
                        professional_title=user.professional_title, organization_id=user.organization_id,
-                       modified_at=user.modified_at, active=user.is_active, roles=memberships[user.id] or [])
+                       modified_at=user.modified_at, active=user.is_active, roles=memberships[user.id] or [],
+                       suspended=user.deactivated_at is not None, credential_state=user.credential_state)
         for user in accounts
     ]

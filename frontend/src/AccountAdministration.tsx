@@ -13,9 +13,12 @@ export type Account = {
   organization_id?: string | null;
   modified_at: string;
   active: boolean;
+  suspended: boolean;
+  credential_state: "invitation" | "recovery" | null;
   roles: string[];
 };
-type Invitation = { activation_code: string; expires_at: string; username: string };
+type Invitation = { activation_code: string; expires_at: string; username: string; recipient: string;
+  roles: string[]; activation_url: string; suspended: boolean };
 
 export function AccountForm({ account, administratorRoles, done, close }: {
   account?: Account; administratorRoles: boolean; done: () => void; close: () => void;
@@ -86,12 +89,73 @@ export function AccountForm({ account, administratorRoles, done, close }: {
 }
 
 function ActivationHandoff({ result, done }: { result: Invitation; done: () => void }) {
+  const [feedback, setFeedback] = useState("");
+  const printFrame = useRef<HTMLIFrameElement | null>(null);
+  useEffect(() => () => printFrame.current?.remove(), []);
+  const url = result.activation_url ?? new URL("/activate", location.origin).href;
+  const instructions = result.suspended
+    ? "Open the activation page, enter the code and choose a password. Contact your administrator before signing in. Your account is suspended."
+    : "Open the activation page, enter the code and choose a password. Then sign in with the username and complete any required authenticator setup.";
+  const lines = [
+    "Recipient: " + (result.recipient ?? ""),
+    "Username: " + result.username,
+    "Assigned roles: " + (result.roles ?? []).join(", "),
+    "Activation code: " + result.activation_code,
+    "Activation URL: " + url,
+    "Expires: " + new Date(result.expires_at).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })
+      + " (" + new Date(result.expires_at).toISOString() + ")",
+    instructions, "This code is confidential and can be used once.",
+  ];
+  async function copy(value: string) {
+    try { await navigator.clipboard.writeText(value); setFeedback("Copied. Share it privately."); }
+    catch { setFeedback("Clipboard unavailable. Select the text to copy it."); }
+  }
+  function printInvitation() {
+    printFrame.current?.remove();
+    const frame = document.createElement("iframe");
+    printFrame.current = frame;
+    frame.title = "Printable PathoDesk invitation";
+    frame.style.cssText = "position:fixed;width:0;height:0;border:0";
+    document.body.append(frame);
+    const printWindow = frame.contentWindow;
+    const printDocument = frame.contentDocument;
+    if (!printWindow || !printDocument) { frame.remove(); return; }
+    printDocument.title = "PathoDesk account invitation";
+    const style = printDocument.createElement("style");
+    style.textContent = "@page { size:A4; margin:22mm } body {font:12pt system-ui;color:#1b2d52} img {width:52mm} p {overflow-wrap:anywhere;line-height:1.55}";
+    printDocument.head.append(style);
+    const image = printDocument.createElement("img");
+    image.alt = "PathoDesk";
+    image.src = new URL("/brand/logo-horizontal.svg", location.origin).href;
+    printDocument.body.append(image);
+    const heading = printDocument.createElement("h1");
+    heading.textContent = "Account activation";
+    printDocument.body.append(heading);
+    for (const line of lines) {
+      const paragraph = printDocument.createElement("p");
+      paragraph.textContent = line;
+      printDocument.body.append(paragraph);
+    }
+    const print = () => {
+      printWindow.addEventListener("afterprint", () => frame.remove(), { once: true });
+      printWindow.print();
+    };
+    if (image.complete) print();
+    else { image.onload = print; image.onerror = print; }
+  }
   return <>
     <div className="modal-scroll form-stack">
       <p>Verify the recipient's identity before handing over this code privately. It expires at {new Date(result.expires_at).toLocaleString()}.</p>
       <Field label="Activation code"><input readOnly value={result.activation_code} /></Field>
+      <button className="button secondary" onClick={() => void copy(result.activation_code)}>Copy activation code</button>
       <Field label="Keycloak username"><input readOnly value={result.username} /></Field>
-      <p>Ask the recipient to open <a href="/activate" target="_blank" rel="noopener noreferrer">the account activation page</a> and choose their own password.</p>
+      <button className="button secondary" onClick={() => void copy(result.username)}>Copy username</button>
+      <p>{instructions}</p>
+      <div className="workspace-actions">
+        <button className="button secondary" onClick={() => void copy(["PathoDesk account activation", ...lines].join("\n\n"))}>Copy invitation</button>
+        <button className="button secondary" onClick={printInvitation}>Print / Save invitation as PDF</button>
+      </div>
+      {feedback && <p role="status">{feedback}</p>}
     </div>
     <footer className="modal-footer"><button className="button primary" onClick={done}>Done</button></footer>
   </>;
@@ -103,7 +167,8 @@ export function AccountAction({ account, recovery, done, close }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<Invitation>();
-  const title = recovery ? "Recover account" : account.active ? "Deactivate account" : "Reactivate account";
+  const title = recovery ? account.credential_state === "invitation" ? "Reissue invitation" : "Recover account"
+    : account.suspended ? "Reactivate account" : "Suspend account";
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -115,7 +180,7 @@ export function AccountAction({ account, recovery, done, close }: {
       if (recovery) {
         setResult(await post<Invitation>(path + "/recovery", { ...command, reset_mfa: values.has("reset_mfa") }));
       } else {
-        await post(path + "/status/" + !account.active, command);
+        await post(path + "/status/" + !!account.suspended, command);
         done();
       }
     } catch (cause) { setError(cause); }
@@ -127,7 +192,10 @@ export function AccountAction({ account, recovery, done, close }: {
       <div className="modal-scroll form-stack">
         <Field label="Reason"><input name="reason" required maxLength={500} /></Field>
         <label><input name="verified" type="checkbox" required /> I verified the person's identity.</label>
-        {recovery && <label><input name="reset_mfa" type="checkbox" /> Require new MFA enrollment</label>}
+        {recovery && account.credential_state !== "invitation" && <label><input name="reset_mfa" type="checkbox" /> Require new MFA enrollment</label>}
+        {recovery && account.suspended && <p>Recovery keeps this account suspended.</p>}
+        {!recovery && account.suspended && account.credential_state &&
+          <p>Reactivation lifts the suspension. The recipient still needs to complete credential setup.</p>}
         <SensitiveActionError cause={error} />
       </div>
       <footer className="modal-footer">
@@ -141,6 +209,7 @@ export function AccountAction({ account, recovery, done, close }: {
 export function ActivateAccount() {
   const [pending, setPending] = useState(false);
   const [complete, setComplete] = useState(false);
+  const [suspended, setSuspended] = useState(false);
   const [error, setError] = useState("");
   async function activate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -152,7 +221,10 @@ export function ActivateAccount() {
     }
     setPending(true);
     try {
-      await post("/administration/activate", { token: values.get("code"), password: values.get("password") });
+      const result = await post<{ can_sign_in: boolean } | undefined>("/administration/activate", {
+        token: values.get("code"), password: values.get("password"),
+      });
+      setSuspended(result?.can_sign_in === false);
       setComplete(true);
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setPending(false); }
@@ -161,7 +233,8 @@ export function ActivateAccount() {
     <header className="auth-brand"><Logo /></header>
     <section className="auth-card">
       <h1>Activate your account</h1>
-      {complete ? <a className="button primary" href="/api/auth/login">Continue to sign in</a> :
+      {complete ? suspended ? <p>Your password is set. Contact your administrator to reactivate your account.</p>
+        : <a className="button primary" href="/api/auth/login">Continue to sign in</a> :
         <form className="form-stack" onSubmit={activate}>
           <Field label="Activation code"><input name="code" autoComplete="off" required minLength={43} maxLength={43} /></Field>
           <Field label="New password"><input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={256} /></Field>

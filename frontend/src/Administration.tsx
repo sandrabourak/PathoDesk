@@ -89,24 +89,35 @@ export function Administration({ allowed, development, manage, administratorRole
                 .map(role => <option key={role}>{role}</option>)}
             </select></Field>
             <Field label="Account status"><select name="status"><option value="">All statuses</option>
-              <option value="active">Active</option><option value="inactive">Inactive</option>
+              <option value="active">Active</option><option value="suspended">Administratively suspended</option>
+              <option value="invitation">Awaiting activation</option><option value="recovery">Pending recovery</option>
             </select></Field>
           </div>
           <div><button className="button primary">Search accounts</button></div>
         </form>
         <ErrorText message={error} />
         {pending ? <p role="status">Loading accounts</p> : !error && !accounts.length ? <p>No matching accounts.</p> :
-          <ul className="patient-results">{accounts.map(account => <li key={account.id} className="form-stack">
+          <ul className="patient-results admin-account-list">{accounts.map(account => <li key={account.id} className="form-stack">
             <h3>{account.first_name} {account.last_name}</h3>
             <p>{account.professional_title} {account.email}</p>
-            <p>{account.active ? "Active" : "Inactive"}{account.roles.length > 0 && " | " + account.roles.join(", ")}</p>
+            <div className="workspace-actions">
+              <span className="account-status">{account.suspended ? "Administratively suspended" : account.active ? "Active" :
+                account.credential_state === "invitation" ? "Awaiting activation" : "Pending recovery"}</span>
+              {account.suspended && account.credential_state && <span className="account-status">
+                {account.credential_state === "invitation" ? "Awaiting activation" : "Pending recovery"}
+              </span>}
+            </div>
+            <p className="fine-print">{account.roles.join(", ")}</p>
             {manage && account.id !== currentUser && !account.roles.includes("Development Superadmin") &&
               (administratorRoles || !account.roles.includes("Administrator")) && <div className="workspace-actions">
                 <button className="button secondary" onClick={() => setDialog({ kind: "edit", account })}>Edit account</button>
                 <button className="button secondary" onClick={() => setDialog({ kind: "status", account })}>
-                  {account.active ? "Deactivate" : "Reactivate"}
+                  {account.suspended ? "Reactivate" : "Suspend"}
                 </button>
-                <button className="button secondary" onClick={() => setDialog({ kind: "recovery", account })}>Recover account</button>
+                <button className="button secondary" onClick={() => setDialog({ kind: "recovery", account })}>
+                  {account.credential_state === "invitation" ? "Reissue invitation" : account.credential_state === "recovery" ?
+                    "Reissue recovery code" : "Recover account"}
+                </button>
               </div>}
           </li>)}</ul>}
         <div className="workspace-actions">

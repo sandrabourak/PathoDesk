@@ -117,6 +117,38 @@ class PostgreSQLSchemaTests(TestCase):
         config.attributes.update(connection=connection, schema=schema)
         return config
 
+    def test_account_state_upgrade_preserves_suspension_and_pending_challenges(self):
+        command.downgrade(self.migration, "0008_demo_maintenance")
+        connection = self.connection
+        identities = {name: uuid4() for name in ("active", "invited", "recovering", "suspended")}
+        for name, identity in identities.items():
+            connection.execute(text("""
+                INSERT INTO users (id, username, first_name, last_name, is_active, oidc_issuer, oidc_subject,
+                                   deactivated_at, synthetic_access)
+                VALUES (:id, :name, 'Synthetic', 'Account', :active, 'http://127.0.0.1/realm', :subject,
+                        CASE WHEN :suspended THEN now() END, true)
+            """), {"id": identity, "name": name, "subject": str(identity),
+                   "active": name == "active", "suspended": name == "suspended"})
+        for index, name in enumerate(("invited", "recovering", "suspended"), 1):
+            identity = identities[name]
+            connection.execute(text("""
+                INSERT INTO account_activations (user_id, digest, expires_at) VALUES (:id, :digest, now())
+            """), {"id": identity, "digest": bytes([index]) * 32})
+            connection.execute(insert(Base.metadata.tables["audit_events"]).values(
+                actor_type="user", actor_id=identities["active"], resource_type="user", resource_id=identity,
+                action="account.invited" if name == "invited" else "account.recovery_started", outcome="success",
+            ))
+        command.upgrade(self.migration, "head")
+        rows = connection.execute(text("""
+            SELECT username, is_active, deactivated_at IS NOT NULL, credential_state, oidc_subject FROM users
+        """)).all()
+        self.assertCountEqual(rows, [
+            ("active", True, False, None, str(identities["active"])),
+            ("invited", False, False, "invitation", str(identities["invited"])),
+            ("recovering", False, False, "recovery", str(identities["recovering"])),
+            ("suspended", False, True, "recovery", str(identities["suspended"])),
+        ])
+
     def test_migration_round_trip_and_schema_consistency(self):
         connection = self.connection
         version_table = f'"{self.schema}".alembic_version'
@@ -142,7 +174,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0008_demo_maintenance")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0009_account_credential_state")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -675,6 +707,20 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(client.post(url + "/activate", headers=headers, json={
                     "token": recovered.json()["activation_code"], "password": password,
                 }).status_code, 404)
+                self.assertEqual(client.post(target + "/status/false", json=verified).status_code, 204)
+                recovery = client.post(target + "/recovery", json=verified).json()
+                self.assertTrue(recovery["suspended"])
+                self.assertEqual(recovery["roles"], ["Accessioning Staff", "Pathologist"])
+                response = client.post(url + "/activate", headers=headers, json={
+                    "token": recovery["activation_code"], "password": password,
+                })
+                self.assertEqual(response.json(), {"can_sign_in": False})
+                provider.update.assert_called_with(provider.provision.return_value, enabled=False)
+                row = client.get(url + "/users", params={"status": "suspended", "name": "Invite"}).json()[0]
+                self.assertFalse(row["active"])
+                self.assertIsNone(row["credential_state"])
+                self.assertEqual(client.post(target + "/status/true", json=verified).status_code, 204)
+                provider.update.assert_called_with(provider.provision.return_value, enabled=True)
 
     @skipUnless(os.environ.get("PATHODESK_PG_BIN"), "Set PATHODESK_PG_BIN to run native PostgreSQL backup recovery")
     def test_native_backup_recovers_disposable_schema(self):

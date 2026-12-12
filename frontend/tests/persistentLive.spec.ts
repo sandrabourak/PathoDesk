@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 test.skip(!process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API, "Requires a migrated disposable PostgreSQL browser fixture");
 
-test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page, browser }) => {
+test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page, browser, context }) => {
   test.setTimeout(60_000);
   const suffix = Date.now();
   await page.goto("/?storage=persistent");
@@ -69,6 +69,15 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic report details.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  const transferTab = context.waitForEvent("page");
+  await page.getByRole("button", { name: "Save and continue in another tab" }).click();
+  const editorTab = await transferTab;
+  await expect(editorTab.getByLabel("Comments", { exact: true })).toBeEditable();
+  await expect(editorTab.getByLabel("Comments", { exact: true })).toHaveValue("Synthetic report details.");
+  await expect(page.getByLabel("Comments", { exact: true })).not.toBeEditable();
+  await editorTab.close();
+  await page.getByRole("button", { name: "Retry editing" }).click();
+  await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
   const autosaveComments = page.getByLabel("Comments", { exact: true });
   let releaseResponse = () => {};
   const waitForEdit = new Promise<void>(resolve => { releaseResponse = resolve; });

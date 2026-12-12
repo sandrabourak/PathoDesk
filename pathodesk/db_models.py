@@ -405,6 +405,7 @@ class User(Base):
     __table_args__ = (
         UniqueConstraint("oidc_issuer", "oidc_subject", name="uq_users_oidc_identity"),
         CheckConstraint("(oidc_issuer IS NULL) = (oidc_subject IS NULL)", name="oidc_identity_pair"),
+        CheckConstraint("credential_state IN ('invitation', 'recovery')", name="credential_state"),
     )
 
     laboratory_id: Mapped[UUID] = mapped_column(ForeignKey("laboratories.id", ondelete="RESTRICT"),
@@ -420,6 +421,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credential_state: Mapped[str | None] = mapped_column(String)
     oidc_issuer: Mapped[str | None] = mapped_column(String)
     oidc_subject: Mapped[str | None] = mapped_column(String)
     synthetic_access: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))

@@ -180,6 +180,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   }
 
   const login = "/api/auth/login?" + new URLSearchParams({ return_to: location.pathname + location.search });
+  const resume = account ? "/api/auth/login?" + new URLSearchParams({ resume_user: account.id }) : login;
   return <>
     {account && <div key={account.id} hidden={locked} inert={locked}>
       {!locked && <div className="account-bar"><details>
@@ -230,7 +231,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
             <button type="button" className="button primary" onClick={retrySession.current}>Retry connection</button>
           </> : account ? <>
             <p>Sign in as the same user to resume your working copy.</p>
-            <a className="button primary" href={login} target="_blank" rel="noopener noreferrer">Sign in in a new tab</a>
+            <a className="button primary" href={resume} target="_blank" rel="noopener noreferrer">Sign in in a new tab</a>
           </> : <>
             <ErrorText message={new URLSearchParams(location.search).get("authentication") === "failed"
               ? "Sign-in could not be completed. Try again or contact your administrator." : ""} />

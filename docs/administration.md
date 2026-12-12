@@ -17,6 +17,10 @@ New invitations set that attribute automatically. To bring a previously mapped a
 
 ### Invitation, activation and recovery
 
+The directory shows active, administratively suspended, awaiting activation and pending recovery accounts. An account can be suspended while credential setup is pending. Completing credential setup consumes the code and leaves the suspension in force. Only an authorized reactivation clears that suspension. When credential setup is still pending, lifting a suspension leaves sign-in disabled until setup completes.
+
+Copy the username or code individually, or copy the complete handoff. **Print / Save invitation as PDF** prints a branded invitation using the browser's print dialogue. The print and clipboard output contain the one-time code and should be shared privately. PathoDesk keeps only the digest after issuance.
+
 - **Invite user** creates a disabled Keycloak identity and a disabled PathoDesk account. PathoDesk maps the exact realm issuer and provider subject. A request identifier and a provider-side marker reconcile a repeated invite after a timeout. Account search never uses email to bind identities.
 - Verify the recipient out of band and privately provide the generated username, expiring activation code and PathoDesk **Activate your account** page. Codes expire in 30 minutes and are single-use. The recipient establishes their own password through that page. Keycloak handles subsequent login and TOTP enrollment. No email or permanent password handoff is needed.
 - Correction and role updates use the account modification timestamp to reject stale edits. Self-management through the administrative API, assigning Development Superadmin and removing the last active Administrator are blocked. Existing report attribution and assignments remain attached to the original user.

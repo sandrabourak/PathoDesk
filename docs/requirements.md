@@ -102,6 +102,7 @@ The [logical data dictionary](database-data-dictionary.md) documents proposed st
 - **ROLE-02 · Phases 9.2 and 9.3.** Administrators may manage authorized case assignments, reasoned editing-lease releases and ordinary laboratory accounts. Development Superadmins can manage Administrator accounts in the synthetic environment. Require fresh MFA-backed authentication for sensitive account operations and record administrative changes. Separate grants are required for clinical access. See [account administration](administration.md). Full template authoring and deletion-request processing remain deferred.
 - **ROLE-03 · Phase 9.2.** Authorized pathologists read laboratory records and edit assigned drafts. External clinicians read and export explicitly granted issued clinical versions. Completion, signing, amendments and deletion requests remain deferred.
 - **ROLE-04 · Phase 9.2.** Accessioning staff may search, register and correct patients, prepare case and specimen metadata, record supplied clinical information and assign unassigned cases. Clinical findings, report signatures and the unrestricted draft envelope require separate authority.
+- **ROLE-05 · Phase 9 acceptance.** Administrative suspension remains in force through credential enrollment and recovery. Only authorized reactivation lifts it. The account directory shows both suspension and credential status where they overlap. One-time invitations may be copied or printed from the issuance response.
 
 ## 12. Development Superadmin
 
