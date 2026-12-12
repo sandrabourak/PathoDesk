@@ -3,7 +3,7 @@ import { CaseAssignment } from "./ClinicalAccess";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
-  storageMode, type Lease, type PersistentCase, type PersistentDraft, type StorageMode } from "./persistence";
+  storageMode, type Lease, type PersistentCase, type PersistentDraft, type ReportAccess, type StorageMode } from "./persistence";
 import {
   administrativeSexLabels, blankSpecimen, changeDraftSpecimen, commitTemplate, laboratoryIdentifierSystem, sectionContributions, sectionNames, sectionText,
   hasSpecimenFindings, normalizedSpecimenName, optionalFindings, primaryPatientIdentifier,
@@ -422,6 +422,7 @@ function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosi
 export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {}) {
   const access = useAccess();
   const canReadReports = access.can("report.read");
+  const canSeeRecent = canReadReports && access.can("patient.read") && access.can("case.read");
   const [preparedCase, setPreparedCase] = useState<PersistentCase>();
   const [specimenForCase, setSpecimenForCase] = useState(false);
   const [assignmentCase, setAssignmentCase] = useState<PersistentCase>();
@@ -453,6 +454,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const view = route.page;
   const [recent, setRecent] = useState<RecentAccess[]>([]);
   const recentWrites = useRef(Promise.resolve());
+  const recentGeneration = useRef(0);
   const [visitedSearch, setVisitedSearch] = useState(view === "search");
   const [decision, setDecision] = useState<Decision>();
   const decisionResolver = useRef<((value?: string) => void) | null>(null);
@@ -474,6 +476,13 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<SpecimenName[]>([]);
   const activeRequest = useRef(false);
+  const backgroundSave = useRef(false);
+  const editEpoch = useRef(0);
+  const firstUnsavedAt = useRef<number | undefined>(undefined);
+  const deferredNavigation = useRef<Parameters<typeof navigate> | undefined>(undefined);
+  const unconfirmedSave = useRef<{ id: string; revision: number; saveId: string; epoch: number } | undefined>(undefined);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [reportAccess, setReportAccess] = useState<ReportAccess>();
   const [specimenAction, setSpecimenAction] = useState<{ id: string; action: SpecimenAction } | null>(null);
   const [removal, setRemoval] = useState<{ draft: Draft; selectedId: string; dirty: boolean } | null>(null);
   const cancelSpecimenAction = useRef<HTMLButtonElement>(null);
@@ -484,7 +493,9 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const actionSpecimen = specimenAction && draft?.specimens.find(item => item.id === specimenAction.id);
   const targetSpecimen = target ? draft?.specimens.find(item => item.id === target.specimenId) : undefined;
   const registered = Boolean(selected && canonicalCase?.specimens.some(specimen => specimen.id === selected.id));
-  const writable = !persistent || Boolean(lease && !needsReload);
+  const writable = access.available && (!persistent
+    ? access.can("temporary.use")
+    : Boolean(access.can("draft.edit") && reportAccess?.can_edit !== false && lease && !needsReload));
 
   useEffect(() => {
     if (storage !== "checking") return;
@@ -507,21 +518,28 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
 
   useEffect(() => {
     const id = draft?.reportId;
-    if (!persistent || !id || !lease) return;
+    if (!persistent || !id || !lease || !access.available || !access.can("draft.edit") || !canReadReports) return;
     let active = true;
     const timer = window.setTimeout(async () => {
       try {
         const renewed = await renewLease(id, lease);
         if (active && leaseRef.current?.lease.lease_id === lease.lease_id) rememberLease(id, renewed);
-      } catch {
+      } catch (cause) {
         if (active && leaseRef.current?.lease.lease_id === lease.lease_id) {
-          letGo();
-          setError("Editing access was lost. Any unsaved changes are still in the editor.");
+          if (cause instanceof ApiError && cause.status === 403) {
+            letGo();
+            setReportAccess(current => current ? { ...current, can_edit: false } : current);
+          } else if (uncertainWrite(cause) || (cause instanceof ApiError && cause.status === 401)) {
+            setLease(undefined);
+          } else {
+            letGo();
+          }
+          setError(errorMessage(cause));
         }
       }
     }, Math.max(1000, Math.min(120000, new Date(lease.expires_at).getTime() - Date.now() - 30000)));
     return () => { active = false; window.clearTimeout(timer); };
-  }, [draft?.reportId, lease, persistent]);
+  }, [draft?.reportId, lease, persistent, access.available, access.can("draft.edit"), canReadReports]);
 
   useEffect(() => {
     function releaseOnExit() {
@@ -685,28 +703,53 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setRemoval(null);
     setDirty(false);
     setNeedsReload(false);
+    firstUnsavedAt.current = undefined;
+    unconfirmedSave.current = undefined;
+    setSaveFailed(false);
   }
 
-  async function loadPersistentReport(id: string, caseId: string, navigateToEditor = true) {
+  async function resumeLease(id: string) {
+    const held = leaseRef.current?.id === id ? leaseRef.current.lease : undefined;
+    if (held && lease && Date.parse(lease.expires_at) > Date.now()) return held;
+    if (held) {
+      try { return await renewLease(id, held); }
+      catch (cause) {
+        if (!(cause instanceof ApiError) || (cause.detail as { code?: string })?.code !== "invalid_or_expired_lease")
+          throw cause;
+        leaseRef.current = undefined;
+      }
+    }
+    await releasePending.current;
+    return acquireLease(id);
+  }
+
+  async function loadPersistentReport(id: string, caseId: string, navigateToEditor = true, knownAccess?: ReportAccess) {
     const info = await api<PersistentCase>(persistentPath(`/cases/${caseId}`));
+    const eligibility = knownAccess ?? await api<ReportAccess>(reportPath(id));
     let record = await readDraft(id);
     let token: Lease | undefined;
-    if (leaseRef.current?.id === id) token = leaseRef.current.lease;
-    else if (access.can("draft.edit")) {
-      await releasePending.current;
-      try { token = await acquireLease(id); }
+    if (access.can("draft.edit") && eligibility.can_edit !== false) {
+      try { token = await resumeLease(id); }
       catch (cause) {
-        if (!(cause instanceof ApiError && [403, 409].includes(cause.status) && record)) throw cause;
+        if (!(cause instanceof ApiError && [403, 409].includes(cause.status))) throw cause;
         setError(errorMessage(cause));
       }
     }
     try {
       if (token) record = await readDraft(id) ?? await post<PersistentDraft>(`${reportPath(id)}/draft`, { lease_id: token.lease_id });
-      if (!record) throw new Error("The report has no saved draft to open.");
-      if (leaseRef.current?.id !== id) letGo();
+      if (!token || leaseRef.current?.id !== id) letGo();
       if (token) rememberLease(id, token);
+      setReportAccess(eligibility);
       setCanonicalCase(info);
-      applyPersistentDraft(record, false);
+      if (record) {
+        applyPersistentDraft(record, false);
+      } else {
+        setDraft(null);
+        setRevision(undefined);
+        setDirty(false);
+        setNeedsReload(false);
+        setTemplateStates({});
+      }
       setUncertainCase(false);
       setReviewedCases(undefined);
       setSavedNotice(false);
@@ -727,24 +770,44 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       await loadPersistentReport(id, draft.caseId, reload);
       return;
     }
+    const eligibility = await api<ReportAccess>(reportPath(id));
+    setReportAccess(eligibility);
+    if (eligibility.can_edit === false) {
+      letGo();
+      return;
+    }
     const held = leaseRef.current?.id === id ? leaseRef.current.lease : undefined;
-    if (!held) await releasePending.current;
-    const token = held ?? await acquireLease(id);
+    const token = await resumeLease(id);
     try {
       const [record, info] = await Promise.all([
         readDraft(id), api<PersistentCase>(persistentPath(`/cases/${draft.caseId}`)),
       ]);
+      const pending = unconfirmedSave.current;
+      if (record && pending?.id === id && record.revision === pending.revision + 1 &&
+          record.last_save_id === pending.saveId) {
+        savedDraftRef.current = restoreDraft(record.draft);
+        setRevision(record.revision);
+        setTemplateStates(record.templates);
+        unconfirmedSave.current = undefined;
+      }
       const baseline = savedDraftRef.current;
-      if (!record || record.revision !== revision || !baseline ||
+      const recovered = record && pending?.id === id && record.last_save_id === pending.saveId &&
+        record.revision === pending.revision + 1;
+      if (!record || (!recovered && record.revision !== revision) || !baseline ||
         JSON.stringify(serializeDraft(baseline)) !== JSON.stringify(serializeDraft(restoreDraft(record.draft))) ||
         info.modified_at !== canonicalCase?.modified_at) {
         setNeedsReload(true);
         throw new Error("The saved draft has changed. Your unsaved text is still available for review.");
       }
       rememberLease(id, token);
+      if (recovered && editEpoch.current === pending?.epoch) {
+        applyPersistentDraft(record);
+        setSavedNotice(true);
+      }
       setNeedsReload(false);
+      setSaveFailed(false);
     } catch (cause) {
-      if (!held) void releaseLease(id, token).catch(() => {});
+      if (held?.lease_id !== token.lease_id) void releaseLease(id, token).catch(() => {});
       throw cause;
     }
   }
@@ -760,6 +823,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       if (persistent && error instanceof ApiError) {
         const detail = error.detail as { code?: string } | undefined;
         if (detail?.code === "invalid_or_expired_lease") letGo();
+        if (detail?.code === "report_not_assigned" || detail?.code === "report_not_editable") {
+          letGo();
+          setReportAccess(current => current ? { ...current, can_edit: false } : current);
+        }
         if (["stale_draft_revision", "stale_case_metadata", "canonical_case_changed", "canonical_patient_changed",
           "canonical_specimen_changed"].includes(detail?.code ?? "")) setNeedsReload(true);
       }
@@ -916,16 +983,22 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   useEffect(() => {
-    if (!persistent || !access.managed || !access.available || !canReadReports || view !== "reports") return;
+    if (!persistent || !access.managed || !access.available || !canSeeRecent || view !== "reports") return;
     const controller = new AbortController();
+    const generation = recentGeneration.current;
     recentWrites.current.then(() => api<RecentAccess[]>("/workspace/recent", { signal: controller.signal })).then(
-      items => { if (!controller.signal.aborted) setRecent(items); },
-      cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); },
+      items => { if (!controller.signal.aborted && generation === recentGeneration.current) setRecent(items); },
+      cause => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 403) setRecent([]);
+        setError(errorMessage(cause));
+      },
     );
     return () => controller.abort();
-  }, [persistent, access.id, access.managed, access.available, canReadReports, view]);
+  }, [persistent, access.id, access.managed, access.available, canSeeRecent, view]);
 
   async function clearRecent() {
+    recentGeneration.current += 1;
     try {
       const clear = recentWrites.current.then(() => {
         if (isBrowserUser(access.id)) return api<void>("/workspace/recent", { method: "DELETE" });
@@ -951,6 +1024,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   async function navigate(next: Destination, delta?: number, direct = false, startReport = false) {
+    if (backgroundSave.current || storage === "checking") {
+      deferredNavigation.current = [next, delta, direct, startReport];
+      return;
+    }
     if (navigationPending.current || decisionResolver.current || activeRequest.current ||
       (storage !== "persistent" && storage !== "temporary")) return;
     if (!delta && !direct && destinationUrl(next) === destinationUrl(route) && next.page === route.page && !modal) return;
@@ -983,6 +1060,13 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             releaseAfterNavigation = true;
           }
         }
+        let flushed = false;
+        if (!delta && view === "report" && dirty && persistent && writable && revision !== undefined &&
+            (next.page !== "report" || next.id !== draft?.reportId)) {
+          await saveWorkingCopy();
+          flushed = true;
+          releaseAfterNavigation = true;
+        }
         if (next.page === "report") {
           if (draft?.reportId === next.id) {
             if (persistent && (!dirty || !needsReload)) {
@@ -994,10 +1078,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             }
             if (!persistent || dirty) markOpened(next.id);
           } else {
-            if (!await allowReplacement()) return;
+            if (!flushed && !await allowReplacement()) return;
             if (persistent) {
-              const metadata = await api<{ case_id: string }>(reportPath(next.id));
-              await loadPersistentReport(next.id, metadata.case_id, false);
+              const metadata = await api<ReportAccess>(reportPath(next.id));
+              await loadPersistentReport(next.id, metadata.case_id, false, metadata);
             } else openDraft(await api<StoredReport>(`/reports/drafts/${next.id}`), false);
           }
         } else if (next.page === "patient") {
@@ -1015,14 +1099,37 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function save() {
-    void perform(saveWorkingCopy);
+    void perform(async () => {
+      try { await saveWorkingCopy(); }
+      catch (cause) {
+        if (persistent) setSaveFailed(true);
+        throw cause;
+      }
+    });
   }
 
   async function saveWorkingCopy() {
     if (!draft || revision === undefined) return;
       if (persistent) {
-        applyPersistentDraft(await savePersistent(draft));
+      if (savedDraftRef.current && JSON.stringify(serializeDraft(savedDraftRef.current)) === JSON.stringify(serializeDraft(draft))) {
+        setDirty(false);
+        firstUnsavedAt.current = undefined;
+        setSaveFailed(false);
+        return;
+      }
+      const submittedEpoch = editEpoch.current;
+      const record = await savePersistent(draft);
+      if (editEpoch.current === submittedEpoch) {
+        applyPersistentDraft(record);
         setSavedNotice(true);
+      } else {
+        savedDraftRef.current = restoreDraft(record.draft);
+        setRevision(record.revision);
+        setTemplateStates(record.templates);
+        unconfirmedSave.current = undefined;
+        firstUnsavedAt.current = Date.now();
+        setSaveFailed(false);
+      }
         return;
       }
       const stored = await put<StoredReport>(`/reports/drafts/${draft.reportId}`, { draft: serializeDraft(draft), revision });
@@ -1037,9 +1144,22 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
 
   async function savePersistent(current: Draft) {
     if (!lease || revision === undefined || needsReload) throw new Error("Restore editing access before saving.");
-    const body = { draft: serializeDraft(current), revision, lease_id: lease.lease_id };
+    const submittedEpoch = editEpoch.current;
+    const body = { draft: serializeDraft(current), revision, lease_id: lease.lease_id, save_id: crypto.randomUUID() };
     const path = `${reportPath(current.reportId)}/draft`;
-    try { return await put<PersistentDraft>(path, body); }
+    async function send(command: typeof body & { confirm_provisional_identity_changes?: string[] }) {
+      try { return await put<PersistentDraft>(path, command); }
+      catch (cause) {
+        if (uncertainWrite(cause)) {
+          unconfirmedSave.current = { id: current.reportId, revision: body.revision, saveId: body.save_id, epoch: submittedEpoch };
+          const observed = await readDraft(current.reportId).catch(() => undefined);
+          if (observed?.last_save_id === body.save_id && observed.revision === body.revision + 1) return observed;
+          setLease(undefined);
+        }
+        throw cause;
+      }
+    }
+    try { return await send(body); }
     catch (cause) {
       if (!(cause instanceof ApiError) || (cause.detail as { code?: string })?.code !== "confirm_specimen_identity_change")
         throw cause;
@@ -1052,7 +1172,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         actions: [{ label: "Keep findings for review", value: "continue" }],
       }) !== "continue")
         throw new Error("Save cancelled. Your changes remain in the editor.");
-      return put<PersistentDraft>(path, { ...body, confirm_provisional_identity_changes: changed.map(item => item.id) });
+      return send({ ...body, confirm_provisional_identity_changes: changed.map(item => item.id) });
     }
   }
 
@@ -1074,8 +1194,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     try {
       setCanonicalCase(await api<PersistentCase>(persistentPath(`/cases/${draft.caseId}`)));
     } catch {
-      setNeedsReload(true);
-      throw new Error("The change was saved. Reopen the report to refresh its canonical metadata.");
+      setLease(undefined);
+      throw new Error("The change was saved. PathoDesk will refresh the case details.");
     }
   }
 
@@ -1118,7 +1238,9 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function update(edit: (draft: Draft) => Draft) {
-    if (!writable || activeRequest.current) return;
+    if (!writable || (activeRequest.current && !backgroundSave.current)) return;
+    editEpoch.current += 1;
+    setSaveFailed(false);
     setRemoval(null);
     setDraft(previous => {
       if (!previous) return previous;
@@ -1130,6 +1252,44 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setDirty(true);
     setSavedNotice(false);
   }
+
+  useEffect(() => {
+    if (!persistent || view !== "report" || !draft || !dirty || !writable || revision === undefined ||
+        busy || modal || target || decision || specimenAction || saveFailed) return;
+    firstUnsavedAt.current ??= Date.now();
+    const delay = Math.min(1500, Math.max(0, firstUnsavedAt.current + 15_000 - Date.now()));
+    const timer = window.setTimeout(() => {
+      if (activeRequest.current || navigationPending.current || decisionResolver.current) return;
+      backgroundSave.current = true;
+      void perform(async () => {
+        try { await saveWorkingCopy(); }
+        catch (cause) {
+          setSaveFailed(true);
+          throw cause;
+        } finally { backgroundSave.current = false; }
+      });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [persistent, view, draft, dirty, writable, revision, busy, modal, target, decision, specimenAction, saveFailed]);
+
+  useEffect(() => {
+    if (busy || (storage !== "persistent" && storage !== "temporary") || !deferredNavigation.current) return;
+    const next = deferredNavigation.current;
+    deferredNavigation.current = undefined;
+    void navigate(...next);
+  }, [busy, storage]);
+
+  useEffect(() => {
+    if (!persistent || !access.available || !canReadReports || !access.can("draft.edit") ||
+        view !== "report" || !draft || lease || needsReload || (!dirty && !leaseRef.current) ||
+        reportAccess?.can_edit === false) return;
+    const reconnect = () => { if (!activeRequest.current) void perform(() => refreshEditing(false)); };
+    const timer = window.setTimeout(reconnect, 750);
+    const interval = window.setInterval(reconnect, 5000);
+    window.addEventListener("online", reconnect);
+    return () => { window.clearTimeout(timer); window.clearInterval(interval); window.removeEventListener("online", reconnect); };
+  }, [persistent, access.available, canReadReports, access.can("draft.edit"), view, draft?.reportId, lease,
+    needsReload, reportAccess?.can_edit, dirty]);
 
   function openNew() {
     if (storage === "checking" || storage === "unavailable") return;
@@ -1146,7 +1306,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function confirmSpecimenAction() {
-    if (!draft || !specimenAction || !actionSpecimen) return;
+    if (!draft || !specimenAction || !actionSpecimen || !writable || activeRequest.current) return;
     const { id, action } = specimenAction;
     if (persistent && canonicalCase?.specimens.some(item => item.id === id)) {
       setSpecimenAction(null);
@@ -1168,6 +1328,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     }
     setDraft(next);
     setDirty(true);
+    setSaveFailed(false);
     setSpecimenAction(null);
   }
 
@@ -1179,6 +1340,39 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setRemoval(null);
     focusSpecimen(removal.selectedId);
   }
+
+  useEffect(() => {
+    if (!dirty || !access.registerSignOut) return;
+    return access.registerSignOut({
+      canSave: writable && !busy && revision !== undefined && canReadReports,
+      async save() {
+        if (activeRequest.current || !writable || !canReadReports || revision === undefined) return false;
+        if (patientFormGuard.current && !await patientFormGuard.current()) return false;
+        let saved = false;
+        await perform(async () => { await saveWorkingCopy(); saved = true; });
+        return saved;
+      },
+    });
+  });
+
+  if (storage === "temporary" && !access.can("temporary.use")) return <main className="workspace">
+    <h1>Temporary workspace access unavailable</h1>
+    <p>Your current permissions no longer allow access to this workspace.</p>
+  </main>;
+
+  if (view === "report" && !canReadReports) return <main className="workspace">
+    <h1>Report access unavailable</h1>
+    <p>Your current permissions no longer allow access to this report.</p>
+    <button className="button secondary" onClick={() => void navigate({ page: "reports" })}>Back to workspace</button>
+  </main>;
+
+  const canClaim = persistent && reportAccess?.can_claim && access.can("case.handover") && canonicalCase;
+  const claim = canClaim && <button className="button primary" disabled={busy || dirty} onClick={() => void perform(async () => {
+    await put(persistentPath(`/cases/${canonicalCase.id}/assignment`), {
+      expected_pathologist_id: null, pathologist_id: access.id,
+    });
+    await loadPersistentReport(canonicalCase.report_id, canonicalCase.id, false);
+  })}>Claim case</button>;
 
   return <DecisionContext.Provider value={decide}>
     <header className="topbar"><div className="topbar-inner">
@@ -1205,7 +1399,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           {patient && <><Icon name="chevron" size={13} /> {patientName(patient) || patient.laboratory_identifier}</>}
         </> : view === "search" ? "Patients" : "Reports"}</p>
           <h1>{view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
-            : view === "report" ? "Report editor" : view === "missing" ? "Page unavailable" : "Reports"}</h1>
+            : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable" : "Reports"}</h1>
           {view === "report" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : `Accession ${draft.accession}`}</p>}
         </div>
         {view === "report" && draft && <div className="workspace-actions"><span className="draft-label">Draft</span>
@@ -1228,7 +1422,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setRegistrationSuggestion(suggestion);
         setModal("register");
       }} /></div>}
-      {view === "patient" && patient && <PatientRecordView patient={patient} reports={reports} edit={() => setModal("editPatient")}
+      {view === "patient" && patient && <PatientRecordView patient={patient} reports={access.can("case.read") ? reports : []} edit={() => setModal("editPatient")}
         create={openNew} open={canReadReports ? openReport : openCasePreparation}
         assign={access.managed && persistent && access.can("case.handover") ? id => void perform(async () => {
           setAssignmentCase(await api<PersistentCase>(persistentPath(`/cases/${id}`)));
@@ -1240,13 +1434,25 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           setMoreCases(page.length === casePageSize);
         }) : undefined} />}
       {!modal && <ErrorText message={error} />}
+      {view === "report" && !draft && canonicalCase && <section className="panel form-stack">
+        <h2>{canonicalCase.accession_number}</h2>
+        <p>{canonicalCase.assigned_pathologist_id ? "Assigned to a pathologist" : "Unassigned"}</p>
+        <p>No working draft has been created.</p>
+        {claim}
+      </section>}
       {view === "report" && savedNotice && !dirty && <p role="status">{persistent ? "Draft saved to PostgreSQL." : "Saved for this session."}</p>}
       {persistent && view === "report" && draft && <div className="workspace-actions">
-        {dirty && <p role="status">Unsaved changes</p>}
-        {canonicalCase && access.managed && (access.can("case.assign") || access.can("case.handover")) &&
+        <p role="status">{backgroundSave.current ? "Saving" : dirty ? saveFailed ? "Save failed" : "Unsaved changes" : "All changes saved"}</p>
+        {claim}
+        {canonicalCase && access.managed && reportAccess?.can_assign !== false && (access.can("case.assign") || access.can("case.handover")) &&
           <button type="button" className="button secondary" disabled={dirty || busy} onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</button>}
-        {!writable && <><p role="status">Read-only. Editing access is unavailable.</p>
-          {!lease && !needsReload && <button className="button secondary" disabled={busy}
+        {!writable && <><p role="status">{reportAccess?.can_edit === false ?
+          reportAccess.status && !["draft", "in_progress", "amendment_in_progress"].includes(reportAccess.status)
+            ? "Read-only. This report is outside its editable workflow."
+            : reportAccess.assigned_pathologist_id ? "Read-only. The report is assigned to another pathologist."
+            : "Read-only. This case is unassigned or your account cannot edit it."
+          : "Read-only. Editing access is unavailable."}</p>
+          {!lease && !needsReload && reportAccess?.can_edit !== false && <button className="button secondary" disabled={busy}
             onClick={() => void perform(() => refreshEditing(false))}>Retry editing</button>}
           <button className="button secondary" disabled={busy} onClick={() => void perform(reviewSavedDraft)}>Preview saved version</button>
           <button className="button secondary" disabled={busy} onClick={() => void perform(() => refreshEditing(true))}>Reopen saved draft</button>
@@ -1263,14 +1469,14 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           {storage === "temporary" && <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>}
         </div>
       </section>}
-      <div hidden={view !== "reports"}><RecentReports entries={recent} storage={storage} active={view === "reports"}
+      {canSeeRecent && <div hidden={view !== "reports"}><RecentReports entries={recent} storage={storage} active={view === "reports"}
         dirtyId={dirty ? draft?.reportId : undefined} open={openReport} patient={openPatient}
-        clear={persistent && access.managed ? clearRecent : undefined} /></div>
+        clear={persistent && access.managed ? clearRecent : undefined} /></div>}
       {view === "report" && removal && <div className="specimen-undo">
         <p role="status">Specimen removed. Undo is available until the next draft edit.</p>
         <button type="button" className="button secondary" onClick={undoRemoval} disabled={!writable || busy}>Undo removal</button>
       </div>}
-      {view === "report" && draft && <div className="workspace-grid" inert={busy}>
+      {view === "report" && draft && <div className="workspace-grid" inert={busy && !backgroundSave.current}>
         <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
           openPatient={revision === undefined ? undefined : () => openPatient(draft.patientId)} />
@@ -1505,7 +1711,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       </div>
       <footer className="modal-footer"><button type="button" className="button secondary" onClick={close}>Done</button></footer>
     </Modal>}
-    {target && draft && <TemplateDialog specimen={targetSpecimen} specimens={draft.specimens} section={target.section}
+    {target && draft && access.can("template.use") && <TemplateDialog specimen={targetSpecimen} specimens={draft.specimens} section={target.section}
       current={sectionText(draft, target.specimenId, target.section)} onClose={() => setTarget(null)}
       contributions={sectionContributions(draft, target.specimenId, target.section)}
       archivedPaths={persistent ? Object.fromEntries(Object.keys(templateStates).map(id => [id,
@@ -1516,6 +1722,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setRemoval(null);
         setDraft(next);
         setDirty(true);
+        setSaveFailed(false);
         setTarget(null);
       }} />}
     {decision && <DecisionDialog decision={decision} choose={chooseDecision} />}

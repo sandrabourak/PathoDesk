@@ -110,7 +110,7 @@ test("accessioning prepares and assigns a case without opening the draft editor"
     }
     if (path.endsWith(caseId + "/assignment")) {
       expect(route.request().postDataJSON()).toEqual({
-        expected_pathologist_id: null, pathologist_id: pathologist, reason: "Synthetic assignment",
+        expected_pathologist_id: null, pathologist_id: pathologist, reason: "",
       });
       record.assigned_pathologist_id = pathologist;
       return route.fulfill({ json: { assigned_pathologist_id: pathologist } });
@@ -137,7 +137,7 @@ test("accessioning prepares and assigns a case without opening the draft editor"
   await prepared.getByRole("button", { name: "Case assignment" }).click();
   const assignment = page.getByRole("dialog", { name: "Case assignment" });
   await assignment.getByLabel("Assigned pathologist").selectOption({ label: "Synthetic pathologist" });
-  await assignment.getByLabel("Reason").fill("Synthetic assignment");
+  await expect(assignment.getByLabel("Reason")).toHaveCount(0);
   await assignment.getByRole("button", { name: "Save assignment" }).click();
   await expect(prepared.getByText("Assigned to a pathologist")).toBeVisible();
   await expect(page.getByRole("region", { name: "Report editor" })).toHaveCount(0);
@@ -155,4 +155,54 @@ test("external access opens the issued list without patient search or draft acti
   await expect(page.getByText("No authorized issued reports.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Patients", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New report" })).toHaveCount(0);
+});
+
+test("an eligible pathologist can claim an empty case without a premature editing lease", async ({ page }) => {
+  let assigned = false;
+  let leases = 0;
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic pathologist", roles: ["Pathologist"], csrf: "fixture",
+    permissions: ["patient.read", "case.read", "report.read", "draft.edit", "case.handover"],
+  } }));
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/assignment")) {
+      expect(request.postDataJSON()).toEqual({ expected_pathologist_id: null, pathologist_id: account });
+      assigned = true;
+      return route.fulfill({ json: { assigned_pathologist_id: account } });
+    }
+    if (path.endsWith("/lease")) {
+      expect(assigned).toBe(true);
+      leases++;
+      return route.fulfill({ json: { lease_id: pathologist, expires_at: "2030-01-01T12:00:00Z" } });
+    }
+    if (path.endsWith("/draft") && request.method() === "POST") {
+      return route.fulfill({ json: { revision: 1, templates: {}, draft: {
+        id: reportId, patient: { id: patient, identifiers: [] },
+        case: { id: caseId, accession_number: "SYN-CLAIM", specimens: [] },
+        sections: {}, template_contributions: [],
+      } } });
+    }
+    if (path.endsWith("/draft")) return route.fulfill({ status: 404, json: { detail: { code: "record_not_found" } } });
+    if (path.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
+      case_id: caseId, status: "draft", can_edit: assigned, can_claim: !assigned,
+    } });
+    if (path.endsWith("/cases/" + caseId)) return route.fulfill({ json: {
+      id: caseId, report_id: reportId, accession_number: "SYN-CLAIM", specimens: [],
+      assigned_pathologist_id: assigned ? account : null,
+    } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.route("**/api/workspace/recent/**", route => route.fulfill({ status: 204 }));
+  await page.goto("/reports/" + reportId);
+  await expect(page.getByRole("heading", { name: "Case overview" })).toBeVisible();
+  await expect(page.getByText("No working draft has been created.")).toBeVisible();
+  expect(leases).toBe(0);
+  await page.getByRole("button", { name: "Claim case" }).click();
+  await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
+  expect(leases).toBe(1);
 });

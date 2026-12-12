@@ -1186,9 +1186,13 @@ class PostgreSQLSchemaTests(TestCase):
                 call("accession", "GET", report + "/draft", 403)
                 call("accession", "PUT", report + "/draft", 403, json={"draft": {"diagnosis": "Forged"}})
                 call("first", "POST", report + "/lease", 403)
+                self.assertTrue(call("first", "GET", report, 200)["can_claim"])
+                self.assertFalse(call("first", "GET", report, 200)["can_edit"])
                 call("accession", "PUT", case_path + "/assignment", 200, json={
-                    "expected_pathologist_id": None, "pathologist_id": str(identities["first"]), "reason": "Initial assignment",
+                    "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
                 })
+                self.assertTrue(call("first", "GET", report, 200)["can_edit"])
+                self.assertFalse(call("second", "GET", report, 200)["can_edit"])
                 draft = call("first", "GET", report + "/draft", 200)
                 self.assertEqual(draft["draft"]["sections"]["clinical_information"], "Synthetic referral text.")
                 self.assertEqual(draft["draft"]["reporting_pathologist"], "")
@@ -1196,8 +1200,17 @@ class PostgreSQLSchemaTests(TestCase):
                 call("second", "POST", report + "/lease", 403)
                 draft["draft"]["reporting_pathologist"] = "Spoofed pathologist"
                 draft["draft"]["sections"]["diagnosis"] = "Synthetic findings"
-                save = {"lease_id": lease["lease_id"], "revision": draft["revision"], "draft": draft["draft"]}
+                save = {"lease_id": lease["lease_id"], "revision": draft["revision"], "draft": draft["draft"],
+                        "save_id": str(uuid4())}
                 written = call("first", "PUT", report + "/draft", 200, json=save)
+                self.assertEqual(call("first", "GET", report + "/draft", 200)["last_save_id"], save["save_id"])
+                recent_path = "/api/workspace/recent"
+                self.assertEqual(client.put(recent_path + "/" + case["report_id"], headers=actor_headers["first"]).status_code, 204)
+                [summary] = client.get(recent_path, headers=actor_headers["first"]).json()
+                self.assertEqual(summary["patient"], "Prepared Synthetic")
+                self.assertEqual(summary["specimens"], ["Synthetic biopsy"])
+                self.assertNotIn("draft", summary)
+                self.assertEqual(client.get(recent_path, headers=actor_headers["second"]).json(), [])
                 self.assertEqual(written["draft"]["reporting_pathologist"], "Synthetic first")
                 saved = written["draft"]
                 specimen_metadata = [{key: value for key, value in item.items()
@@ -1244,6 +1257,7 @@ class PostgreSQLSchemaTests(TestCase):
                     connection.execute(update(tables["report_versions"]).where(
                         tables["report_versions"].c.id == version).values(sealed_at=instant))
                 call("external", "GET", historical, 404)
+                call("external", "HEAD", historical, 404)
                 with owner() as connection:
                     connection.execute(insert(tables["issued_report_access"]).values(version_id=version, user_id=identities["external"]))
                 call("external", "GET", historical, 404)
@@ -1252,12 +1266,14 @@ class PostgreSQLSchemaTests(TestCase):
                         report_version_id=version, authorized_at=instant, authorized_by=identities["first"],
                         issued_at=instant, issued_by=identities["first"]))
                 self.assertEqual(call("external", "GET", historical, 200)["report"]["diagnosis"], "Synthetic issued text")
+                call("external", "HEAD", historical, 204)
                 self.assertEqual(len(call("external", "GET", "/issued-reports", 200)), 1)
                 call("external", "GET", report + "/versions", 403)
                 call("external", "GET", report + "/draft", 403)
                 with owner() as connection:
                     connection.execute(delete(tables["issued_report_access"]).where(tables["issued_report_access"].c.version_id == version))
                 call("external", "GET", historical, 404)
+                call("external", "HEAD", historical, 404)
 
     def test_persistent_registration_revision_and_case_numbering(self):
         with self.persistent_environment() as (owner, actor), TestClient(app, client=("127.0.0.1", 50000)) as client:

@@ -131,4 +131,8 @@ Temporary clinical data is available only through the dedicated `-Temporary` lau
 
 - Disposable Keycloak with six-second access tokens and single-use refresh tokens passed three renewal cycles shared by two backend workers. The browser cookie and absolute deadline stayed fixed. Polling left the idle deadline unchanged, genuine activity extended it, and contextual MFA kept the original browser session. Deactivation and logout revoked access.
 - The full disposable PostgreSQL suite passed 139 tests. The standard browser suite passed 126 tests, with its PostgreSQL-dependent test run separately against the live database. TypeScript, the production build and Git whitespace checks passed.
+
+### Workspace continuity
+
+The browser retries transient verification failures automatically while the previous workspace is locked. The same account resumes its existing working copy and selected specimen. Updated permissions restrict the corresponding features without remounting an otherwise authorized report editor. An explicit sign-out notifies other tabs to lock and verify their sessions. The notification carries no identity or clinical data. Periodic status checks still verify the provider and current permissions. They leave the inactivity deadline unchanged.
 - The regular Playwright suite passed 119 tests. Its PostgreSQL-dependent test passed in a separate live run. TypeScript, the Vite production build, Windows DPAPI key round-trip and Git whitespace checks passed.

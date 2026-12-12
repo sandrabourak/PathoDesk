@@ -69,6 +69,41 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic report details.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  const autosaveComments = page.getByLabel("Comments", { exact: true });
+  let releaseResponse = () => {};
+  const waitForEdit = new Promise<void>(resolve => { releaseResponse = resolve; });
+  let firstAutosave = true;
+  const draftRoute = "**/api/persistent/reports/*/draft";
+  await page.route(draftRoute, async route => {
+    if (route.request().method() !== "PUT" || !firstAutosave) return route.continue();
+    firstAutosave = false;
+    const saved = await route.fetch();
+    await waitForEdit;
+    await route.fulfill({ response: saved });
+  });
+  await autosaveComments.fill("First synthetic autosave.");
+  await expect(page.getByRole("status").filter({ hasText: /^Saving$/ })).toBeVisible();
+  await autosaveComments.fill("Later synthetic input while the save is pending.");
+  releaseResponse();
+  await expect(autosaveComments).toHaveValue("Later synthetic input while the save is pending.");
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await page.unroute(draftRoute);
+  let lostResponses = 0;
+  await page.route(draftRoute, async route => {
+    if (route.request().method() !== "PUT") return route.continue();
+    lostResponses++;
+    const written = await route.fetch();
+    expect(written.status()).toBe(200);
+    await route.abort("connectionreset");
+  });
+  await autosaveComments.fill("Synthetic save committed before the connection dropped.");
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  await expect(autosaveComments).toHaveValue("Synthetic save committed before the connection dropped.");
+  expect(lostResponses).toBe(1);
+  await page.unroute(draftRoute);
+  await autosaveComments.fill("Synthetic report details.");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
   expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key !== "pathodesk.report-reading-size"))).toEqual([]);
   const secondSession = await browser.newContext();
   try {
@@ -119,7 +154,8 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(comments).toHaveValue("Synthetic report details.");
 
   await comments.fill("Unsaved synthetic clinical text.");
-  await page.getByRole("button", { name: "Open patient record" }).click();
+  await page.evaluate(() => history.back());
+  await page.getByRole("button", { name: "Keep working copy and continue" }).click();
   await correctPatientName(`Second correction ${suffix}`);
   await openReport.click();
   await expect(page.getByText("The saved draft has changed. Your unsaved text is still available for review.")).toBeVisible();

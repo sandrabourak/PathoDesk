@@ -90,6 +90,7 @@ class DraftAccess(RecordModel):
 
 class SavePersistentDraft(DraftAccess):
     draft: ReportDraft
+    save_id: UUID | None = None
     confirm_provisional_identity_changes: tuple[UUID, ...] = ()
 
 
@@ -108,7 +109,7 @@ class SpecimenOrder(DraftAccess):
 class CaseAssignment(RecordModel):
     expected_pathologist_id: UUID | None
     pathologist_id: UUID | None
-    reason: StrictStr = Field(min_length=1, max_length=500)
+    reason: StrictStr = Field(default="", max_length=500)
 
 
 class ForcedLeaseRelease(RecordModel):

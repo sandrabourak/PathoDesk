@@ -101,3 +101,57 @@ test("typing renews inactivity without losing the same-user working copy", async
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(comments).toHaveValue("Synthetic unsaved content");
 });
+
+test("a same-user capability change keeps the draft and a failed save prevents sign-out", async ({ page }) => {
+  const permissions = ["patient.read", "case.read", "report.read", "temporary.use", "template.use"];
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: "synthetic-user", name: "Synthetic User", roles: ["Pathologist"], csrf: "fixture", permissions,
+  } }));
+  let logout = false;
+  await page.route("**/api/auth/logout", route => {
+    logout = true;
+    return route.fulfill({ json: { redirect: "/signed-out" } });
+  });
+  await page.route("**/api/reports/drafts/*", route => route.request().method() === "PUT" ?
+    route.fulfill({ status: 409, json: { detail: "Synthetic save conflict." } }) : route.continue());
+  await page.goto("/?storage=temporary");
+  await page.getByRole("button", { name: "Open synthetic example" }).click();
+  const comments = page.getByLabel("Comments", { exact: true });
+  await comments.fill("Synthetic unsaved content");
+  permissions.pop();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Templates" })).toHaveCount(0);
+  await expect(comments).toHaveValue("Synthetic unsaved content");
+  await page.locator(".account-bar summary").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Discard and sign out" })).toBeVisible();
+  await page.getByRole("button", { name: "Save and sign out" }).click();
+  await expect(page.getByText("Synthetic save conflict.")).toBeVisible();
+  await expect(comments).toHaveValue("Synthetic unsaved content");
+  expect(logout).toBe(false);
+});
+
+test("signing out in a second tab locks the first without exposing its working copy", async ({ page, context }) => {
+  let signedIn = true;
+  await context.route("**/api/auth/session", route => route.fulfill({ status: signedIn ? 200 : 401, json: {
+    id: "synthetic-user", name: "Synthetic User", roles: ["Pathologist"], csrf: "fixture",
+  } }));
+  await context.route("**/api/auth/logout", route => {
+    signedIn = false;
+    return route.fulfill({ json: { redirect: "/signed-out" } });
+  });
+  await page.goto("/?storage=temporary");
+  await page.getByRole("button", { name: "Open synthetic example" }).click();
+  const comments = page.getByLabel("Comments", { exact: true });
+  await comments.fill("Synthetic working copy in the first tab");
+  const second = await context.newPage();
+  await second.goto("/?storage=temporary");
+  await second.locator(".account-bar summary").click();
+  await second.getByRole("button", { name: "Sign out", exact: true }).click();
+  await second.getByRole("dialog", { name: "Sign out" }).getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Workspace locked" })).toBeVisible();
+  await expect(comments).toBeHidden();
+  signedIn = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(comments).toHaveValue("Synthetic working copy in the first tab");
+});

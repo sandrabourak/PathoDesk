@@ -26,7 +26,6 @@ def _reason(command):
 
 
 def assign(session, case_id, command, actor):
-    reason = _reason(command)
     with session.begin():
         report = record(session, db.Report, report_for_case(session, case_id).id, lock=True)
         if owned_patient(session, db.Report, report.id) is None:
@@ -42,6 +41,12 @@ def assign(session, case_id, command, actor):
         if current != command.expected_pathologist_id:
             raise ClinicalError(409, "assignment_changed")
         if target != current:
+            if current is None and target is not None:
+                operation = "claim" if target == actor else "initial_assignment"
+                reason = command.reason.strip() or ("Pathologist claimed the case" if target == actor else "Initial case assignment")
+            else:
+                operation = "unassign" if target is None else "handover"
+                reason = _reason(command)
             if target is not None and not any(item["id"] == target for item in eligible_pathologists(session)):
                 raise ClinicalError(422, "pathologist_not_eligible")
             report.assigned_pathologist_id = target
@@ -52,7 +57,7 @@ def assign(session, case_id, command, actor):
                 session.delete(lease)
             audit(session, actor, "case.assign", "case", case_id, report=report.id, details={
                 "from": str(current) if current else None, "to": str(target) if target else None,
-                "reason": reason, "lease_released": lease is not None,
+                "reason": reason, "operation": operation, "lease_released": lease is not None,
             })
         result = {"assigned_pathologist_id": report.assigned_pathologist_id}
     return result

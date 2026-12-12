@@ -6,7 +6,12 @@ import { laboratoryIdentifierSystem } from "./report";
 export type StorageMode = "checking" | "temporary" | "persistent" | "unavailable";
 export type Lease = { lease_id: string; expires_at: string };
 export type PersistentDraft = StoredReport & {
+  last_save_id?: string | null;
   templates: Record<string, { state: "available" | "unavailable" | "incompatible"; archive_id: string | null }>;
+};
+export type ReportAccess = {
+  case_id: string; status?: string; assigned_pathologist_id?: string | null; can_edit?: boolean; can_claim?: boolean;
+  can_assign?: boolean;
 };
 export type PersistentCase = {
   id: string; report_id: string; assigned_pathologist_id?: string | null; accession_number: string; created_at: string; modified_at: string;

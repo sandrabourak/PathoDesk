@@ -1,4 +1,17 @@
 import { expect, test } from "@playwright/test";
+
+test("navigation selected during storage verification opens when the workspace is ready", async ({ page }) => {
+  let release = () => {};
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/temporary/status", async route => {
+    await ready;
+    await route.fulfill({ json: { available: true } });
+  });
+  await page.goto("/?storage=temporary");
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
+  release();
+  await expect(page.getByRole("heading", { name: "Patients", exact: true })).toBeVisible();
+});
 import { editorMetadataValue, newReportForm, registerPatient } from "./patientWorkflow";
 
 test("browser history preserves search context and an unsaved working copy", async ({ page }) => {

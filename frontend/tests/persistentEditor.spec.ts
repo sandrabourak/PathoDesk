@@ -121,6 +121,7 @@ test("identifier search presents all matches with authority context and supports
   await expect(page.getByRole("button", { name: "Synthetic South" })).toHaveCount(0);
   await page.getByRole("button", { name: "Synthetic North", exact: true }).click();
   await expect(page.getByText("LAB-000000000572-4", { exact: true })).toBeVisible();
+  await expect(page.getByText("External patient number · Synthetic North Hospital", { exact: true })).toBeVisible();
   await expect(page.getByText("External patient number · Issuing authority unavailable", { exact: true })).toBeVisible();
   await expect(page.getByText("OLD-17", { exact: true })).toBeVisible();
   await expect(page.getByText("urn:synthetic:historical")).toHaveCount(0);
@@ -476,7 +477,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
   await expect(comments).toHaveValue("Synthetic unsaved content.");
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
   await expect(comments).toHaveAttribute("readonly", "");
   await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Add specimen", exact: true })).toBeDisabled();
@@ -493,12 +494,14 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.clock.fastForward(121_000);
   await expect.poll(() => leaseRenewals).toBe(1);
   await comments.fill("Synthetic unsaved after renewal.");
+  unavailable = true;
   failRenewal = true;
   await page.clock.fastForward(121_000);
-  await expect(page.getByText(/Editing access was lost/)).toBeVisible();
+  await expect(page.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
   await expect(comments).toHaveValue("Synthetic unsaved after renewal.");
   caseTimestamp = "2026-01-03T11:00:00.123457Z";
-  await page.getByRole("button", { name: "Retry editing" }).click();
+  failRenewal = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByText(/The saved draft has changed/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
   expect(temporary).toEqual([]);

@@ -257,10 +257,15 @@ def _template_states(session, draft, stored):
 
 def draft_details(session, report, stored):
     draft = _reconstruct(session, report, _wire(stored))
+    last_save_id = session.scalar(select(db.DraftChange.change_group_id).where(
+        db.DraftChange.report_id == report.id, db.DraftChange.revision_after == stored.revision,
+        db.DraftChange.operation == "save",
+    ))
     return {
         "draft": draft, "revision": stored.revision, "format_version": stored.format_version,
         "created_at": stored.created_at, "modified_at": stored.modified_at,
         "base_version_id": stored.base_version_id, "templates": _template_states(session, draft, stored),
+        "last_save_id": last_save_id,
     }
 
 
@@ -274,11 +279,11 @@ def archived_definition(session, report_id, contribution_id):
     return record(session, db.TemplateVersion, state["archive_id"]).definition
 
 
-def _change(session, report_id, actor, operation, before, previous, after, replacement):
+def _change(session, report_id, actor, operation, before, previous, after, replacement, *, save_id=None):
     session.add(db.DraftChange(
         report_id=report_id, actor_id=actor, revision_before=before, revision_after=after,
         format_version=FORMAT_VERSION, resource_type="report_draft", resource_id=report_id,
-        operation=operation, previous_value=previous, new_value=replacement, change_group_id=uuid4(),
+        operation=operation, previous_value=previous, new_value=replacement, change_group_id=save_id or uuid4(),
     ))
     audit(session, actor, "draft." + operation, "report", report_id, report=report_id)
 
@@ -344,10 +349,11 @@ def _conditional_access(session, report, command, actor):
     return stored
 
 
-def _write(session, report, stored, draft, actor, *, operation="save"):
+def _write(session, report, stored, draft, actor, *, operation="save", save_id=None):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
     payload = _envelope(session, draft, stored)
-    _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload)
+    _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload,
+            save_id=save_id)
     stored.payload = payload
     stored.revision += 1
     stored.modified_at = func.clock_timestamp()
@@ -427,7 +433,7 @@ def save_draft(session, report_id, command, actor):
         draft = draft.model_copy(update={"diagnosis_review_required": bool(draft.sections.diagnosis.strip()) and (
             draft.diagnosis_review_required or current.diagnosis_review_required or _support_removed(current, draft)
         )})
-        result = _write(session, report, stored, draft, actor)
+        result = _write(session, report, stored, draft, actor, save_id=command.save_id)
     return result
 
 

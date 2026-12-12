@@ -253,7 +253,8 @@ def redirect(url: str):
 
 
 @router.get("/login")
-def login(request: Request, return_to: str = "/", step_up: bool = False, auth: Authentication = Depends(configured)):
+def login(request: Request, return_to: str = "/", step_up: bool = False, close_after: bool = False,
+          auth: Authentication = Depends(configured)):
     state, nonce, verifier, key = (token_urlsafe(32) for _ in range(4))
     opened = time()
     existing_cookie = request.cookies.get(COOKIE, "") if step_up else ""
@@ -270,7 +271,8 @@ def login(request: Request, return_to: str = "/", step_up: bool = False, auth: A
         raise HTTPException(503, "Login provider unavailable.") from None
     pending = {"state": state, "nonce": nonce, "verifier": verifier, "destination": local_destination(return_to)}
     if existing is not None:
-        pending["step_up"] = {"user_id": existing["user_id"], "cookie": existing_cookie, "opened": opened}
+        pending["step_up"] = {"user_id": existing["user_id"], "cookie": existing_cookie, "opened": opened,
+                              "close_after": close_after}
     auth.store.put("login", key, pending, opened + 300,
                    replace=request.cookies.get(FLOW, ""))
     response = redirect(url)
@@ -312,7 +314,8 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
 
             if auth.store.change_session(existing_cookie, reauthenticate) is None:
                 raise ValueError("Session expired during fresh authentication")
-            response = redirect(auth.settings.origin + "/authentication-verified")
+            return_page = "/authentication-verified" + ("?close=1" if step_up.get("close_after") else "")
+            response = redirect(auth.settings.origin + return_page)
         else:
             expires = issued_at + auth.settings.max_seconds
             key = token_urlsafe(32)

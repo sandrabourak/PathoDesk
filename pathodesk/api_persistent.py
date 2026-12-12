@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from . import clinical_assignment as assignment
 from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patients as patients, db_models as db
 from .authentication import Principal, authenticated
-from .authorization import guard
+from .authorization import can_edit, guard
 from .permissions import OPERATING_LAB
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
@@ -206,8 +206,20 @@ def case_report(case_id: UUID, session: Database):
 
 
 @router.get("/reports/{report_id}", dependencies=[guard('report.read', 'report_id')])
-def report_metadata(report_id: UUID, session: Database):
-    return _report_metadata(session, record(session, db.Report, report_id))
+def report_metadata(report_id: UUID, session: Database, principal: Annotated[Principal, Depends(authenticated)]):
+    report = record(session, db.Report, report_id)
+    editable_status = report.status in {"draft", "in_progress"}
+    return {
+        **_report_metadata(session, report),
+        "can_edit": report.status in drafts.WORKING_STATUSES and can_edit(report, principal.id, principal.permissions),
+        "can_claim": (editable_status and report.assigned_pathologist_id is None
+                      and {"case.handover", "draft.edit"} <= principal.permissions and "Pathologist" in principal.roles),
+        "can_assign": editable_status and (
+            ("case.assign" in principal.permissions and (
+                report.assigned_pathologist_id is None or "lease.force" in principal.permissions
+            )) or ("case.handover" in principal.permissions and report.assigned_pathologist_id == principal.id)
+        ),
+    }
 
 
 @router.get("/reports/{report_id}/versions", dependencies=[guard('report.read', 'report_id')])
@@ -219,9 +231,7 @@ def versions(report_id: UUID, session: Database, limit: int = Query(25, ge=1, le
     )]
 
 
-@router.get("/reports/{report_id}/versions/{version_id}", dependencies=[guard(('report.read', 'issued.read'), 'report_id')])
-def historical_version(report_id: UUID, version_id: UUID, session: Database,
-                       principal: Annotated[Principal, Depends(authenticated)]):
+def authorized_version(report_id, version_id, session, principal):
     row = record(session, db.ReportVersion, version_id)
     if row.report_id != report_id:
         raise ClinicalError(404, "record_not_found")
@@ -232,6 +242,27 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
         or session.get(db.IssuedReportAccess, (version_id, principal.id)) is None
     ):
         raise ClinicalError(404, "record_not_found")
+    return row, authorization, external
+
+
+@router.head("/reports/{report_id}/versions/{version_id}", status_code=204,
+             dependencies=[guard(('report.read', 'issued.read'), 'report_id')])
+def verify_version_access(report_id: UUID, version_id: UUID, session: Database,
+                          principal: Annotated[Principal, Depends(authenticated)]):
+    version, authorization, grant = db.ReportVersion, db.ReportVersionAuthorization, db.IssuedReportAccess
+    statement = select(version.id).where(version.id == version_id, version.report_id == report_id)
+    if "report.read" not in principal.permissions:
+        statement = (statement.join(authorization, authorization.report_version_id == version.id)
+            .join(grant, grant.version_id == version.id)
+            .where(version.sealed_at.is_not(None), authorization.issued_at.is_not(None), grant.user_id == principal.id))
+    if session.scalar(statement) is None:
+        raise ClinicalError(404, "record_not_found")
+
+
+@router.get("/reports/{report_id}/versions/{version_id}", dependencies=[guard(('report.read', 'issued.read'), 'report_id')])
+def historical_version(report_id: UUID, version_id: UUID, session: Database,
+                       principal: Annotated[Principal, Depends(authenticated)]):
+    row, authorization, external = authorized_version(report_id, version_id, session, principal)
     findings = session.scalars(select(db.SpecimenFindings).where(db.SpecimenFindings.report_version_id == version_id)
                                .order_by(db.SpecimenFindings.position, db.SpecimenFindings.id))
     if external:

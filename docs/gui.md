@@ -154,6 +154,16 @@ Records entered under a **Temporary session** banner cannot be recovered from Po
 
 The [administration guide](administration.md) describes the profile, invitation and recovery workflows, the dedicated Keycloak service account, and the separate disposable demo launcher setup. Use the everyday launcher above for ordinary synthetic development.
 
+## Saving and recovering an active report
+
+Persistent drafts save after about 1.5 seconds of quiet editing and at most 15 seconds of continuous editing before starting a save. The editor shows saving, saved, unsaved and failed states. **Save draft** is available for an explicit save. The editor keeps newer typing while an earlier save is in flight. Navigation can save a pending draft before leaving, and sign-out offers to save or discard unsaved report changes. A failed save keeps the workspace open.
+
+When verification is temporarily unavailable the editor stays locked and retries automatically. Sign back in as the same user after expiry to return to the in-memory working copy. Unsaved clinical content stays in the tab. When the saved revision or canonical demographics no longer match, the editor keeps the working copy for review.
+
+An eligible pathologist can claim an unassigned case from its overview. Cases outside the user's editing scope open for authorized reading without requesting a lease. An initial assignment records the operation automatically. Handover, unassignment and forced release require an explicit reason.
+
+Phase 9.4 verification covered delayed autosave responses, reconciliation after a lost response, conflicting demographics, concurrent lease ownership, permission changes, cross-tab sign-out and retention after a failed sign-out save. The disposable PostgreSQL backend suite passed 139 tests. Playwright passed 130 browser tests, with the PostgreSQL-dependent browser workflow run separately. Disposable Keycloak verification covered renewal, contextual MFA, invitation, recovery and cross-worker revocation. The regular local installation was outside these verification runs.
+
 ## Temporary session for demonstrations
 
 Temporary mode requires the dedicated single-worker launcher. The regular launcher defaults to two persistent API workers. It uses PostgreSQL to verify identities and keeps clinical session data separate and in memory per user. Add the exact callback and logout URLs for the chosen port in Keycloak. Use a distinct port pair if the persistent launcher is already running.

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage, post, put } from "./api";
+import { api, ApiError, errorMessage, post, put } from "./api";
 import { useAccess } from "./access";
 import { persistentPath, type PersistentCase } from "./persistence";
 import { ErrorText, Field, Modal } from "./ui";
@@ -24,7 +24,7 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
       await put(persistentPath(`/cases/${record.id}/assignment`), {
         expected_pathologist_id: record.assigned_pathologist_id ?? null,
         pathologist_id: values.get("pathologist") || null,
-        reason: values.get("reason"),
+        reason: values.get("reason") ?? "",
       });
       saved();
     } catch (cause) {
@@ -42,7 +42,7 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
             <option value={record.assigned_pathologist_id}>Current assignment</option>}
           {list.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></Field>
-        <Field label="Reason"><input name="reason" maxLength={500} required /></Field>
+        {record.assigned_pathologist_id && <Field label="Reason"><input name="reason" maxLength={500} required /></Field>}
         <ErrorText message={error} />
       </div>
       <footer className="modal-footer"><button type="button" className="button secondary" onClick={close}>Cancel</button>
@@ -79,15 +79,24 @@ export function RestrictedWorkspace() {
   useEffect(() => {
     if (!selected) return;
     const controller = new AbortController();
+    let checking = false;
     async function recheck() {
+      if (checking) return;
+      checking = true;
       try {
-        await api(persistentPath(`/reports/${selected!.report_id}/versions/${selected!.id}`), { signal: controller.signal });
+        await api(persistentPath(`/reports/${selected!.report_id}/versions/${selected!.id}`),
+          { method: "HEAD", signal: controller.signal });
       } catch (cause) {
         if (!controller.signal.aborted) {
           setSelected(undefined);
           setReport(undefined);
-          setError(errorMessage(cause));
+          if (cause instanceof ApiError && [403, 404].includes(cause.status)) {
+            setIssued(previous => previous.filter(item => item.id !== selected!.id));
+            setError("Access to this issued report is no longer available.");
+          } else setError("Access to this issued report could not be verified.");
         }
+      } finally {
+        checking = false;
       }
     }
     const timer = window.setInterval(recheck, 5000);
@@ -164,7 +173,7 @@ export function RestrictedWorkspace() {
         <footer className="modal-footer"><button className="button primary">Release lease</button></footer>
       </form>
     </Modal>}
-    {selected && report && <Modal title="Issued report" close={() => { setSelected(undefined); setReport(undefined); }}>
+    {can("issued.read") && selected && report && <Modal title="Issued report" close={() => { setSelected(undefined); setReport(undefined); }}>
       <div className="modal-scroll form-stack">
         {Object.entries(report.report).map(([field, value]) => value != null && <section key={field}>
           <h3>{field.replaceAll("_", " ")}</h3>

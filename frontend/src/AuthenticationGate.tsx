@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api, errorMessage, setBrowserIdentity } from "./api";
-import { AccessContext } from "./access";
+import { AccessContext, type SignOutGuard } from "./access";
 import { Administration, DevelopmentOverview } from "./Administration";
 import { ActivateAccount } from "./AccountAdministration";
 import { RestrictedWorkspace } from "./ClinicalAccess";
@@ -19,6 +19,12 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [checked, setChecked] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const signOutGuard = useRef<SignOutGuard | undefined>(undefined);
+  const registerSignOut = useCallback((guard: SignOutGuard) => {
+    signOutGuard.current = guard;
+    return () => { if (signOutGuard.current === guard) signOutGuard.current = undefined; };
+  }, []);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const retrySession = useRef<() => void>(() => {});
@@ -131,22 +137,35 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
     const signals = ["pointerdown", "keydown", "input", "wheel", "touchmove"];
     for (const signal of signals) window.addEventListener(signal, userActivity, { passive: true, capture: true });
     window.addEventListener("focus", poll);
+    window.addEventListener("online", poll);
     window.addEventListener("pathodesk:session-required", lock);
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("pathodesk-session") : undefined;
+    if (channel) channel.onmessage = event => { if (event.data === "signed-out") lock(); else poll(); };
     return () => {
       active = false;
       request.current?.abort();
       window.clearInterval(timer);
       for (const signal of signals) window.removeEventListener(signal, userActivity, true);
       window.removeEventListener("focus", poll);
+      window.removeEventListener("online", poll);
       window.removeEventListener("pathodesk:session-required", lock);
+      channel?.close();
       setBrowserIdentity();
     };
   }, []);
 
-  async function logout() {
+  async function logout(save: boolean) {
+    if (leaving) return;
     setSigningOut(false);
+    setLeaving(true);
     try {
+      if (save && (!signOutGuard.current || !await signOutGuard.current.save())) return;
       const result = await api<{ redirect: string }>("/auth/logout", { method: "POST" });
+      if (typeof BroadcastChannel === "function") {
+        const channel = new BroadcastChannel("pathodesk-session");
+        channel.postMessage("signed-out");
+        channel.close();
+      }
       setBrowserIdentity();
       flushSync(() => {
         setAccount(undefined);
@@ -155,12 +174,14 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
       window.location.replace(result.redirect);
     } catch (cause) {
       setError(errorMessage(cause));
+    } finally {
+      setLeaving(false);
     }
   }
 
   const login = "/api/auth/login?" + new URLSearchParams({ return_to: location.pathname + location.search });
   return <>
-    {account && <div key={account.id + ":" + (account.permissions?.join(",") ?? "")} hidden={locked} inert={locked}>
+    {account && <div key={account.id} hidden={locked} inert={locked}>
       {!locked && <div className="account-bar"><details>
         <summary>{account.name}</summary>
         <div className="account-menu form-stack">
@@ -174,7 +195,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
           {account.security_url && <a href={account.security_url} target="_blank" rel="noopener noreferrer">Account security</a>}
           {account.permissions?.includes("account.directory") &&
             <a href="/administration" target="_blank" rel="noopener noreferrer">Administration</a>}
-          <button type="button" className="button secondary compact" onClick={() => setSigningOut(true)}>Sign out</button>
+          <button type="button" className="button secondary compact" disabled={leaving} onClick={() => setSigningOut(true)}>Sign out</button>
         </div>
       </details>
         <ErrorText message={error} />
@@ -184,7 +205,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
           {warning === "idle" && <button className="button secondary compact" onClick={recordActivity.current}>Stay signed in</button>}
         </div>}
       </div>}
-      <AccessContext.Provider value={{ ...account, locked }}>
+      <AccessContext.Provider value={{ ...account, locked, registerSignOut }}>
         {location.pathname === "/administration/development"
           ? <DevelopmentOverview allowed={account.permissions?.includes("account.directory") === true &&
             account.roles.includes("Development Superadmin")} />
@@ -204,7 +225,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
           <h1 id="auth-heading">{account ? unavailable ? "Connection unavailable" : "Workspace locked" : unavailable
             ? "Sign-in service unavailable" : "Welcome to PathoDesk"}</h1>
           {!checked ? <p role="status">Checking your session…</p> : unavailable ? <>
-            <ErrorText message="PathoDesk could not check your session. Try again when the sign-in service is ready." />
+            <ErrorText message="PathoDesk could not check your session and will retry automatically." />
             {account && <p>Your working copy will be available after you reconnect as the same user.</p>}
             <button type="button" className="button primary" onClick={retrySession.current}>Retry connection</button>
           </> : account ? <>
@@ -220,8 +241,11 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
       </div>
     </main>}
     {signingOut && !locked && <DecisionDialog decision={{ title: "Sign out",
-      message: "Signing out closes this workspace. Save any draft changes you want to keep before continuing.",
-      actions: [{ label: "Sign out", value: "logout" }],
-    }} choose={value => { if (value) void logout(); else setSigningOut(false); }} />}
+      message: signOutGuard.current ? "This workspace contains unsaved report changes." : "Signing out closes this workspace.",
+      actions: signOutGuard.current ? [
+        ...(signOutGuard.current.canSave ? [{ label: "Save and sign out", value: "save" }] : []),
+        { label: "Discard and sign out", value: "logout", destructive: true },
+      ] : [{ label: "Sign out", value: "logout" }],
+    }} choose={value => { if (value) void logout(value === "save"); else setSigningOut(false); }} />}
   </>;
 }
