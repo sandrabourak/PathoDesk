@@ -51,6 +51,19 @@ Use `with session.begin():` at the service boundary, or `with runtime.transactio
 
 Restart the backend after changes to database grants, credentials or runtime connection configuration. This disposes the pool and establishes fresh, verified connections under the new settings.
 
+### PostgreSQL locale for patient-name search
+
+Patient-name search compares lowercased strings. PostgreSQL lowercases the stored name using the column's collation, normally inherited from the database, and Python lowercases the supplied search text. Provision new installations with UTF-8 and Unicode-aware case mapping. The disposable verification uses ICU `de-DE`. The `C` and `POSIX` collations can leave accented uppercase letters unchanged, causing case-insensitive searches to miss matching names. Case-insensitive search preserves diacritics. [PostgreSQL collation support](https://www.postgresql.org/docs/current/collation.html)
+
+Run this read-only check on the PathoDesk database. The case mapping result should be true.
+
+```sql
+SELECT current_setting('server_encoding') AS encoding,
+       lower(U&'\00C4NA') = U&'\00E4na' AS accented_case_mapping;
+```
+
+Changing the locale of an existing installation requires a separately approved database change.
+
 ## Readiness and error handling
 
 `GET /api/health/live` reports process availability. `GET /api/health/ready` preserves its `database` field and returns HTTP 200 when PostgreSQL is ready and the authentication settings are configured. It also reports `database_connectivity` as `connected`, `unconfirmed`, or `not_checked`. The original clinical routes still report `clinical_storage: temporary_session`. The separate `persistent_api_storage` field reports whether the persistent API is configured as `postgresql` or `disabled`. `authentication: configured` reports local configuration, while the launcher separately checks provider discovery. Each request independently verifies the current provider session and mapped PathoDesk user. HTTP 503 distinguishes disabled mode, invalid configuration, connection failure, and a connected database with an unsuitable identity, grants, or schema.

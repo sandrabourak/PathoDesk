@@ -680,7 +680,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       markOpened(id);
       if (navigateToEditor) showDestination({ page: "report", id });
     } catch (cause) {
-      if (token) void releaseLease(id, token).catch(() => {});
+      if (token && leaseRef.current?.lease.lease_id === token.lease_id) letGo();
+      else if (token) void releaseLease(id, token).catch(() => {});
       throw cause;
     }
   }
@@ -688,12 +689,13 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   async function refreshEditing(reload: boolean) {
     if (!draft || (reload && !await allowReplacement(false))) return;
     const id = draft.reportId;
-    if (reload) {
-      await loadPersistentReport(id, draft.caseId);
+    if (reload || !dirty) {
+      await loadPersistentReport(id, draft.caseId, reload);
       return;
     }
-    await releasePending.current;
-    const token = await acquireLease(id);
+    const held = leaseRef.current?.id === id ? leaseRef.current.lease : undefined;
+    if (!held) await releasePending.current;
+    const token = held ?? await acquireLease(id);
     try {
       const [record, info] = await Promise.all([
         readDraft(id), api<PersistentCase>(persistentPath(`/cases/${draft.caseId}`)),
@@ -708,7 +710,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       rememberLease(id, token);
       setNeedsReload(false);
     } catch (cause) {
-      void releaseLease(id, token).catch(() => {});
+      if (!held) void releaseLease(id, token).catch(() => {});
       throw cause;
     }
   }
@@ -919,9 +921,12 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         }
         if (next.page === "report") {
           if (draft?.reportId === next.id) {
-            if (persistent && !leaseRef.current && !needsReload) {
+            if (persistent && (!dirty || !needsReload)) {
               try { await refreshEditing(false); }
-              catch (cause) { setError(errorMessage(cause)); }
+              catch (cause) {
+                if (!dirty) setNeedsReload(true);
+                setError(errorMessage(cause));
+              }
             }
             markOpened(next.id);
           } else {

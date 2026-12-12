@@ -92,8 +92,37 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(preview.getByText("Synthetic fragment 🧪.")).toBeVisible();
   await expect(preview.getByText("Synthetic service")).toBeVisible();
   await preview.getByRole("button", { name: "Back to report" }).click();
+  const openReport = page.getByRole("button", { name: `Open report ${accession}` });
+  const comments = page.getByLabel("Comments", { exact: true });
+  async function correctPatientName(lastName: string) {
+    await page.getByRole("button", { name: "Edit patient details" }).click();
+    const correction = page.getByRole("dialog", { name: "Edit patient details" });
+    await correction.getByLabel("Last name", { exact: true }).fill(lastName);
+    await correction.getByRole("button", { name: "Save patient details" }).click();
+    await expect(correction).toBeHidden();
+  }
   await page.getByRole("button", { name: "Open patient record" }).click();
-  await page.getByRole("button", { name: `Open report ${accession}` }).click();
+  await correctPatientName(`Correction ${suffix}`);
+  await openReport.click();
+  await expect(editorMetadataValue(page, "Full patient name")).toContainText(`Correction ${suffix}`);
+  await expect(editorMetadataValue(page, "Patient identifier")).toHaveText(laboratoryNumber);
+  await expect(editorMetadataValue(page, "Accession number")).toHaveText(accession);
+  await expect(comments).toBeEditable();
+  await expect(comments).toHaveValue("Synthetic report details.");
+
+  await comments.fill("Unsaved synthetic clinical text.");
+  await page.getByRole("button", { name: "Open patient record" }).click();
+  await correctPatientName(`Second correction ${suffix}`);
+  await openReport.click();
+  await expect(page.getByText("The saved draft has changed. Your unsaved text is still available for review.")).toBeVisible();
+  await expect(comments).toHaveValue("Unsaved synthetic clinical text.");
+  await expect(comments).not.toBeEditable();
+  await page.getByRole("button", { name: "Reopen saved draft" }).click();
+  await expect(comments).toHaveValue("Unsaved synthetic clinical text.");
+  await page.getByRole("button", { name: "Discard unsaved changes and continue" }).click();
+  await expect(editorMetadataValue(page, "Full patient name")).toContainText(`Second correction ${suffix}`);
+  await expect(comments).toBeEditable();
+  await expect(comments).toHaveValue("Synthetic report details.");
   await expect(page.getByLabel("Microscopic description", { exact: true })).toHaveValue("Synthetic fragment 🧪.");
   const unavailableArchive = "**/api/persistent/reports/*/draft/contributions/*/template";
   await page.route(unavailableArchive, route => route.fulfill({ status: 409, json: { detail: { code: "template_unavailable" } } }));
