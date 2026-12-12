@@ -423,6 +423,7 @@ class User(Base):
     oidc_issuer: Mapped[str | None] = mapped_column(String)
     oidc_subject: Mapped[str | None] = mapped_column(String)
     synthetic_access: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    session_generation: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
 
 class Role(Base):
@@ -492,3 +493,51 @@ class IssuedReportAccess(Base):
 
     version_id: Mapped[UUID] = mapped_column(ForeignKey("report_versions.id", ondelete="RESTRICT"), primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+
+
+class WorkspacePreferences(Base):
+    __tablename__ = "workspace_preferences"
+    __table_args__ = (
+        CheckConstraint(
+            "reading_size IN ('compact', 'comfortable', 'large', 'extra-large')", name="reading_size",
+        ),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    reading_size: Mapped[str] = mapped_column(String, server_default="comfortable")
+
+
+class RecentReport(Base):
+    __tablename__ = "recent_reports"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    report_id: Mapped[UUID] = mapped_column(ForeignKey("reports.id", ondelete="RESTRICT"), primary_key=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AccountActivation(Base):
+    __tablename__ = "account_activations"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    digest: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DisabledDemoTemplate(Base):
+    __tablename__ = "disabled_demo_templates"
+
+    template_key: Mapped[str] = mapped_column(String, primary_key=True)
+    disabled_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+class DemoMaintenanceApproval(Base):
+    __tablename__ = "demo_maintenance_approvals"
+    __table_args__ = (
+        CheckConstraint("operation IN ('remove', 'load', 'reset')", name="operation"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    operation: Mapped[str] = mapped_column(String)
+    fingerprint: Mapped[str] = mapped_column(String)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

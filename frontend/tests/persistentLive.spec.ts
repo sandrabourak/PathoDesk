@@ -4,9 +4,17 @@ import { expect, test } from "@playwright/test";
 test.skip(!process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API, "Requires a migrated disposable PostgreSQL browser fixture");
 
 test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page, browser }) => {
+  test.setTimeout(60_000);
   const suffix = Date.now();
   await page.goto("/?storage=persistent");
   await expect(page.getByText("PostgreSQL storage.")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const readingSize = settings.getByLabel("Report reading size");
+  await expect(readingSize).toHaveValue("comfortable");
+  await readingSize.selectOption("large");
+  await expect(readingSize).toHaveValue("large");
+  await settings.getByRole("button", { name: "Done" }).click();
   await page.getByRole("button", { name: "Patients" }).click();
   await page.getByLabel("First name", { exact: true }).fill("Synthetic");
   await page.getByLabel("Last name", { exact: true }).fill(`Browser ${suffix}`);
@@ -147,4 +155,14 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic restart verification 🧪.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports" }).click();
+  const recent = page.getByRole("region", { name: "Recently opened reports" });
+  await expect(recent.getByRole("button", { name: `Open report ${accession}` })).toBeVisible();
+  await page.reload();
+  await expect(recent.getByRole("button", { name: `Open report ${accession}` })).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(readingSize).toHaveValue("large");
+  await settings.getByRole("button", { name: "Done" }).click();
+  await recent.getByRole("button", { name: "Clear recent reports" }).click();
+  await expect(recent.getByText("No recently opened reports.")).toBeVisible();
 });

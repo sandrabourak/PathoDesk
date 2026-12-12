@@ -37,10 +37,11 @@ async function details(id: string, persistent: boolean, signal: AbortSignal): Pr
     received: draft.dateReceived, status: "Draft", modified: stored.modified_at, pathologist: draft.pathologist };
 }
 
-export function RecentReports({ entries, storage, dirtyId, open, patient, active }: {
+export function RecentReports({ entries, storage, dirtyId, open, patient, active, clear }: {
   entries: RecentAccess[]; storage: StorageMode; dirtyId?: string;
   active: boolean;
   open: (id: string) => void; patient: (id: string) => void;
+  clear?: () => Promise<void>;
 }) {
   const [filter, setFilter] = useState("");
   const [records, setRecords] = useState<Record<string, RecentDetails | null>>({});
@@ -63,10 +64,11 @@ export function RecentReports({ entries, storage, dirtyId, open, patient, active
   });
   return <section className="panel patient-panel" aria-labelledby="recent-reports-title">
     <h2 id="recent-reports-title">Recently opened reports</h2>
+    {clear && entries.length > 0 && <button className="button secondary" onClick={() => void clear()}>Clear recent reports</button>}
     <label className="field">Filter recent reports<input type="search" value={filter}
       onChange={event => setFilter(event.target.value)} /></label>
     {storage === "unavailable" ? <p>Report storage is unavailable.</p> :
-      entries.length === 0 ? <p>No reports opened in this session.</p> :
+      entries.length === 0 ? <p>{clear ? "No recently opened reports." : "No reports opened in this session."}</p> :
       shown.length === 0 ? <p>No matching recent reports.</p> : <ul className="patient-results">
         {shown.map(({ id, openedAt }) => {
           const item = records[id];

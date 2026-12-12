@@ -44,7 +44,7 @@ from pathodesk.templates import Template
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 25)
+        self.assertEqual(len(Base.registry.mappers), 30)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -142,7 +142,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0005_clinical_access")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0008_demo_maintenance")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -532,6 +532,147 @@ class PostgreSQLSchemaTests(TestCase):
                 ]),
             }), authenticated_fixture(actor), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
+
+    def test_workspace_preferences_and_account_directory_are_user_scoped(self):
+        from pathodesk.authentication import Principal, authenticated
+
+        with self.persistent_environment() as (owner, actor):
+            ordinary, privileged = uuid4(), uuid4()
+            with owner() as connection:
+                tables = Base.metadata.tables
+                for user_id, first, role in (
+                    (ordinary, "Ordinary", "Pathologist"),
+                    (privileged, "Privileged", "Administrator"),
+                ):
+                    connection.execute(insert(tables["users"]).values(
+                        id=user_id, username=str(user_id), first_name=first, last_name="Synthetic",
+                        is_active=True, synthetic_access=True, oidc_issuer=TEST_AUTH["PATHODESK_OIDC_ISSUER"],
+                        oidc_subject=str(user_id),
+                    ))
+                    role_id = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.name == role))
+                    connection.execute(insert(tables["user_roles"]).values(user_id=user_id, role_id=role_id))
+            preferences = "/api/workspace/preferences"
+            directory = "/api/administration/users"
+            with TestClient(app) as client:
+                self.assertEqual(client.get(preferences).json(), {"reading_size": "comfortable"})
+                self.assertEqual(client.put(preferences, json={"reading_size": "large"}).status_code, 200)
+                self.assertEqual(client.put(preferences, json={"reading_size": "huge"}).status_code, 422)
+                self.assertEqual({row["id"] for row in client.get(directory).json()}, {str(ordinary), str(privileged)})
+                self.assertEqual(client.get("/api/administration/development").json(), {
+                    "patients": 0, "cases": 0, "specimens": 0, "reports": 0, "maintenance": False,
+                })
+                with patch.dict(app.dependency_overrides, {
+                    authenticated: lambda: Principal(privileged, "Synthetic Administrator", ("Administrator",),
+                                                     frozenset({"account.directory"})),
+                }):
+                    self.assertEqual(client.get(preferences).json(), {"reading_size": "comfortable"})
+                    response = client.get(directory, params={"name": "ORDINARY", "status": "active", "role": "Pathologist"})
+                    self.assertEqual([row["id"] for row in response.json()], [str(ordinary)])
+                    self.assertEqual(client.get(directory, params={"role": "Administrator"}).json(), [])
+                    self.assertEqual(client.get("/api/administration/development").status_code, 403)
+                    self.assertEqual(client.get("/api/workspace/recent").status_code, 403)
+                    self.assertEqual(client.get("/api/persistent/patients").status_code, 403)
+                with patch.dict(app.dependency_overrides, {
+                    authenticated: lambda: Principal(ordinary, "Synthetic Pathologist", ("Pathologist",),
+                                                     frozenset({"report.read"})),
+                }):
+                    self.assertEqual(client.get(directory).status_code, 403)
+                    self.assertEqual(client.get(preferences).json(), {"reading_size": "comfortable"})
+                self.assertEqual(client.get(preferences).json(), {"reading_size": "large"})
+
+    def test_account_invitation_and_recovery_with_restricted_database_login(self):
+        from time import time
+        from fastapi import Request
+        from pathodesk.authentication import Principal, authenticated
+        from pathodesk.permissions import PERMISSIONS
+
+        with self.persistent_environment() as (owner, actor):
+            user_table = Base.metadata.tables["users"]
+            roles_table = Base.metadata.tables["roles"]
+            memberships = Base.metadata.tables["user_roles"]
+            with owner() as connection:
+                connection.execute(update(user_table).where(user_table.c.id == actor).values(
+                    synthetic_access=True, oidc_issuer=TEST_AUTH["PATHODESK_OIDC_ISSUER"], oidc_subject=str(actor),
+                ))
+                admin = connection.scalar(select(roles_table.c.id).where(roles_table.c.name == "Development Superadmin"))
+                connection.execute(insert(memberships).values(user_id=actor, role_id=admin))
+
+            fresh = False
+
+            def identity(request: Request):
+                request.state.auth_time = time() if fresh else time() - 301
+                return Principal(actor, "Synthetic administrator", ("Development Superadmin",), PERMISSIONS)
+
+            with (
+                patch.dict(app.dependency_overrides, {authenticated: identity}),
+                TestClient(app) as client,
+                patch("pathodesk.api_accounts.KeycloakAdministration") as factory,
+            ):
+                provider = factory.return_value
+                provider.issuer = TEST_AUTH["PATHODESK_OIDC_ISSUER"]
+                provider.provision.return_value = str(uuid4())
+                invitation_id = str(uuid4())
+                command = {"invitation_id": invitation_id, "first_name": "Synthetic", "last_name": "Invite",
+                           "email": "invite@example.invalid", "roles": ["Pathologist"]}
+                url = "/api/administration"
+                self.assertEqual(client.post(url + "/invitations", json=command).json()["detail"]["code"],
+                                 "fresh_authentication_required")
+                fresh = True
+                self.assertEqual(client.post(url + "/invitations", json={**command, "roles": ["Development Superadmin"]})
+                                 .json()["detail"]["code"], "role_assignment_denied")
+                provider.provision.side_effect = ClinicalError(502, "identity_provider_failed")
+                self.assertEqual(client.post(url + "/invitations", json=command).status_code, 502)
+                self.assertEqual(client.get(url + "/users", params={"name": "Invite"}).json(), [])
+                provider.provision.side_effect = None
+                first = client.post(url + "/invitations", json=command)
+                self.assertEqual(first.status_code, 200, first.text)
+                second = client.post(url + "/invitations", json=command)
+                self.assertEqual(second.status_code, 200, second.text)
+                self.assertNotEqual(first.json()["activation_code"], second.json()["activation_code"])
+                self.assertEqual(provider.provision.call_count, 2)
+                self.assertEqual(client.post(url + "/invitations", json={**command, "invitation_id": str(uuid4())})
+                                 .json()["detail"]["code"], "account_email_in_use")
+
+                password = "Synthetic-fixture-only"
+                headers = {"origin": TEST_AUTH["PATHODESK_WEB_ORIGIN"]}
+                self.assertEqual(client.post(url + "/activate", json={
+                    "token": second.json()["activation_code"], "password": password,
+                }).status_code, 403)
+                self.assertEqual(client.post(url + "/activate", headers=headers, json={
+                    "token": first.json()["activation_code"], "password": password,
+                }).status_code, 404)
+                activation = {"token": second.json()["activation_code"], "password": password}
+                self.assertEqual(client.post(url + "/activate", headers=headers, json=activation).status_code, 204)
+                self.assertEqual(client.post(url + "/activate", headers=headers, json=activation).status_code, 404)
+                provider.password.assert_called_once_with(provider.provision.return_value, password)
+
+                target = url + "/users/" + invitation_id
+                row = client.get(url + "/users", params={"name": "Invite"}).json()[0]
+                edit = {key: value for key, value in command.items() if key != "invitation_id"}
+                edit.update(expected_modified_at=row["modified_at"], roles=["Pathologist", "Accessioning Staff"])
+                self.assertEqual(client.put(target, json=edit).status_code, 204)
+                self.assertEqual(client.put(target, json=edit).json()["detail"]["code"], "account_changed")
+                verified = {"identity_verified": True, "reason": "Synthetic workflow verification"}
+                self.assertEqual(client.post(url + f"/users/{actor}/status/false", json=verified).status_code, 403)
+                self.assertEqual(client.post(target + "/status/false", json=verified).status_code, 204)
+                self.assertEqual(client.post(target + "/status/true", json=verified).status_code, 204)
+                recovered = client.post(target + "/recovery", json={**verified, "reset_mfa": True})
+                self.assertEqual(recovered.status_code, 200, recovered.text)
+                provider.remove_otp.assert_called_once_with(provider.provision.return_value)
+                self.assertEqual(client.post(target + "/status/true", json=verified).status_code, 409)
+                self.assertEqual(client.post(url + "/demo/approvals", json={
+                    "confirmation": "pathodesk_demo", "fingerprint": "fixture", "operation": "reset",
+                }).status_code, 403)
+                with owner() as connection:
+                    flags = connection.execute(select(user_table.c.is_active, user_table.c.session_generation)
+                                               .where(user_table.c.id == UUID(invitation_id))).one()
+                    self.assertEqual(flags, (False, 4))
+                    activations = Base.metadata.tables["account_activations"]
+                    connection.execute(update(activations).where(activations.c.user_id == UUID(invitation_id))
+                                       .values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+                self.assertEqual(client.post(url + "/activate", headers=headers, json={
+                    "token": recovered.json()["activation_code"], "password": password,
+                }).status_code, 404)
 
     @skipUnless(os.environ.get("PATHODESK_PG_BIN"), "Set PATHODESK_PG_BIN to run native PostgreSQL backup recovery")
     def test_native_backup_recovers_disposable_schema(self):

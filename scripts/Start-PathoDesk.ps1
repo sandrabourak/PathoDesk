@@ -1,5 +1,6 @@
 param(
     [switch]$Temporary,
+    [switch]$Demo,
     [switch]$UsePasswordFile,
     [switch]$NoBrowser,
     [ValidateRange(1024, 65535)][int]$ApiPort = 8000,
@@ -11,7 +12,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $processVariables = 'PGPASSWORD', 'PATHODESK_DATABASE_ENABLED', 'PATHODESK_DATABASE_URL',
     'PATHODESK_DATABASE_SCHEMA', 'PATHODESK_LAB_TIMEZONE', 'PATHODESK_WEB_ORIGIN', 'PATHODESK_OIDC_CLIENT_SECRET',
-    'PATHODESK_API_PORT', 'PATHODESK_WEB_PORT', 'PATHODESK_SESSION_KEY', 'PATHODESK_TEMPORARY_WORKSPACE'
+    'PATHODESK_API_PORT', 'PATHODESK_WEB_PORT', 'PATHODESK_SESSION_KEY', 'PATHODESK_TEMPORARY_WORKSPACE',
+    'PATHODESK_DISPOSABLE_DEMO', 'PATHODESK_KEYCLOAK_ADMIN_CLIENT_SECRET'
 $original = @{}
 foreach ($key in $processVariables) { $original[$key] = [Environment]::GetEnvironmentVariable($key, 'Process') }
 $backend = $null
@@ -48,6 +50,8 @@ try {
     $env:PATHODESK_API_PORT = [string]$ApiPort
     $env:PATHODESK_WEB_PORT = [string]$WebPort
     $env:PATHODESK_TEMPORARY_WORKSPACE = '0'
+    $env:PATHODESK_DISPOSABLE_DEMO = '0'
+    if ($Demo -and $Temporary) { throw 'Choose Demo or Temporary as separate workspaces.' }
     if ($Temporary) {
         if ($PSBoundParameters.ContainsKey('Workers') -and $Workers -ne 1) {
             throw 'The dedicated temporary workspace requires exactly one worker.'
@@ -76,6 +80,11 @@ try {
         try { $env:PATHODESK_OIDC_CLIENT_SECRET = [pscredential]::new('oidc', $secret).GetNetworkCredential().Password }
         finally { $secret.Dispose() }
     }
+    if ($env:PATHODESK_KEYCLOAK_ADMIN_CLIENT_ID -and !$env:PATHODESK_KEYCLOAK_ADMIN_CLIENT_SECRET) {
+        $secret = Read-Host 'Local Keycloak account administration client secret' -AsSecureString
+        try { $env:PATHODESK_KEYCLOAK_ADMIN_CLIENT_SECRET = [pscredential]::new('administration', $secret).GetNetworkCredential().Password }
+        finally { $secret.Dispose() }
+    }
     $loopback = @($listeners | Where-Object Port -eq 5432 | ForEach-Object { $_.Address.ToString() })
     $services = @(Get-Service 'postgresql*' -ErrorAction SilentlyContinue | Where-Object Status -eq Running)
     if (!$services.Count -or '127.0.0.1' -notin $loopback -or
@@ -83,12 +92,20 @@ try {
         throw 'Start the PostgreSQL Windows service and check that port 5432 listens only on loopback.'
     }
     $env:PATHODESK_DATABASE_ENABLED = '1'
-    $env:PATHODESK_DATABASE_URL = 'postgresql+psycopg://pathodesk_app@127.0.0.1:5432/pathodesk'
-    $env:PATHODESK_DATABASE_SCHEMA = 'pathodesk'
+    $databaseName = 'pathodesk'
+    $databaseRole = 'pathodesk_app'
+    if ($Demo) {
+        if ($issuerUri.AbsolutePath -ne '/realms/pathodesk-demo') { throw 'Use the separate pathodesk-demo Keycloak realm.' }
+        $databaseName = 'pathodesk_demo'
+        $databaseRole = 'pathodesk_demo_app'
+        $env:PATHODESK_DISPOSABLE_DEMO = '1'
+    }
+    $env:PATHODESK_DATABASE_URL = "postgresql+psycopg://${databaseRole}@127.0.0.1:5432/$databaseName"
+    $env:PATHODESK_DATABASE_SCHEMA = $databaseName
     $env:PATHODESK_LAB_TIMEZONE = 'Europe/Berlin'
     if (!$UsePasswordFile) {
-        $secret = Read-Host 'Password for the local PostgreSQL pathodesk_app role' -AsSecureString
-        try { $env:PGPASSWORD = [pscredential]::new('pathodesk_app', $secret).GetNetworkCredential().Password }
+        $secret = Read-Host "Password for the local PostgreSQL $databaseRole role" -AsSecureString
+        try { $env:PGPASSWORD = [pscredential]::new($databaseRole, $secret).GetNetworkCredential().Password }
         finally { $secret.Dispose() }
     }
     $preflight = & $python -m pathodesk.local_startup
@@ -103,7 +120,7 @@ try {
         -RedirectStandardError (Join-Path $logs "backend-$ApiPort-error.log")
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     $api = "http://127.0.0.1:$ApiPort"
-    Remove-Item Env:PATHODESK_OIDC_CLIENT_SECRET, Env:PATHODESK_SESSION_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:PATHODESK_OIDC_CLIENT_SECRET, Env:PATHODESK_SESSION_KEY, Env:PATHODESK_KEYCLOAK_ADMIN_CLIENT_SECRET -ErrorAction SilentlyContinue
     $health = Wait-LocalServer $backend "$api/api/health/ready" 'Backend'
     if ($health.database -ne 'ready' -or $health.persistent_api_storage -ne 'postgresql') {
         throw 'The backend did not confirm PostgreSQL and authentication readiness.'

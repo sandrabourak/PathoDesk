@@ -77,3 +77,7 @@ The Keycloak-backed identity and session integration is implemented for local sy
 ## Phase 9.2 roles, permissions and clinical access
 
 See [clinical access](clinical-access.md) for role grants, the accessioning and handover workflows, and local upgrade steps. Account administration remains Phase 9.3.
+
+### Phase 9.3 administration and personalization
+
+The [administration guide](administration.md) covers the account directory, invitation and recovery, profile preferences, persistent recent-report history, and controlled maintenance of the separate disposable demo.

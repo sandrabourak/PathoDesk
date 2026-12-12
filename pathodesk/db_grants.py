@@ -17,15 +17,22 @@ _DELETE = ("report_drafts", "editing_locks")
 _READ_ONLY = ("laboratories", "issued_report_access", "organizations", "templates", "template_versions", "users", "roles", "permissions", "user_roles", "role_permissions")
 
 AUTH_TABLE = "browser_auth_state"
+WORKSPACE_TABLES = ("workspace_preferences", "recent_reports")
+DEMO_TABLES = ("disabled_demo_templates", "demo_maintenance_approvals")
 
 APPLICATION_TABLE_GRANTS = {
-    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE),
-    "INSERT": (*_INSERT, AUTH_TABLE),
+    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE, *WORKSPACE_TABLES, "account_activations", *DEMO_TABLES),
+    "INSERT": (*_INSERT, AUTH_TABLE, *WORKSPACE_TABLES, "users", "user_roles", "account_activations", *DEMO_TABLES),
     "UPDATE": _UPDATE,
-    "DELETE": (*_DELETE, AUTH_TABLE),
+    "DELETE": (*_DELETE, AUTH_TABLE, "recent_reports", "user_roles", "account_activations", "disabled_demo_templates"),
 }
 APPLICATION_COLUMN_UPDATES = {
     AUTH_TABLE: ("valid_until",),
+    "workspace_preferences": ("reading_size",),
+    "recent_reports": ("opened_at",),
+    "users": ("email", "first_name", "last_name", "professional_title", "organization_id", "is_active",
+              "modified_at", "deactivated_at", "session_generation"),
+    "account_activations": ("digest", "expires_at"),
     "accession_counters": ("last_sequence",),
     "report_versions": ("sealed_at",),
     "report_version_authorizations": ("issued_at", "issued_by"),
@@ -91,7 +98,9 @@ def grant_database_access(
     if maintenance_role:
         maintenance = quote(maintenance_role)
         connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {target} TO {maintenance}")
-        connection.exec_driver_sql(f"GRANT SELECT ON {qualified(name for name in APPLICATION_TABLE_GRANTS['SELECT'] if name != AUTH_TABLE)} TO {maintenance}")
+        readable = qualified(name for name in APPLICATION_TABLE_GRANTS["SELECT"]
+                             if name not in (AUTH_TABLE, *WORKSPACE_TABLES, "account_activations", *DEMO_TABLES))
+        connection.exec_driver_sql(f"GRANT SELECT ON {readable} TO {maintenance}")
 
 
 def main() -> None:

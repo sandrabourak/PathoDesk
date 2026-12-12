@@ -9,6 +9,10 @@ export function setBrowserIdentity(identity?: { id: string; csrf: string }) {
   browserIdentity = identity;
 }
 
+export function isBrowserUser(id: string | undefined) {
+  return id !== undefined && browserIdentity?.id === id;
+}
+
 export async function api<T>(path: string, options?: RequestInit, validateResponse?: (response: Response) => void): Promise<T> {
   let response: Response;
   try {
@@ -30,6 +34,14 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
     if (typeof data?.detail?.code === "string") {
       const messages: Record<string, string> = {
         permission_denied: "You do not have permission for this action.",
+        fresh_authentication_required: "Verify your identity again from Administration, then retry.",
+        identity_administration_unavailable: "The dedicated Keycloak administration client is not configured.",
+        identity_provider_failed: "Keycloak could not complete the request. Review the provider settings before retrying.",
+        provider_account_not_managed: "A realm administrator must approve this existing identity for PathoDesk account management.",
+        activation_unavailable: "The activation code is invalid, expired or already used.",
+        activation_required: "Complete activation or issue a new recovery code for this account.",
+        account_changed: "The account changed. Refresh the directory before editing it.",
+        last_administrator: "This action would remove the last active Administrator.",
         report_not_assigned: "This report can only be edited by its assigned pathologist.",
         assignment_not_allowed: "You do not have permission to change this assignment.",
         assignment_changed: "The case assignment has changed. Reopen the case before trying again.",

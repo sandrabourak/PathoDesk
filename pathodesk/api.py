@@ -15,6 +15,10 @@ from .api_database import database_error, database_lifespan, database_readiness
 from .authorization import can_edit, guard, require_declared_policy
 from .authentication import Principal, authenticated, router as authentication_router
 from .api_persistent import Database, router as persistent_router
+from .api_workspace import router as workspace_router
+from .api_administration import router as administration_router
+from .api_accounts import router as accounts_router
+from .api_demo import disabled_templates, router as demo_router
 from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
 from .db_runtime import DatabaseFailure
@@ -97,8 +101,9 @@ def specimen_catalog(templates: dict[str, Template]) -> list[SpecimenName]:
 
 
 @clinical.get("/api/specimen-names", dependencies=[guard(('template.use', 'case.prepare'))])
-def list_specimen_names() -> list[SpecimenName]:
-    return specimen_catalog(library)
+def list_specimen_names(request: Request) -> list[SpecimenName]:
+    excluded = disabled_templates(request)
+    return specimen_catalog({key: template for key, template in library.items() if key not in excluded})
 
 
 class TemplateRequest(RecordModel):
@@ -111,8 +116,8 @@ class TemplateRequest(RecordModel):
     selections: dict[str, object] = Field(default_factory=dict)
 
 
-def _template(template_id: str) -> Template:
-    if template_id not in library:
+def _template(template_id: str, request: Request) -> Template:
+    if template_id not in library or template_id in disabled_templates(request):
         raise HTTPException(404, "Template was not found.")
     return library[template_id]
 
@@ -123,10 +128,6 @@ def _decimal(value: object) -> object:
             raise ValueError("enter a plain decimal number with up to 32 digits on each side")
         return Decimal(value)
     return value
-
-
-def _generated_text(template_id: str, request: TemplateRequest) -> str:
-    return _render_template(_template(template_id), request)
 
 
 def _render_template(template: Template, request: TemplateRequest) -> str:
@@ -173,6 +174,7 @@ def _render_template(template: Template, request: TemplateRequest) -> str:
 
 @clinical.get("/api/templates", dependencies=[guard('template.use')])
 def list_templates(
+    request: Request,
     section: str | None = None,
     template_specimen_name: str | None = Query(default=None, min_length=1),
     specimen_type: str | None = Query(default=None, min_length=1),
@@ -180,29 +182,30 @@ def list_templates(
 ) -> list[dict]:
     if (specimen_type is None) != (anatomical_source is None):
         raise HTTPException(422, "Provide both specimen type and anatomical source to filter templates.")
+    excluded = disabled_templates(request)
     return [
         template.model_dump(mode="json", exclude={"elements", "narrative"})
         for template in library.values()
-        if (section is None or template.section == section)
+        if template.id not in excluded and (section is None or template.section == section)
         and (template.applies_to_name(template_specimen_name) if template_specimen_name is not None else
              specimen_type is None or template.applies_to(specimen_type, anatomical_source))
     ]
 
 
 @clinical.get("/api/templates/{template_id}", dependencies=[guard('template.use')])
-def template_definition(template_id: str) -> Template:
-    return _template(template_id)
+def template_definition(template_id: str, request: Request) -> Template:
+    return _template(template_id, request)
 
 
 @clinical.post("/api/templates/{template_id}/validate", dependencies=[guard('template.use')])
-def validate_template(template_id: str, request: TemplateRequest) -> dict[str, bool]:
-    _generated_text(template_id, request)
+def validate_template(template_id: str, request: TemplateRequest, http: Request) -> dict[str, bool]:
+    _render_template(_template(template_id, http), request)
     return {"valid": True}
 
 
 @clinical.post("/api/templates/{template_id}/generate", dependencies=[guard('template.use')])
-def generate_template(template_id: str, request: TemplateRequest) -> dict[str, str]:
-    return {"text": _generated_text(template_id, request)}
+def generate_template(template_id: str, request: TemplateRequest, http: Request) -> dict[str, str]:
+    return {"text": _render_template(_template(template_id, http), request)}
 
 
 @clinical.post("/api/reports/drafts", status_code=201, dependencies=[guard('temporary.use')])
@@ -383,3 +386,7 @@ require_declared_policy(persistent_router)
 app.include_router(authentication_router)
 app.include_router(clinical)
 app.include_router(persistent_router)
+app.include_router(workspace_router)
+app.include_router(administration_router)
+app.include_router(accounts_router)
+app.include_router(demo_router)

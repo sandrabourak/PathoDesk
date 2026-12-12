@@ -24,7 +24,7 @@ An issued-report grant is for a specific user and immutable version. A version m
 
 ## Upgrade the regular local installation
 
-1. Save open drafts and stop the launcher. Back up the dedicated development database. As migration owner, run `python -m alembic upgrade head` and confirm `0005_clinical_access` is current.
+1. Save open drafts and stop the launcher. Back up the dedicated development database. As migration owner, run `python -m alembic upgrade head` and confirm `0008_demo_maintenance` is current.
 2. Reapply the [restricted database grants](database-migrations.md#role-provisioning). The migration backfills the operating laboratory, retains users and existing assignments, and seeds role permissions. The application login has read-only access to the authorization catalogue and issued access grants.
 3. Keep the existing Keycloak realm, issuer/sub mappings and session encryption key. Provision or review memberships under the migration owner using the [identity guide](authentication.md). Give ordinary reporting users the Pathologist role. Use separate synthetic accounts for Accessioning Staff, Administrator and External Clinician when validating those workspaces.
 4. Sign in as Accessioning Staff, register a synthetic case with supplied clinical information, add a specimen and assign a pathologist. Sign out and open that patient and case as the assigned Pathologist. Confirm the prepared clinical information and specimen are present, save a synthetic finding, and verify another pathologist sees the saved draft as read-only. Complete a handover and verify the previous lease can no longer save.
@@ -47,7 +47,7 @@ ON CONFLICT DO NOTHING;
 
 For revocation, remove the approved role membership or the corresponding grant as migration owner. Open browser sessions reflect the change on the next authorized operation. Revoking a grant does not change author attribution or report assignment. Reassign work separately as needed.
 
-Phase 9.2 uses a synthetic-only deployment. Production access, account-administration interfaces and laboratory administration remain deferred.
+The deployment uses exclusively synthetic records. [Phase 9.3 account administration](administration.md) adds the controlled user workspace. Production access and advanced laboratory administration remain deferred.
 
 ## Verification
 

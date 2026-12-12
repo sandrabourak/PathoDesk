@@ -41,7 +41,7 @@ DESTINATION = re.compile(r"/(?:reports|patients)(?:/[0-9a-f]{8}(?:-[0-9a-f]{4}){
 
 def local_destination(value: str) -> str:
     path, _, query = value.partition("?")
-    if path != "/" and not DESTINATION.fullmatch(path):
+    if path not in {"/", "/administration", "/administration/development"} and not DESTINATION.fullmatch(path):
         return "/"
     return path + ("?storage=temporary" if query == "storage=temporary" else "")
 
@@ -84,6 +84,7 @@ class Principal:
     name: str
     roles: tuple[str, ...]
     permissions: frozenset[str] = frozenset()
+    session_generation: int = 0
 
 
 class Authentication:
@@ -152,7 +153,8 @@ def provisioned(request: Request, issuer: str, subject: str) -> Principal | None
             return None
         roles = tuple(db.scalars(select(Role.name).join(UserRole).where(
             UserRole.user_id == user.id, Role.is_active.is_(True), Role.name.in_(ROLES)).order_by(Role.name)))
-        return Principal(user.id, f"{user.first_name} {user.last_name}", roles, effective_permissions(db, user.id)) if roles else None
+        return Principal(user.id, f"{user.first_name} {user.last_name}", roles,
+                         effective_permissions(db, user.id), user.session_generation) if roles else None
 
 
 def browser_session(request: Request, auth: Authentication) -> dict:
@@ -178,7 +180,8 @@ def authenticated(request: Request, auth: Authentication = Depends(configured)) 
         principal = provisioned(request, auth.settings.issuer, session["subject"]) if active else None
     except (httpx2.HTTPError, OAuthError, ValueError, SQLAlchemyError, DatabaseFailure):
         raise HTTPException(503, "Identity verification is temporarily unavailable.") from None
-    if not principal or str(principal.id) != session["user_id"]:
+    if (not principal or str(principal.id) != session["user_id"]
+            or principal.session_generation != session.get("generation", 0)):
         auth.store.revoke(key)
         log.info("Authentication session invalidated")
         raise HTTPException(401, "Sign in to PathoDesk.")
@@ -187,6 +190,7 @@ def authenticated(request: Request, auth: Authentication = Depends(configured)) 
     if not auth.store.confirm(key, activity=activity):
         raise HTTPException(401, "Sign in to PathoDesk.")
     request.state.csrf = session["csrf"]
+    request.state.auth_time = session.get("auth_time")
     return principal
 
 
@@ -237,7 +241,9 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
             raise ValueError("Account is not provisioned")
         key = token_urlsafe(32)
         auth.store.put("session", key, {"user_id": str(principal.id), "subject": claims["sub"],
-                                       "access_token": tokens["access_token"], "csrf": token_urlsafe(32)}, expires,
+                                       "access_token": tokens["access_token"], "csrf": token_urlsafe(32),
+                                       "generation": principal.session_generation, "auth_time": claims.get("auth_time")},
+                       expires,
                        replace=request.cookies.get(COOKIE, ""))
         response = redirect(auth.settings.origin + pending["destination"])
         cookie(response, COOKIE, key, max(0, int(expires - time())))
@@ -251,8 +257,12 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
 
 @router.get("/session")
 def current_session(request: Request, principal: Principal = Depends(authenticated)):
+    auth = getattr(request.app.state, "authentication", None)
+    security_url = auth.settings.issuer + "/account/" if auth else None
     return JSONResponse({"id": str(principal.id), "name": principal.name, "roles": principal.roles,
-                         "csrf": request.state.csrf, "permissions": sorted(principal.permissions)}, headers={"Cache-Control": "no-store"})
+                         "csrf": request.state.csrf, "permissions": sorted(principal.permissions),
+                         "security_url": security_url, "workspace_preferences": auth is not None},
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.post("/logout")

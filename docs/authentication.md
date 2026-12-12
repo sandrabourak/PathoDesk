@@ -41,7 +41,7 @@ Verification screenshots are stored locally under `local-data/authentication-scr
 
 In the dedicated realm create separate human identities for the owner as Development Superadmin and for everyday work as Pathologist. Use temporary passwords delivered privately and require password update and OTP enrollment on first login. Obtain the immutable subject of each user from the realm administrator console (Keycloak user ID for the default public subject mapper), and use the exact realm issuer from discovery. Never map an account by username or email alone. Keep identifiers and account information out of source, especially provider credentials and TOTP recovery material.
 
-Stop the existing application launcher, then use the migration owner and the [administrative migration procedure](database-migrations.md#initialize-and-upgrade) to upgrade to `0005_clinical_access` (which includes `0003_user_identity`). In pgAdmin connected to the dedicated local development database as `pathodesk_migrator`, execute this transaction after replacing the local placeholders. Use distinct accounts and exact IDs. An existing row with a conflicting username or identity causes rollback. Existing historical users keep their UUIDs and remain unavailable for sign-in unless explicitly provisioned.
+Stop the existing application launcher, then use the migration owner and the [administrative migration procedure](database-migrations.md#initialize-and-upgrade) to upgrade to `0008_demo_maintenance` (which includes `0003_user_identity`). In pgAdmin connected to the dedicated local development database as `pathodesk_migrator`, execute this transaction after replacing the local placeholders. Use distinct accounts and exact IDs. An existing row with a conflicting username or identity causes rollback. Existing historical users keep their UUIDs and remain unavailable for sign-in unless explicitly provisioned.
 
 ```sql
 BEGIN;
@@ -69,7 +69,7 @@ FROM provisioned JOIN pathodesk.roles AS roles
 COMMIT;
 ```
 
-For password recovery without mail, verify the person's identity through the local administrator, reset a temporary password privately, require password update, and revoke affected Keycloak sessions. Reset OTP only after verifying ownership, then require Configure OTP again. Deactivate the matching PathoDesk user to suspend application access immediately. Application and provider deactivation are checked independently.
+Use [Phase 9.3 account recovery](administration.md#invitation-activation-and-recovery) for mapped accounts after the dedicated provider client is configured. For initial setup or owner-managed Development Superadmin recovery, verify the person's identity through the designated realm administrator, revoke affected Keycloak sessions, and require a password update or new OTP enrollment as appropriate.
 
 ## Verification and limits
 
@@ -81,7 +81,7 @@ Temporary clinical data is available only through the dedicated `-Temporary` lau
 
 ## Upgrade and configure the local session key
 
-1. Stop PathoDesk. As the migration owner, run `python -m alembic upgrade head`, confirm `0005_clinical_access` is the current revision, then reapply the [restricted application grants](database-migrations.md#role-provisioning). Keep previously mapped accounts. Apply the provisioning transaction above only for accounts that have yet to be linked.
+1. Stop PathoDesk. As the migration owner, run `python -m alembic upgrade head`, confirm `0008_demo_maintenance` is the current revision, then reapply the [restricted application grants](database-migrations.md#role-provisioning). Keep previously mapped accounts. Apply the provisioning transaction above only for accounts that have yet to be linked.
 2. On Windows, create the per-user DPAPI-encrypted key once using the following PowerShell commands. Run the launcher under the same Windows account. The file is outside the repository. Keep its directory private and keep the encryption key separate from database backups.
 
    ```powershell

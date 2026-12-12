@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api, errorMessage, setBrowserIdentity } from "./api";
 import { AccessContext } from "./access";
+import { Administration, DevelopmentOverview } from "./Administration";
+import { ActivateAccount } from "./AccountAdministration";
 import { RestrictedWorkspace } from "./ClinicalAccess";
 import { Logo } from "./Logo";
 import { DecisionDialog, ErrorText } from "./ui";
 
-type Account = { id: string; name: string; roles: string[]; csrf: string; permissions?: string[] };
+type Account = { id: string; name: string; roles: string[]; csrf: string; permissions?: string[]; security_url?: string;
+  workspace_preferences?: boolean };
 
 export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account>();
@@ -97,12 +100,35 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   const login = "/api/auth/login?" + new URLSearchParams({ return_to: location.pathname + location.search });
   return <>
     {account && <div key={account.id + ":" + (account.permissions?.join(",") ?? "")} hidden={locked} inert={locked}>
-      {!locked && <div className="account-bar"><span>{account.name}</span>
-        <button type="button" className="button secondary compact" onClick={() => setSigningOut(true)}>Sign out</button>
+      {!locked && <div className="account-bar"><details>
+        <summary>{account.name}</summary>
+        <div className="account-menu form-stack">
+          <p>{account.roles.join(", ")}</p>
+          {account.workspace_preferences && account.permissions?.includes("patient.read") &&
+            <button type="button" className="button secondary compact"
+              onClick={event => {
+                event.currentTarget.closest("details")?.removeAttribute("open");
+                window.dispatchEvent(new Event("pathodesk:personal-settings"));
+              }}>Personal settings</button>}
+          {account.security_url && <a href={account.security_url} target="_blank" rel="noopener noreferrer">Account security</a>}
+          {account.permissions?.includes("account.directory") &&
+            <a href="/administration" target="_blank" rel="noopener noreferrer">Administration</a>}
+          <button type="button" className="button secondary compact" onClick={() => setSigningOut(true)}>Sign out</button>
+        </div>
+      </details>
         <ErrorText message={error} />
       </div>}
       <AccessContext.Provider value={{ ...account, locked }}>
-        {account.permissions && !account.permissions.includes("patient.read") ? <RestrictedWorkspace /> : children}
+        {location.pathname === "/administration/development"
+          ? <DevelopmentOverview allowed={account.permissions?.includes("account.directory") === true &&
+            account.roles.includes("Development Superadmin")} />
+          : location.pathname === "/administration"
+          ? <Administration allowed={account.permissions?.includes("account.directory") === true}
+            development={account.roles.includes("Development Superadmin")}
+            manage={account.permissions?.includes("account.manage") === true}
+            administratorRoles={account.permissions?.includes("account.manage_administrators") === true}
+            currentUser={account.id} />
+          : account.permissions && !account.permissions.includes("patient.read") ? <RestrictedWorkspace /> : children}
       </AccessContext.Provider>
     </div>}
     {locked && <main className="auth-page">

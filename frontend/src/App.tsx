@@ -1,7 +1,7 @@
 import { useAccess } from "./access";
 import { CaseAssignment } from "./ClinicalAccess";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, errorMessage, post, put } from "./api";
+import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
   storageMode, type Lease, type PersistentCase, type PersistentDraft, type StorageMode } from "./persistence";
 import {
@@ -443,13 +443,16 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const savedDraftRef = useRef<Draft | undefined>(undefined);
   const releasePending = useRef<Promise<void>>(Promise.resolve());
   const persistent = storage === "persistent";
-  const [readingSize, setReadingSize] = useState(initialReadingSize);
+  const [readingSize, setReadingSize] = useState(() => access.workspacePreferences ? "comfortable" : initialReadingSize());
+  const [savingReadingSize, setSavingReadingSize] = useState(false);
+  const [readingSizeError, setReadingSizeError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(initialDraft);
   const [initialDestination] = useState<Destination>(() => initialDraft
     ? { page: "report", id: initialDraft.reportId } : destination());
   const { route, commit } = useNavigation(initialDestination, (next, delta) => void navigate(next, delta));
   const view = route.page;
   const [recent, setRecent] = useState<RecentAccess[]>([]);
+  const recentWrites = useRef(Promise.resolve());
   const [visitedSearch, setVisitedSearch] = useState(view === "search");
   const [decision, setDecision] = useState<Decision>();
   const decisionResolver = useRef<((value?: string) => void) | null>(null);
@@ -533,8 +536,39 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     document.documentElement.dataset.reportReadingSize = readingSize;
   }, [readingSize]);
 
-  function changeReadingSize(value: string) {
+  useEffect(() => {
+    function openSettings() {
+      if (!activeRequest.current && !decisionResolver.current && !modal && !target) setModal("settings");
+    }
+    window.addEventListener("pathodesk:personal-settings", openSettings);
+    return () => window.removeEventListener("pathodesk:personal-settings", openSettings);
+  }, [modal, target]);
+
+  useEffect(() => {
+    if (!access.workspacePreferences || !access.available) return;
+    const controller = new AbortController();
+    api<{ reading_size: ReadingSize }>("/workspace/preferences", { signal: controller.signal }).then(
+      preference => { if (!controller.signal.aborted) setReadingSize(preference.reading_size); },
+      cause => { if (!controller.signal.aborted) setReadingSizeError(errorMessage(cause)); },
+    );
+    return () => controller.abort();
+  }, [access.id, access.workspacePreferences, access.available]);
+
+  async function changeReadingSize(value: string) {
     if (!isReadingSize(value)) return;
+    if (access.workspacePreferences) {
+      setSavingReadingSize(true);
+      setReadingSizeError("");
+      try {
+        const preference = await put<{ reading_size: ReadingSize }>("/workspace/preferences", { reading_size: value });
+        setReadingSize(preference.reading_size);
+      } catch (cause) {
+        setReadingSizeError(errorMessage(cause));
+      } finally {
+        setSavingReadingSize(false);
+      }
+      return;
+    }
     setReadingSize(value);
     try { window.localStorage.setItem(readingSizeKey, value); }
     catch { /* Storage can be unavailable in the browser. */ }
@@ -881,7 +915,37 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     });
   }
 
+  useEffect(() => {
+    if (!persistent || !access.managed || !access.available || !canReadReports || view !== "reports") return;
+    const controller = new AbortController();
+    recentWrites.current.then(() => api<RecentAccess[]>("/workspace/recent", { signal: controller.signal })).then(
+      items => { if (!controller.signal.aborted) setRecent(items); },
+      cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); },
+    );
+    return () => controller.abort();
+  }, [persistent, access.id, access.managed, access.available, canReadReports, view]);
+
+  async function clearRecent() {
+    try {
+      const clear = recentWrites.current.then(() => {
+        if (isBrowserUser(access.id)) return api<void>("/workspace/recent", { method: "DELETE" });
+      });
+      recentWrites.current = clear.catch(() => {});
+      await clear;
+      setRecent([]);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  }
+
   function markOpened(id: string) {
+    if (persistent && access.managed) {
+      recentWrites.current = recentWrites.current.then(() => {
+        if (isBrowserUser(access.id)) return api<void>(`/workspace/recent/${id}`, { method: "PUT" });
+      })
+        .catch(cause => setError(errorMessage(cause)));
+      return;
+    }
     const openedAt = Date.now();
     setRecent(previous => [{ id, openedAt }, ...previous.filter(item => item.id !== id)].slice(0, 20));
   }
@@ -928,7 +992,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                 setError(errorMessage(cause));
               }
             }
-            markOpened(next.id);
+            if (!persistent || dirty) markOpened(next.id);
           } else {
             if (!await allowReplacement()) return;
             if (persistent) {
@@ -1200,7 +1264,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         </div>
       </section>}
       <div hidden={view !== "reports"}><RecentReports entries={recent} storage={storage} active={view === "reports"}
-        dirtyId={dirty ? draft?.reportId : undefined} open={openReport} patient={openPatient} /></div>
+        dirtyId={dirty ? draft?.reportId : undefined} open={openReport} patient={openPatient}
+        clear={persistent && access.managed ? clearRecent : undefined} /></div>
       {view === "report" && removal && <div className="specimen-undo">
         <p role="status">Specimen removed. Undo is available until the next draft edit.</p>
         <button type="button" className="button secondary" onClick={undoRemoval} disabled={!writable || busy}>Undo removal</button>
@@ -1427,12 +1492,14 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     </Modal>}
     {modal === "settings" && <Modal title="Settings" close={close} size="small-modal">
       <div className="modal-scroll form-stack">
-        <Field label="Report reading size"><select value={readingSize} onChange={event => changeReadingSize(event.target.value)}>
+        <Field label="Report reading size"><select value={readingSize} disabled={savingReadingSize}
+          onChange={event => void changeReadingSize(event.target.value)}>
           <option value="compact">Compact</option>
           <option value="comfortable">Comfortable (default)</option>
           <option value="large">Large</option>
           <option value="extra-large">Extra large</option>
         </select></Field>
+        <ErrorText message={readingSizeError} />
         <p className="fine-print">Applies to the on-screen report editor and preview.</p>
         <p className="reading-size-sample">I l 1 · O 0 · 1.25 mm</p>
       </div>

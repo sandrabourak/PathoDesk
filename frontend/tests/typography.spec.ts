@@ -128,6 +128,7 @@ test("reading size updates and persists without changing report text or print ty
     await expect(diagnosis).toHaveCSS("font-size", `${pixels}px`);
   }
   await page.reload();
+  await expect(gross).toHaveCSS("font-size", "22px");
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
   const search = page.getByLabel("Search patients");
   await search.fill(patientIdentifier);

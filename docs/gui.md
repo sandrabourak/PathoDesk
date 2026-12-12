@@ -150,6 +150,10 @@ Legacy snapshots are validated through the backend before restoration. Specimen-
 
 Records entered under a **Temporary session** banner cannot be recovered from PostgreSQL after the session backend stops. Existing PostgreSQL records should reappear when the persistent launcher connects to the dedicated database.
 
+## Account administration and demo maintenance
+
+The [administration guide](administration.md) describes the profile, invitation and recovery workflows, the dedicated Keycloak service account, and the separate disposable demo launcher setup. Use the everyday launcher above for ordinary synthetic development.
+
 ## Temporary session for demonstrations
 
 Temporary mode requires the dedicated single-worker launcher. The regular launcher defaults to two persistent API workers. It uses PostgreSQL to verify identities and keeps clinical session data separate and in memory per user. Add the exact callback and logout URLs for the chosen port in Keycloak. Use a distinct port pair if the persistent launcher is already running.

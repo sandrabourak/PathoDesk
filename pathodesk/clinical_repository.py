@@ -78,9 +78,9 @@ def report_for_case(session, case_id):
     return result
 
 
-def audit(session, actor, action, resource_type, resource_id, *, patient=None, report=None, details=None):
+def audit(session, actor, action, resource_type, resource_id, *, patient=None, report=None, details=None, outcome="success"):
     session.add(db.AuditEvent(
         actor_type="user" if actor is not None else "system", actor_id=actor,
         action=action, resource_type=resource_type, resource_id=resource_id, patient_id=patient,
-        report_id=report, outcome="success", details={"development_only": True, **(details or {})},
+        report_id=report, outcome=outcome, details={"development_only": True, **(details or {})},
     ))

@@ -6,6 +6,70 @@ const caseId = "12000000-0000-4000-8000-000000000003";
 const reportId = "12000000-0000-4000-8000-000000000004";
 const pathologist = "12000000-0000-4000-8000-000000000005";
 
+test("the account directory is reachable without clinical access and denies an unprivileged user", async ({ page }) => {
+  let allowed = true;
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
+    permissions: allowed ? ["account.directory"] : [],
+  } }));
+  await page.route("**/api/administration/users?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({ json: query.has("name") ? [] : [{
+      id: pathologist, first_name: "Synthetic", last_name: "Pathologist", active: true, roles: ["Pathologist"],
+    }] });
+  });
+  await page.goto("/administration");
+  await expect(page.getByRole("heading", { name: "User accounts" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Synthetic Pathologist" })).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("Abc");
+  await page.getByRole("button", { name: "Search accounts" }).click();
+  await expect(page.getByText("No matching accounts.")).toBeVisible();
+  allowed = false;
+  await page.reload();
+  await expect(page.getByText("You do not have permission to access Administration.")).toBeVisible();
+});
+
+test("an administrator can prepare a local invitation and the recipient can activate it", async ({ page }) => {
+  const activationCode = "a".repeat(43);
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
+    permissions: ["account.directory", "account.manage"],
+  } }));
+  await page.route("**/api/administration/users?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/persistent/organizations?*", route => route.fulfill({ json: [] }));
+  await page.route("**/api/administration/invitations", route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      first_name: "Synthetic", last_name: "Invite", roles: ["Pathologist"],
+    });
+    expect(route.request().headers()["x-pathodesk-csrf"]).toBe("fixture");
+    return route.fulfill({ json: {
+      activation_code: activationCode, username: "synthetic-invite", expires_at: "2030-01-01T12:00:00Z",
+    } });
+  });
+  await page.goto("/administration");
+  await page.getByRole("button", { name: "Invite user" }).click();
+  const invite = page.getByRole("dialog", { name: "Invite user" });
+  await expect(invite.getByRole("checkbox", { name: "Administrator" })).toHaveCount(0);
+  await invite.getByLabel("First name").fill("Synthetic");
+  await invite.getByLabel("Last name").fill("Invite");
+  await invite.getByLabel("Email").fill("invite@example.invalid");
+  await invite.getByLabel("Pathologist").check();
+  await invite.getByRole("button", { name: "Create invitation" }).click();
+  await expect(invite.getByLabel("Activation code")).toHaveValue(activationCode);
+  await invite.getByRole("button", { name: "Done" }).click();
+
+  await page.route("**/api/administration/activate", route => {
+    expect(route.request().postDataJSON()).toEqual({ token: activationCode, password: "Synthetic-only-fixture!" });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/activate");
+  await page.getByLabel("Activation code").fill(activationCode);
+  await page.getByLabel("New password", { exact: true }).fill("Synthetic-only-fixture!");
+  await page.getByLabel("Repeat new password", { exact: true }).fill("Synthetic-only-fixture!");
+  await page.getByRole("button", { name: "Activate account" }).click();
+  await expect(page.getByRole("link", { name: "Continue to sign in" })).toBeVisible();
+});
+
 test("accessioning prepares and assigns a case without opening the draft editor", async ({ page }) => {
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic accessioner", roles: ["Accessioning Staff"], csrf: "fixture",

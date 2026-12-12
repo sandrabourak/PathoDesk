@@ -7,8 +7,9 @@ PATIENTS = ("patient.read", "patient.register", "patient.correct")
 ACCESSION = ("case.read", "case.register", "case.prepare", "case.assign")
 PATHOLOGY = ("report.read", "draft.edit", "template.use", "case.handover", "temporary.use")
 ROLE_DEFAULTS = {
-    "Development Superadmin": (*PATIENTS, *ACCESSION, *PATHOLOGY, "draft.override", "lease.force", "issued.read"),
-    "Administrator": ("case.read", "case.assign", "lease.force"),
+    "Development Superadmin": (*PATIENTS, *ACCESSION, *PATHOLOGY, "draft.override", "lease.force", "issued.read",
+                               "account.directory", "account.manage", "account.manage_administrators", "demo.manage"),
+    "Administrator": ("case.read", "case.assign", "lease.force", "account.directory", "account.manage"),
     "Accessioning Staff": (*PATIENTS, *ACCESSION),
     "Pathologist": (*PATIENTS, "case.read", "case.register", "case.prepare", *PATHOLOGY),
     "External Clinician": ("issued.read",),

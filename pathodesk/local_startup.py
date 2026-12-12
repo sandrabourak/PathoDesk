@@ -23,8 +23,7 @@ def main() -> None:
             auth = Authentication(identity_settings, runtime)
             auth.metadata()
             runtime.verify_ready()
-            with runtime.session() as session:
-                session.execute(text("SET TRANSACTION READ ONLY"))
+            with runtime.session(read_only=True) as session:
                 actor = session.scalar(select(User.id).join(UserRole, UserRole.user_id == User.id).join(Role, Role.id == UserRole.role_id).where(
                     Role.is_active, Role.name.in_(ROLES), User.oidc_issuer == auth.settings.issuer,
                     User.oidc_subject.is_not(None), User.is_active, User.synthetic_access, User.laboratory_id == OPERATING_LAB).limit(1))

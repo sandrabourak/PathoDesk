@@ -146,6 +146,7 @@ def integrity_triggers():
 
     yield IntegrityTrigger("accession_counters", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("last_sequence",))
     yield IntegrityTrigger("cases", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("last_specimen_sequence",))
+    yield IntegrityTrigger("users", "pathodesk_monotonic_counter", "UPDATE", "pathodesk_protect_counter", ("session_generation",))
     yield IntegrityTrigger("report_versions", "pathodesk_seal_version", "INSERT OR UPDATE", "pathodesk_guard_version")
     yield IntegrityTrigger("specimen_findings", "pathodesk_add_findings", "INSERT", "pathodesk_guard_findings")
     yield IntegrityTrigger("report_version_authorizations", "pathodesk_authorize_version", "INSERT OR UPDATE", "pathodesk_guard_authorization")
