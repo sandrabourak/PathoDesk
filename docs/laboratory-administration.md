@@ -41,7 +41,7 @@ Searches accept bounded `q`, `limit` and `offset` parameters. The original organ
 
 ### Correcting an existing referral on a case
 
-Edit the recorded name in **Correct case details** to keep the current referral identity. Use **Change physician association** or **Change organization association** to select another entry or clear the current link. Legacy physician text can be corrected without creating a directory identity.
+In **Correct case details**, edit the name in place to keep the current referral identity, or choose a result from the same field's suggestions to use a directory entry. Choose **Create new physician** or **Create new organization** in the suggestions to create an entry when saving. Clear the field to remove the referral. Legacy physician text can be corrected without creating a directory identity.
 
 Before fix 10-B01, typing into the referral search cleared the chosen identity, while the backend discarded an explicit physician name correction when the identity stayed the same. The case correction endpoint now accepts `requesting_physician` for the recorded physician name and optional `referring_organization_name` for the current linked institution. Omitted referral fields preserve the recorded values. Selecting a different identity captures that entry's name. Directory corrections remain independent. Case changes are audited and the saved working draft and its preview use the current recorded physician name. The case's recorded institution is visible in case details and the existing print layout is unchanged. No migration or grant update is required.
 

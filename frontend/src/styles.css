@@ -105,6 +105,19 @@ body { margin: 0; overflow-wrap: anywhere; }
 .patient-results { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
 .patient-results li { border-top: 1px solid var(--divider); padding-top: var(--space-3); }
 .patient-results p { margin-top: var(--space-2); }
+.referral-correction { position: relative; }
+.referral-correction .referral-suggestions {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 2;
+  max-height: 12rem;
+  overflow: auto;
+  padding: var(--space-2);
+  background: var(--white);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+}
+.referral-suggestions button { white-space: normal; text-align: start; }
 .patient-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .patient-fields legend { color: var(--navy); font-weight: var(--weight-semibold); margin-bottom: var(--space-2); }
 .patient-details { display: grid; gap: var(--space-3); margin: 0; }
