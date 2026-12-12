@@ -1587,10 +1587,17 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         event.preventDefault();
         const values = caseFormValues(event.currentTarget);
         if (caseFormBase.current) {
+          if (("referring_organization_name" in values &&
+                caseFormBase.current.organization_id !== canonicalCase.organization_id) ||
+              ("requesting_physician" in values && !("requesting_physician_id" in values) &&
+                caseFormBase.current.requesting_physician_id !== canonicalCase.requesting_physician_id)) {
+            setError("The referral association has changed. Reopen Correct case details to review it before editing its recorded name.");
+            return;
+          }
           for (const key of ["date_received", "requesting_service", "requesting_physician", "requesting_physician_id", "organization_id"] as const) {
             if ((key.startsWith("requesting_physician") && values.new_requesting_physician)
                 || (key === "organization_id" && values.new_referring_organization)) continue;
-            if ((values[key] ?? null) === (caseFormBase.current[key] ?? null)) values[key] = canonicalCase[key];
+            if (key in values && (values[key] ?? null) === (caseFormBase.current[key] ?? null)) values[key] = canonicalCase[key];
           }
         }
         void mutateForm(async access => {

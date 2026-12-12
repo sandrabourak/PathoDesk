@@ -1981,8 +1981,11 @@ class PostgreSQLSchemaTests(TestCase):
                 "last_name": "Synthetic", "birth_date": "2000-01-01",
                 "demographic_exceptions": {"first_name": demographic_reason},
             }).json()
+            physician, organization = str(uuid4()), str(uuid4())
             case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={
                 "date_received": "2000-01-02", "requesting_service": "Historical service",
+                "new_requesting_physician": {"id": physician, "name": "Br. Synthetic"},
+                "new_referring_organization": {"id": organization, "name": "Old case institution"},
             }).json()
             case_path = f"/api/persistent/cases/{case['id']}"
             report = f"/api/persistent/reports/{case['report_id']}"
@@ -2015,7 +2018,10 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(tables["report_versions"]).values(
                     id=version, report_id=case["report_id"], case_id=case["id"], version_number=1,
                     completed_by=actor, completed_at=now, reporting_pathologist_name="Synthetic Pathologist",
-                    patient_snapshot={}, case_snapshot={"requesting_service": "Historical service"},
+                    patient_snapshot={}, case_snapshot={
+                        "requesting_service": "Historical service", "requesting_physician": "Br. Synthetic",
+                        "referring_organization_name": "Old case institution",
+                    },
                     letterhead_snapshot={}, review_state_snapshot={}, template_contributions_snapshot=[],
                 ))
                 connection.execute(insert(tables["specimen_findings"]).values(
@@ -2025,13 +2031,60 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(update(tables["report_versions"]).where(
                     tables["report_versions"].c.id == version,
                 ).values(sealed_at=now))
-            updated_case = client.put(case_path, json={
+            correction = {
                 **token, "draft_revision": changed.json()["revision"], "expected_modified_at": case["modified_at"],
                 "date_received": "2000-01-02", "requesting_service": "Current service",
-            })
+                "requesting_physician_id": physician, "requesting_physician": "Dr. Synthetic",
+                "referring_organization_name": "Corrected case institution",
+            }
+            from pathodesk.authentication import Principal, authenticated
+
+            with patch.dict(app.dependency_overrides, {authenticated: lambda: Principal(actor, "Synthetic reader", (), frozenset())}):
+                self.assertEqual(client.put(case_path, json=correction).status_code, 403)
+            updated_case = client.put(case_path, json=correction)
             self.assertEqual(updated_case.status_code, 200, updated_case.text)
+            corrected = updated_case.json()
+            self.assertEqual(corrected["requesting_physician"], "Dr. Synthetic")
+            self.assertEqual(corrected["requesting_physician_id"], physician)
+            self.assertEqual(corrected["organization_id"], organization)
+            self.assertEqual(corrected["referring_organization_name"], "Corrected case institution")
+            self.assertEqual(client.get(case_path).json()["requesting_physician"], "Dr. Synthetic")
+            self.assertEqual(client.get(report + "/draft").json()["draft"]["case"]["requesting_physician"], "Dr. Synthetic")
+            with owner() as connection:
+                self.assertEqual(connection.scalar(select(tables["report_drafts"].c.payload))["draft"]["case"]["requesting_physician"],
+                                 "Dr. Synthetic")
+                self.assertEqual(connection.scalars(select(tables["referring_physicians"].c.name)).all(), ["Br. Synthetic"])
+                self.assertEqual(connection.scalars(select(tables["organizations"].c.name)).all(), ["Old case institution"])
+                event = tables["audit_events"]
+                self.assertEqual(connection.execute(select(event.c.actor_id, event.c.details).where(event.c.action == "case.correct")).one(),
+                                 (actor, {"development_only": True,
+                                          "fields": ["referring_organization_name", "requesting_physician", "requesting_service"]}))
+            stale = client.put(case_path, json={**correction, "draft_revision": corrected["draft_revision"]})
+            self.assertEqual(stale.json()["detail"]["code"], "stale_case_metadata")
+            with owner() as connection:
+                connection.execute(update(tables["referring_physicians"]).values(name="Directory physician"))
+                connection.execute(update(tables["organizations"]).values(name="Directory institution"))
+                other = uuid4()
+                connection.execute(insert(tables["referring_physicians"]).values(
+                    id=other, name="Another synthetic physician", created_by=actor, modified_by=actor,
+                ))
+            unrelated = client.put(case_path, json={**token, "draft_revision": corrected["draft_revision"],
+                "expected_modified_at": corrected["modified_at"], "date_received": "2000-01-02",
+                "requesting_service": "Another service", "organization_id": organization, "requesting_physician_id": physician})
+            self.assertEqual(unrelated.status_code, 200, unrelated.text)
+            self.assertEqual(unrelated.json()["requesting_physician"], "Dr. Synthetic")
+            self.assertEqual(unrelated.json()["referring_organization_name"], "Corrected case institution")
+            reassigned = client.put(case_path, json={**token, "draft_revision": unrelated.json()["draft_revision"],
+                "expected_modified_at": unrelated.json()["modified_at"], "date_received": "2000-01-02",
+                "requesting_physician_id": str(other)})
+            self.assertEqual(reassigned.status_code, 200, reassigned.text)
+            self.assertEqual(reassigned.json()["requesting_physician_id"], str(other))
+            self.assertEqual(reassigned.json()["requesting_physician"], "Another synthetic physician")
             history = client.get(report + f"/versions/{version}").json()
-            self.assertEqual(history["version"]["case_snapshot"], {"requesting_service": "Historical service"})
+            self.assertEqual(history["version"]["case_snapshot"], {
+                "requesting_service": "Historical service", "requesting_physician": "Br. Synthetic",
+                "referring_organization_name": "Old case institution",
+            })
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]

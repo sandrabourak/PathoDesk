@@ -39,6 +39,12 @@ Roles combine through the existing active-grant model. Clinical case permissions
 
 Searches accept bounded `q`, `limit` and `offset` parameters. The original organizations listing remains available without directory mode. Case commands accept existing IDs or explicit new entry objects with `id`, `name` and optional `distinct`. The enclosing operation continues to enforce its existing permissions, expected case revision and lease rules. Profile and directory writes record their actor, action, resource and changed fields through the existing audit model. Restrictive foreign keys and grants prohibit runtime deletion, truncation and updates to directory identities. No new fields are printed in reports.
 
+### Correcting an existing referral on a case
+
+Edit the recorded name in **Correct case details** to keep the current referral identity. Use **Change physician association** or **Change organization association** to select another entry or clear the current link. Legacy physician text can be corrected without creating a directory identity.
+
+Before fix 10-B01, typing into the referral search cleared the chosen identity, while the backend discarded an explicit physician name correction when the identity stayed the same. The case correction endpoint now accepts `requesting_physician` for the recorded physician name and optional `referring_organization_name` for the current linked institution. Omitted referral fields preserve the recorded values. Selecting a different identity captures that entry's name. Directory corrections remain independent. Case changes are audited and the saved working draft and its preview use the current recorded physician name. The case's recorded institution is visible in case details and the existing print layout is unchanged. No migration or grant update is required.
+
 For future interoperability, the operating laboratory and referring institutions can map separately to FHIR Organization. Physician identities and optional affiliations can map to Practitioner and PractitionerRole. Future external identifiers would carry a separate namespace and value. External integration, identifier workflows, laboratory branding and clinical catalogue management remain deferred.
 
 ## Manual acceptance

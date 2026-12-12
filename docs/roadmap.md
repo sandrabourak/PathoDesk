@@ -92,4 +92,13 @@ The Phase 9 acceptance corrections separate suspension from credential recovery,
 
 - **10.1 · Completed.** The project owner approved the laboratory administration scope and safeguards.
 - **10.2 · Completed.** The [laboratory administration guide](laboratory-administration.md) covers the operating profile, referral directory, permissions and effective preferences. Migration and regression results are recorded in [database verification](database-verification.md#phase-102-laboratory-administration).
-- **10.3 · Pending.** Project-owner manual acceptance and corrections.
+- **10.3 · Pending final manual retest.** Fix 10-B01 covers [recorded referral corrections](laboratory-administration.md#correcting-an-existing-referral-on-a-case).
+
+### Product refinement backlog
+
+Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement stage.
+
+- **10-U01.** Laboratory profile label and value alignment, excessive vertical scrolling, wasted horizontal space and inconvenient edit-button placement.
+- **10-U02.** Referral directory action alignment, insufficient separation between names and statuses, and oversized search controls.
+- **10-U03.** Weak hierarchy and inefficient layout in laboratory preferences.
+- **10-U04.** Inconsistent Administration navigation button styling, underlined labels and insufficient separation from page content.

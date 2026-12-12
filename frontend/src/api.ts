@@ -55,6 +55,8 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
         matching_referral_exists: "A directory entry with this name already exists. Select it from the suggestions or confirm that this is a separate entry.",
         referral_unavailable: "This referral is no longer available for selection. Search for another entry.",
         referral_creation_conflict: "The referral changed while this form was open. Search again and select the intended entry.",
+        recorded_organization_requires_same_referral: "Correct the recorded organization name separately from changing its association.",
+        recorded_physician_name_required: "Enter the recorded physician name or remove the association.",
         stale_patient_revision: "The patient record has changed. Reopen it before submitting corrections.",
         canonical_case_changed: "The registered case details have changed. Reopen the saved draft to review them.",
         canonical_patient_changed: "The patient record has changed. Reopen the saved draft to review the current demographics.",

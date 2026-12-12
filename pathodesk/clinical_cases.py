@@ -98,11 +98,14 @@ def apply_case_correction(session, case, report, command, actor, timezone):
     if any(row.collection_date and row.collection_date > command.date_received
            for row in case_specimens(session, case.id)):
         raise ClinicalError(422, "receipt_before_collection")
-    for name, value in case_values(session, command, actor, case).items():
+    values = case_values(session, command, actor, case)
+    changed_fields = sorted(name for name, value in values.items() if getattr(case, name) != value)
+    for name, value in values.items():
         setattr(case, name, value)
     case.modified_at = func.greatest(func.clock_timestamp(), case.modified_at + timedelta(microseconds=1))
     case.modified_by = actor
-    audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id)
+    audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id,
+          details={"fields": changed_fields})
     session.flush()
     session.refresh(case)
 

@@ -145,11 +145,24 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   } finally {
     await secondSession.close();
   }
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  const referralCorrection = page.getByRole("dialog", { name: "Correct case details" });
+  await referralCorrection.getByLabel("Requesting physician").fill("Prof. Synthetic Referrer");
+  await referralCorrection.getByLabel("Referring organization").fill("Synthetic Clinic on the case");
+  await referralCorrection.getByRole("button", { name: "Save correction" }).click();
+  await expect(referralCorrection).toBeHidden();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Prof. Synthetic Referrer");
+  await page.reload();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Prof. Synthetic Referrer");
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  await expect(referralCorrection.getByLabel("Referring organization")).toHaveValue("Synthetic Clinic on the case");
+  await referralCorrection.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview.getByText(laboratoryNumber, { exact: true })).toBeVisible();
   await expect(preview.getByText("Synthetic fragment 🧪.")).toBeVisible();
   await expect(preview.getByText("Synthetic service")).toBeVisible();
+  await expect(preview.getByText("Prof. Synthetic Referrer", { exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "Back to report" }).click();
   const openReport = page.getByRole("button", { name: `Open report ${accession}` });
   const comments = page.getByLabel("Comments", { exact: true });

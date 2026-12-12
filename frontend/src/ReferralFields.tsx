@@ -68,14 +68,35 @@ export function ReferralField({ kind, initial, allowNew = true, onEdit }: {
 }
 
 export function ReferralFields({ current }: { current?: PersistentCase }) {
-  return <>
-    <ReferralField kind="organization" initial={current?.organization_id ? {
-      id: current.organization_id, name: current.referring_organization_name ?? "Current organization",
-    } : undefined} />
-    <ReferralField kind="physician" initial={current?.requesting_physician ? {
-      id: current.requesting_physician_id ?? "", name: current.requesting_physician,
-    } : undefined} />
+  if (current) return <>
+    <CorrectReferral kind="organization" id={current.organization_id} name={current.referring_organization_name} />
+    <CorrectReferral kind="physician" id={current.requesting_physician_id} name={current.requesting_physician} />
   </>;
+  return <>
+    <ReferralField kind="organization" />
+    <ReferralField kind="physician" />
+  </>;
+}
+
+function CorrectReferral({ kind, id, name }: { kind: ReferralKind; id?: string | null; name?: string | null }) {
+  const [choose, setChoose] = useState(false);
+  const [recorded, setRecorded] = useState(name ?? "");
+  const organization = kind === "organization";
+  if (!id && !name) return <ReferralField kind={kind} />;
+  const label = organization ? "Referring organization" : "Requesting physician";
+  const association = organization ? "organization" : "physician";
+  const field = organization ? "referring_organization_name" : "requesting_physician";
+  return <div className="form-stack">
+    {choose ? <ReferralField kind={kind} initial={{ id: id ?? "", name: name ?? "" }} /> :
+      <Field label={label}>
+        <input value={recorded} maxLength={240} required={Boolean(id && name)}
+          name={recorded !== (name ?? "") ? field : undefined}
+          onChange={event => setRecorded(event.target.value)} />
+      </Field>}
+    <div><button type="button" className="button secondary compact" onClick={() => setChoose(!choose)}>
+      {choose ? "Keep current " + association : "Change " + association + " association"}
+    </button></div>
+  </div>;
 }
 
 export function caseFormValues(form: HTMLFormElement) {

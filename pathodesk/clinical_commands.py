@@ -67,6 +67,14 @@ class EditingContext(RecordModel):
 
 class CorrectCase(CaseMetadata, EditingContext):
     expected_modified_at: AwareDatetime
+    referring_organization_name: StrictStr | None = Field(default=None, max_length=240)
+
+    @field_validator("referring_organization_name")
+    @classmethod
+    def recorded_organization_name(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("Provide the recorded organization name")
+        return value.strip() if value is not None else None
 
 
 class SpecimenMetadata(RecordModel):

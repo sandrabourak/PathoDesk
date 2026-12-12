@@ -129,23 +129,37 @@ def resolve_entry(session, model, selected, new, actor, *, current=None, affilia
 
 def case_referrals(session, command, actor, current=None):
     current_org = current.organization_id if current else None
-    org = resolve_entry(session, db.Organization, command.organization_id, command.new_referring_organization,
-                        actor, current=current_org)
-    org_id = org.id if org else command.organization_id
+    supplied = command.model_fields_set
+    org_id = command.organization_id
+    if current and "organization_id" not in supplied and command.new_referring_organization is None:
+        org_id = current_org
+    org = resolve_entry(session, db.Organization, org_id, command.new_referring_organization, actor, current=current_org)
+    org_name = current.referring_organization_name if current and org_id else None
+    if org is not None:
+        org_name = org.name
+    if current and command.referring_organization_name is not None:
+        if org is not None or not org_id or org_id != current_org:
+            raise ClinicalError(422, "recorded_organization_requires_same_referral")
+        org_name = command.referring_organization_name
+
     current_physician = current.requesting_physician_id if current else None
     physician_id = command.requesting_physician_id
-    if (current and "requesting_physician_id" not in command.model_fields_set
-            and command.requesting_physician == current.requesting_physician and not command.new_requesting_physician):
+    if current and "requesting_physician_id" not in supplied and command.new_requesting_physician is None:
         physician_id = current_physician
     physician = resolve_entry(session, db.ReferringPhysician, physician_id,
-                              command.new_requesting_physician, actor, current=current_physician, affiliation=org_id)
+                              command.new_requesting_physician, actor, current=current_physician,
+                              affiliation=org.id if org else org_id)
+    physician_name = command.requesting_physician
+    if physician is not None:
+        physician_name = physician.name
+    elif current and physician_name is None:
+        if physician_id is not None or not supplied.intersection({"requesting_physician_id", "requesting_physician"}):
+            physician_name = current.requesting_physician
+    if physician_id is not None and physician_name is not None and not physician_name.strip():
+        raise ClinicalError(422, "recorded_physician_name_required")
     return {
-        "organization_id": org_id,
-        "referring_organization_name": org.name if org else (
-            current.referring_organization_name if current and org_id else None
-        ),
+        "organization_id": org.id if org else org_id,
+        "referring_organization_name": org_name,
         "requesting_physician_id": physician.id if physician else physician_id,
-        "requesting_physician": physician.name if physician else (
-            current.requesting_physician if current and physician_id else command.requesting_physician
-        ),
+        "requesting_physician": physician_name,
     }
