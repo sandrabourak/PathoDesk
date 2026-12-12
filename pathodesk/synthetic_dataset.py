@@ -56,7 +56,7 @@ def provision_organizations(connection):
             raise ValueError(f"Resolve the existing organization named {name} before seeding.")
         if not matches:
             connection.execute(db.Organization.__table__.insert().values(
-                name=name, is_active=True, email=f"referrals-{i + 1}@example.invalid",
+                name=name, is_active=True, referral_eligible=True, email=f"referrals-{i + 1}@example.invalid",
             ))
 
 

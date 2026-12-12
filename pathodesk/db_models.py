@@ -109,6 +109,29 @@ class Organization(Base):
     is_active: Mapped[bool] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    referral_eligible: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey(
+        "users.id", ondelete="RESTRICT", use_alter=True, deferrable=True, initially="DEFERRED"))
+    modified_by: Mapped[UUID | None] = mapped_column(ForeignKey(
+        "users.id", ondelete="RESTRICT", use_alter=True, deferrable=True, initially="DEFERRED"))
+
+
+class ReferringPhysician(Base):
+    __tablename__ = "referring_physicians"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(240))
+    given_name: Mapped[str | None] = mapped_column(String(240))
+    family_name: Mapped[str | None] = mapped_column(String(240))
+    professional_title: Mapped[str | None] = mapped_column(String(120))
+    organization_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"), index=True)
+    telephone: Mapped[str | None] = mapped_column(String(80))
+    email: Mapped[str | None] = mapped_column(String(254))
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    modified_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 
 class AccessionCounter(Base):
@@ -135,6 +158,10 @@ class Case(Base):
     accession_number: Mapped[str] = mapped_column(String, unique=True)
     last_specimen_sequence: Mapped[int] = mapped_column(Integer, server_default="0")
     requesting_physician: Mapped[str | None] = mapped_column(String)
+    requesting_physician_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("referring_physicians.id", ondelete="RESTRICT"), index=True,
+    )
+    referring_organization_name: Mapped[str | None] = mapped_column(String)
     requesting_service: Mapped[str | None] = mapped_column(String)
     date_received: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -488,6 +515,20 @@ class Laboratory(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String)
+    affiliated_institution: Mapped[str | None] = mapped_column(String(240))
+    street_address: Mapped[str | None] = mapped_column(String(240))
+    address_line_2: Mapped[str | None] = mapped_column(String(240))
+    postal_code: Mapped[str | None] = mapped_column(String(40))
+    city: Mapped[str | None] = mapped_column(String(120))
+    region: Mapped[str | None] = mapped_column(String(120))
+    country: Mapped[str | None] = mapped_column(String(120))
+    telephone: Mapped[str | None] = mapped_column(String(80))
+    fax: Mapped[str | None] = mapped_column(String(80))
+    email: Mapped[str | None] = mapped_column(String(254))
+    website: Mapped[str | None] = mapped_column(String(500))
+    director: Mapped[str | None] = mapped_column(String(240))
+    modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    modified_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT", use_alter=True))
 
 
 class IssuedReportAccess(Base):

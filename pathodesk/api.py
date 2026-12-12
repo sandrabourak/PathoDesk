@@ -18,6 +18,7 @@ from .api_persistent import Database, router as persistent_router
 from .api_workspace import router as workspace_router
 from .api_administration import router as administration_router
 from .api_accounts import router as accounts_router
+from .api_laboratory import router as laboratory_router
 from .api_demo import disabled_templates, router as demo_router
 from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
@@ -389,4 +390,5 @@ app.include_router(persistent_router)
 app.include_router(workspace_router)
 app.include_router(administration_router)
 app.include_router(accounts_router)
+app.include_router(laboratory_router)
 app.include_router(demo_router)

@@ -4,6 +4,8 @@ The [approved database policies](database-policies.md) govern the foundation. Th
 
 ## Progressive clinical validation
 
+The [referral directory](laboratory-administration.md) retains institution and physician identities using restrictive foreign keys, retention triggers and column-limited runtime updates. Case transactions capture the referral names and roll back newly created entries when the clinical operation fails.
+
 [workflow_validation.py](../pathodesk/workflow_validation.py) returns structured issues with severity, code, field path and message. Errors block the requested transition. Warnings require contextual review and may permit continuation. Information is non-interruptive. Each validator preserves the source text and makes no clinical inference from free text.
 
 | Transition | Foundation |

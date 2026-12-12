@@ -43,11 +43,18 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   const form = page.getByRole("dialog", { name: "New report" });
   await form.getByLabel("Date received").fill("2025-04-04");
   await form.getByLabel("Requesting service").fill("Synthetic service");
+  await form.getByLabel("Referring organization").fill("Synthetic Referral Clinic");
+  await form.getByLabel("Requesting physician").fill("Dr. Synthetic Referrer");
   await form.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
   await expect(editorMetadataValue(page, "Patient identifier")).toHaveText(laboratoryNumber);
   const accession = await editorMetadataValue(page, "Accession number").innerText();
   expect(accession).toBeTruthy();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Dr. Synthetic Referrer");
+  const physicians = await (await page.request.get("/api/persistent/referrals/physicians?q=synthetic%20referrer")).json();
+  expect(physicians).toEqual([expect.objectContaining({
+    name: "Dr. Synthetic Referrer", organization_name: "Synthetic Referral Clinic",
+  })]);
   await page.getByRole("button", { name: "Add specimen", exact: true }).click();
   await page.getByRole("button", { name: "Add provisional specimen" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastric antrum biopsy");

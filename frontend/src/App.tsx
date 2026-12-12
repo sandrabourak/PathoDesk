@@ -1,4 +1,5 @@
 import { useAccess } from "./access";
+import { ReferralFields, caseFormValues } from "./ReferralFields";
 import { CaseAssignment } from "./ClinicalAccess";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
@@ -50,26 +51,6 @@ function initialReadingSize(): ReadingSize {
 }
 type DraftEditor = (edit: (draft: Draft) => Draft) => void;
 
-function ReferringOrganization({ current }: { current?: string | null }) {
-  const [organizations, setOrganizations] = useState<{ id: string; name: string }[]>([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    api<{ id: string; name: string }[]>(persistentPath("/organizations?limit=100"), { signal: controller.signal })
-      .then(items => { if (!controller.signal.aborted) setOrganizations(items); })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
-    return () => controller.abort();
-  }, []);
-  return <>
-    <Field label="Referring organization"><select name="organization_id" defaultValue={current ?? ""}>
-      <option value="">Unspecified</option>
-      {current && !organizations.some(item => item.id === current) && <option value={current}>Current organization</option>}
-      {organizations.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-    </select></Field>
-    <ErrorText message={error} />
-  </>;
-}
-
 function NewReport({ close, create, pending, error, patient, persistent, uncertain, reviewCases, reviewedCases, acknowledge, open }: {
   close: () => void; create: (data: object) => void; pending: boolean; error: string; patient: PatientRecord;
   persistent: boolean; uncertain: boolean; reviewCases: () => void;
@@ -80,7 +61,7 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    if (!pending && !uncertain) create(persistent ? Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value || null]))
+    if (!pending && !uncertain) create(persistent ? caseFormValues(event.currentTarget)
       : { ...values, patient_id: patient.id, request_id: requestId.current });
   }
   return <Modal title={can("report.read") ? "New report" : "Register case"} subtitle={patientName(patient)} close={close} size="small-modal">
@@ -89,8 +70,7 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
         {persistent ? <>
           <Field label="Date received"><input autoFocus type="date" name="date_received" required /></Field>
           <Field label="Requesting service"><input name="requesting_service" /></Field>
-          <Field label="Requesting physician"><input name="requesting_physician" /></Field>
-          <ReferringOrganization />
+          <ReferralFields />
           <Field label="External accession"><input name="external_accession" /></Field>
           <Field label="Supplied clinical information"><textarea name="clinical_information" maxLength={12000} /></Field>
         </> : <>
@@ -1605,9 +1585,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     {modal === "correctCase" && draft && canonicalCase && <Modal title="Correct case details" close={close} size="small-modal">
       <form onSubmit={event => {
         event.preventDefault();
-        const values = Object.fromEntries([...new FormData(event.currentTarget).entries()].map(([key, value]) => [key, value || null]));
+        const values = caseFormValues(event.currentTarget);
         if (caseFormBase.current) {
-          for (const key of ["date_received", "requesting_service", "requesting_physician", "organization_id"] as const) {
+          for (const key of ["date_received", "requesting_service", "requesting_physician", "requesting_physician_id", "organization_id"] as const) {
+            if ((key.startsWith("requesting_physician") && values.new_requesting_physician)
+                || (key === "organization_id" && values.new_referring_organization)) continue;
             if ((values[key] ?? null) === (caseFormBase.current[key] ?? null)) values[key] = canonicalCase[key];
           }
         }
@@ -1622,8 +1604,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         <div className="modal-scroll form-stack">
           <Field label="Date received"><input name="date_received" type="date" required defaultValue={canonicalCase.date_received} /></Field>
           <Field label="Requesting service"><input name="requesting_service" defaultValue={canonicalCase.requesting_service ?? ""} /></Field>
-          <Field label="Requesting physician"><input name="requesting_physician" defaultValue={canonicalCase.requesting_physician ?? ""} /></Field>
-          <ReferringOrganization current={canonicalCase.organization_id} />
+          <ReferralFields current={canonicalCase} />
           <ErrorText message={error} />
           {recoveryPanel}
         </div>

@@ -21,12 +21,19 @@ WORKSPACE_TABLES = ("workspace_preferences", "recent_reports")
 DEMO_TABLES = ("disabled_demo_templates", "demo_maintenance_approvals")
 
 APPLICATION_TABLE_GRANTS = {
-    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE, *WORKSPACE_TABLES, "account_activations", *DEMO_TABLES),
-    "INSERT": (*_INSERT, AUTH_TABLE, *WORKSPACE_TABLES, "users", "user_roles", "account_activations", *DEMO_TABLES),
+    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE, *WORKSPACE_TABLES, "account_activations", *DEMO_TABLES, "referring_physicians"),
+    "INSERT": (*_INSERT, AUTH_TABLE, *WORKSPACE_TABLES, "users", "user_roles", "account_activations", *DEMO_TABLES,
+               "organizations", "referring_physicians"),
     "UPDATE": _UPDATE,
     "DELETE": (*_DELETE, AUTH_TABLE, "recent_reports", "user_roles", "account_activations", "disabled_demo_templates"),
 }
 APPLICATION_COLUMN_UPDATES = {
+    "laboratories": ("name", "affiliated_institution", "street_address", "address_line_2", "postal_code", "city",
+                     "region", "country", "telephone", "fax", "email", "website", "director", "modified_at", "modified_by"),
+    "organizations": ("name", "street_address", "address_line_2", "postal_code", "city", "region", "country",
+                      "telephone", "email", "is_active", "modified_at", "modified_by"),
+    "referring_physicians": ("name", "given_name", "family_name", "professional_title", "organization_id",
+                            "telephone", "email", "is_active", "modified_at", "modified_by"),
     AUTH_TABLE: ("valid_until", "ciphertext"),
     "workspace_preferences": ("reading_size",),
     "recent_reports": ("opened_at",),

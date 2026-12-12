@@ -96,9 +96,10 @@ $$;
 _REGISTERED = {
     "patients", "patient_identifiers", "cases", "specimens", "reports", "accession_counters",
     "report_versions", "specimen_findings", "report_version_authorizations",
-    "templates", "template_versions", "audit_events",
+    "templates", "template_versions", "audit_events", "organizations", "referring_physicians",
 }
 _PERMANENT_FIELDS = {
+    "referring_physicians": ("created_by",),
     "patients": ("laboratory_id",),
     "users": ("laboratory_id",),
     "patient_identifiers": ("patient_id", "system", "value"),

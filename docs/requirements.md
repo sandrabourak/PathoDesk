@@ -104,6 +104,8 @@ The [logical data dictionary](database-data-dictionary.md) documents proposed st
 - **ROLE-04 · Phase 9.2.** Accessioning staff may search, register and correct patients, prepare case and specimen metadata, record supplied clinical information and assign unassigned cases. Clinical findings, report signatures and the unrestricted draft envelope require separate authority.
 - **ROLE-05 · Phase 9 acceptance.** Administrative suspension remains in force through credential enrollment and recovery. Only authorized reactivation lifts it. The account directory shows both suspension and credential status where they overlap. One-time invitations may be copied or printed from the issuance response.
 
+- **ROLE-06 · Phase 10.2.** Grant laboratory profile and referral directory capabilities separately from clinical authority. Allow referral creation through authorized persistent case operations. Protect official profile edits with fresh verification, server-side concurrency checks and audit events. See [laboratory administration](laboratory-administration.md).
+
 ## 12. Development Superadmin
 
 - **DEV-01 · Approved.** Plan a Development Superadmin role or account for unrestricted project-owner access and testing of all application features, roles, permissions and lifecycle states in development and synthetic-data testing. Exclude these accounts and unrestricted developer access from clinical production. Prohibit hidden accounts, master passwords, hardcoded credentials and permanent backdoors.

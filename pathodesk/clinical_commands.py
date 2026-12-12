@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, Field, StrictStr, field_validator
 
 from .drafts import CalendarDate, DraftPatientIdentifier, ReportDraft
 from .models import AdministrativeSex, PatientName, RecordModel
+from .referrals import NewReferral
 
 
 class PatientDemographics(RecordModel):
@@ -49,6 +50,9 @@ class CaseMetadata(RecordModel):
     requesting_physician: StrictStr | None = None
     requesting_service: StrictStr | None = None
     organization_id: UUID | None = None
+    requesting_physician_id: UUID | None = None
+    new_referring_organization: NewReferral | None = None
+    new_requesting_physician: NewReferral | None = None
 
 
 class RegisterCase(CaseMetadata):

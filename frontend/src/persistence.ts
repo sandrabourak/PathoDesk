@@ -17,6 +17,7 @@ export type PersistentCase = {
   id: string; report_id: string; assigned_pathologist_id?: string | null; accession_number: string; created_at: string; modified_at: string;
   date_received: string; requesting_service: string | null; requesting_physician: string | null;
   organization_id: string | null; specimens: { id: string; specimen_name: string }[];
+  requesting_physician_id?: string | null; referring_organization_name?: string | null;
 };
 type PersistentPatient = Omit<PatientRecord, "external_identifiers" | "laboratory_identifier"> & { identifiers: Identifier[] };
 

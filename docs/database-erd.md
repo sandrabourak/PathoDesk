@@ -11,6 +11,8 @@ erDiagram
     PATIENT ||--|{ PATIENT_IDENTIFIER : has
     PATIENT ||--o{ CASE : has
     ORGANIZATION |o--o{ CASE : refers
+    ORGANIZATION |o--o{ REFERRING_PHYSICIAN : affiliation
+    REFERRING_PHYSICIAN |o--o{ CASE : requests
     CASE ||--o{ SPECIMEN : contains
     CASE ||--|| REPORT : has
     REPORT ||--o| REPORT_DRAFT : has

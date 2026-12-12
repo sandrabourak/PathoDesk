@@ -27,6 +27,7 @@ from .db_integrity import current_issued_version
 from .drafts import CalendarDate
 from .issuing_authorities import require_configured_authorities
 from .models import RecordModel
+from .referrals import find_entries
 
 
 class PersistentRoute(APIRoute):
@@ -68,12 +69,31 @@ class LeaseToken(RecordModel):
     lease_id: UUID
 
 
-@router.get("/organizations", dependencies=[guard('case.read')])
-def organizations(session: Database, limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
+@router.get("/organizations", dependencies=[guard(("case.read", "referral.read"))])
+def organizations(session: Database, principal: Annotated[Principal, Depends(authenticated)],
+                  limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0),
+                  q: str = Query("", max_length=240), directory: bool = False):
+    permission = "referral.read" if directory else "case.read"
+    if permission not in principal.permissions:
+        raise ClinicalError(403, "permission_denied")
+    if directory:
+        return [{"id": row.id, "name": row.name, "city": row.city}
+                for row in find_entries(session, db.Organization, q, limit, offset)]
     return [fields(row) for row in session.scalars(
         select(db.Organization).where(db.Organization.is_active)
         .order_by(db.Organization.name, db.Organization.id).limit(limit).offset(offset)
     )]
+
+
+@router.get("/referrals/physicians", dependencies=[guard("referral.read")])
+def referral_physicians(session: Database, q: str = Query("", max_length=240),
+                       limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
+    rows = list(find_entries(session, db.ReferringPhysician, q, limit, offset))
+    affiliations = {row.id: row.name for row in session.scalars(
+        select(db.Organization).where(db.Organization.id.in_({row.organization_id for row in rows if row.organization_id}))
+    )}
+    return [{"id": row.id, "name": row.name, "organization_name": affiliations.get(row.organization_id),
+             "professional_title": row.professional_title} for row in rows]
 
 
 @router.post("/patients", status_code=201, dependencies=[guard('patient.register')])

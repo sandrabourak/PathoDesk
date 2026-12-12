@@ -1,6 +1,8 @@
 # PathoDesk — Logical Database Data Dictionary
 
 **Phase 7, Step 3 — Design tables and columns**
+
+Phase 10.2 extends the physical profile and referral records. The [laboratory administration guide](laboratory-administration.md) describes the canonical ownership, nullable case physician association and captured referral names.
 Status: Logical baseline and extensions for the [22-table Step 8 PostgreSQL schema](database-schema.md). See the [key design](database-keys.md), [approved design policies](database-policies.md) and [integrity foundation](database-integrity.md). The physical mapping adds `case_id` to `report_versions` and `specimen_findings` to enforce same-case ownership.
 Basis: [approved conceptual ERD](database-erd.md), [requirements](requirements.md), [prototype inventory](../DATABASE_DESIGN_CONTEXT.md), and the clinical, patient, draft and template models on `codex-dev`.
 

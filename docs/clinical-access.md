@@ -1,5 +1,7 @@
 # Phase 9.2 clinical access
 
+The [Phase 10.2 permission matrix](laboratory-administration.md#access-and-http-contracts) documents the additional laboratory and referral capabilities. The clinical permissions below still govern access to cases and reports.
+
 PathoDesk reads active role memberships and permission grants from PostgreSQL on each authenticated request. Keycloak verifies the identity and MFA. Its token does not supply clinical permissions. Browser sessions continue to use the encrypted shared store. The session endpoint now returns the effective permission codes for the current identity.
 
 | Role | Default access |

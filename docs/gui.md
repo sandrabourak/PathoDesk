@@ -152,6 +152,8 @@ Records entered under a **Temporary session** banner cannot be recovered from Po
 
 ## Account administration and demo maintenance
 
+The [laboratory administration guide](laboratory-administration.md) explains the laboratory profile, referral selection during case registration and the migration required for existing installations.
+
 The [administration guide](administration.md) describes the profile, invitation and recovery workflows, the dedicated Keycloak service account, and the separate disposable demo launcher setup. Use the everyday launcher above for ordinary synthetic development.
 
 ## Saving and recovering an active report

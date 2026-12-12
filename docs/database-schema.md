@@ -4,6 +4,8 @@ Phase 7, Step 8 implements the [data dictionary](database-data-dictionary.md) an
 
 ## Physical mapping
 
+Phase 10.2 extends `laboratories` and `organizations` and adds `referring_physicians`. Cases keep recorded referral names alongside optional identities. See the [laboratory administration guide](laboratory-administration.md) for the current model.
+
 The [approved Steps 5–7 policies](database-policies.md) govern the foundation. There are 22 physical tables, including the annual counter and the separate version authorization and issuance table. The [integrity foundation](database-integrity.md) describes the validators, triggers, workflow status codes and deferred services.
 
 | Area | Logical and physical table names |

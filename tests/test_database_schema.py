@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from alembic import command
 from alembic.config import Config
+from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, func, insert, inspect, select, text, update
 from sqlalchemy.dialects import postgresql
@@ -44,7 +45,7 @@ from pathodesk.templates import Template
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 30)
+        self.assertEqual(len(Base.registry.mappers), 31)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -149,6 +150,142 @@ class PostgreSQLSchemaTests(TestCase):
             ("suspended", False, True, "recovery", str(identities["suspended"])),
         ])
 
+    def test_referral_migration_preserves_legacy_case(self):
+        command.downgrade(self.migration, "0009_account_credential_state")
+        connection = self.connection
+        tables = Base.metadata.tables
+        actor, patient, organization, case = (uuid4() for _ in range(4))
+        connection.execute(insert(tables["users"]).values(
+            id=actor, username="legacy", first_name="Synthetic", last_name="Actor", is_active=True,
+        ))
+        connection.execute(insert(tables["patients"]).values(
+            id=patient, first_name="Synthetic", last_name="Legacy", birth_date=date(2000, 1, 1),
+            administrative_gender="unknown", revision=1, created_by=actor, modified_by=actor,
+        ))
+        connection.execute(text("INSERT INTO organizations (id, name, is_active) VALUES (:id, 'Synthetic referral', true)"),
+                           {"id": organization})
+        connection.execute(text("""
+            INSERT INTO cases (id, patient_id, organization_id, accession_number, requesting_physician,
+                               date_received, created_by, modified_by)
+            VALUES (:case, :patient, :organization, 'LEGACY', 'Dr. Synthetic', '2025-01-02', :actor, :actor)
+        """), {"case": case, "patient": patient, "organization": organization, "actor": actor})
+        existing_lab = connection.execute(text("SELECT id, name FROM laboratories")).one()
+        command.upgrade(self.migration, "head")
+        self.assertEqual(connection.execute(text("SELECT id, name FROM laboratories")).one(), existing_lab)
+        self.assertEqual(connection.execute(text("""
+            SELECT id, patient_id, organization_id, requesting_physician, requesting_physician_id, referring_organization_name
+            FROM cases
+        """)).one(), (case, patient, organization, "Dr. Synthetic", None, "Synthetic referral"))
+        self.assertTrue(connection.scalar(text("SELECT referral_eligible FROM organizations")))
+
+    def test_laboratory_and_referrals_under_restricted_login(self):
+        from pathodesk.authentication import Principal, authenticated
+        from pathodesk.permissions import PERMISSIONS, ROLE_DEFAULTS
+        from time import time
+
+        with self.persistent_environment() as (owner, actor), TestClient(app) as client:
+            with owner() as connection:
+                tables = Base.metadata.tables
+                connection.execute(update(tables["users"]).where(tables["users"].c.id == actor).values(synthetic_access=True))
+                role = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.name == "Development Superadmin"))
+                connection.execute(insert(tables["user_roles"]).values(user_id=actor, role_id=role))
+
+            def principal(request: Request):
+                request.state.csrf = "fixture"
+                request.state.auth_time = time()
+                return Principal(actor, "Synthetic fixture", ("Development Superadmin",), PERMISSIONS)
+
+            profile = "/api/administration/laboratory"
+            original = client.get(profile).json()
+            payload = {"name": "  Synthetisches Labor München  ", "postal_code": "01234",
+                       "website": "https://example.invalid", "expected_modified_at": original["modified_at"]}
+            self.assertEqual(client.put(profile, json=payload).status_code, 403)
+            with patch.dict(app.dependency_overrides, {authenticated: principal}):
+                self.assertEqual(client.put(profile, json={**payload, "website": "file:///test"}).status_code, 422)
+                response = client.put(profile, json=payload)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["id"], original["id"])
+                self.assertEqual(response.json()["postal_code"], "01234")
+                self.assertEqual(client.put(profile, json=payload).status_code, 409)
+
+            patient = client.post("/api/persistent/patients", json={
+                "first_name": "Synthetic", "last_name": "Referral", "birth_date": "1980-01-01",
+            }).json()
+            registration = f"/api/persistent/patients/{patient['id']}/cases"
+            org, doc = str(uuid4()), str(uuid4())
+            created = client.post(registration, json={"date_received": "2025-01-02", "external_accession": "REF-1",
+                "new_referring_organization": {"id": org, "name": "Klinik  München"},
+                "new_requesting_physician": {"id": doc, "name": "Dr. Léa Test"}})
+            self.assertEqual(created.status_code, 201, created.text)
+            self.assertEqual(created.json()["requesting_physician_id"], doc)
+            self.assertEqual(created.json()["organization_id"], org)
+            matched = client.get("/api/persistent/organizations", params={"directory": True, "q": "klinik münchen"})
+            self.assertEqual([item["id"] for item in matched.json()], [org])
+            self.assertEqual(client.get("/api/persistent/referrals/physicians", params={"q": "léa"}).json()[0]["id"], doc)
+            retry = client.post(registration, json={"date_received": "2025-01-02", "external_accession": "REF-1",
+                "new_referring_organization": {"id": org, "name": "Klinik  München"},
+                "new_requesting_physician": {"id": doc, "name": "Dr. Léa Test"}})
+            self.assertEqual(retry.json()["detail"]["code"], "accession_already_registered")
+
+            failed = client.post(registration, json={"date_received": "2025-01-02", "external_accession": "REF-1",
+                "new_referring_organization": {"id": str(uuid4()), "name": "Rolled back clinic"}})
+            self.assertEqual(failed.status_code, 409, failed.text)
+            self.assertEqual(client.get("/api/persistent/organizations", params={"directory": True, "q": "Rolled back"}).json(), [])
+            correction_failed = client.put(f"/api/persistent/cases/{created.json()['id']}", json={
+                "date_received": "2025-01-02", "expected_modified_at": created.json()["modified_at"],
+                "new_referring_organization": {"id": str(uuid4()), "name": "Rolled back correction"},
+                "requesting_physician_id": str(uuid4()),
+            })
+            self.assertEqual(correction_failed.status_code, 422, correction_failed.text)
+            self.assertEqual(client.get("/api/persistent/organizations", params={"directory": True, "q": "Rolled back"}).json(), [])
+            reused = client.post(registration, json={"date_received": "2025-01-02",
+                                                   "organization_id": org, "requesting_physician_id": doc})
+            self.assertEqual(reused.status_code, 201, reused.text)
+            entries = client.get("/api/administration/referrals/physicians").json()
+            self.assertEqual(len(entries), 1)
+            item = entries[0]
+            edited = client.put(f"/api/administration/referrals/physicians/{doc}", json={
+                "name": "Corrected directory name", "organization_id": org, "is_active": False,
+                "expected_modified_at": item["modified_at"],
+            })
+            self.assertEqual(edited.status_code, 200, edited.text)
+            self.assertEqual(client.get("/api/persistent/referrals/physicians").json(), [])
+            self.assertEqual(client.get(f"/api/persistent/cases/{created.json()['id']}").json()["requesting_physician"],
+                             "Dr. Léa Test")
+            with owner() as connection:
+                actions = set(connection.scalars(select(tables["audit_events"].c.action)))
+                self.assertTrue({"laboratory.profile_update", "referral.create", "referral.correct",
+                                 "referral.deactivate"} <= actions)
+                connection.execute(text("SET LOCAL ROLE pathodesk_test_app"))
+                self.check_rejected_sql(connection, [
+                    ("42501", "DELETE FROM referring_physicians"),
+                    ("42501", "UPDATE organizations SET id = id"),
+                    ("42501", "UPDATE laboratories SET id = id"),
+                ])
+            barrier = Barrier(2, timeout=15)
+
+            def register_concurrently(name):
+                barrier.wait()
+                return client.post(registration, json={"date_received": "2025-01-02",
+                    "new_referring_organization": {"id": str(uuid4()), "name": name}})
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                concurrent = list(pool.map(register_concurrently, ("Parallel Clinic", "parallel  clinic")))
+            self.assertCountEqual([result.status_code for result in concurrent], [201, 409])
+            distinct = client.post(registration, json={"date_received": "2025-01-02",
+                "new_referring_organization": {"id": str(uuid4()), "name": "Parallel Clinic", "distinct": True},
+                "new_requesting_physician": {"id": str(uuid4()), "name": "Dr. Léa Test"}})
+            self.assertEqual(distinct.status_code, 201, distinct.text)
+            self.assertEqual(len(client.get("/api/persistent/organizations", params={"directory": True, "q": "parallel clinic"}).json()), 2)
+            for role, grants in ROLE_DEFAULTS.items():
+                def role_principal():
+                    return Principal(actor, "Synthetic role", (role,), frozenset(grants))
+
+                with self.subTest(role=role), patch.dict(app.dependency_overrides, {authenticated: role_principal}):
+                    self.assertEqual(client.get(profile).status_code, 200 if "laboratory.read" in grants else 403)
+                    self.assertEqual(client.get("/api/persistent/referrals/physicians").status_code,
+                                     200 if "referral.read" in grants else 403)
+
     def test_migration_round_trip_and_schema_consistency(self):
         connection = self.connection
         version_table = f'"{self.schema}".alembic_version'
@@ -174,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0009_account_credential_state")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0010_laboratory_referrals")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)

@@ -87,3 +87,9 @@ The [administration guide](administration.md) covers the account directory, invi
 The [editor guide](gui.md) describes persistent autosave, conflict recovery and sign-out protection. The [authentication guide](authentication.md) describes workspace locking and same-user recovery. Future work queues, signing, amendments and advanced laboratory administration stay in their planned phases.
 
 The Phase 9 acceptance corrections separate suspension from credential recovery, add confidential printable invitation handoffs, move editing between tabs through save and lease release, and place the Windows launcher children in a dedicated process job. Automated email delivery remains deferred to identity deployment setup.
+
+## Phase 10 · Laboratory administration
+
+- **10.1 · Completed.** The project owner approved the laboratory administration scope and safeguards.
+- **10.2 · Completed.** The [laboratory administration guide](laboratory-administration.md) covers the operating profile, referral directory, permissions and effective preferences. Migration and regression results are recorded in [database verification](database-verification.md#phase-102-laboratory-administration).
+- **10.3 · Pending.** Project-owner manual acceptance and corrections.

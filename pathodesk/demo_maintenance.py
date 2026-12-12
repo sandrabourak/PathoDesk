@@ -17,13 +17,13 @@ from .db_config import (
     DEMO_DATABASE, DEMO_LOCK, DEMO_OWNER, DEMO_ROLE, DEMO_SCHEMA,
     RuntimeDatabaseSettings, create_database_engine, laboratory_timezone,
 )
-from .db_grants import grant_database_access
+from .db_grants import APPLICATION_COLUMN_UPDATES, grant_database_access
 from .db_runtime import DatabaseFailure, DatabaseRuntime
 from .synthetic_dataset import populate, provision_organizations
 from .synthetic_plan import build_plan
 
 REFERENCE_TABLES = (
-    "laboratories", "organizations", "users", "roles", "permissions", "user_roles", "role_permissions",
+    "laboratories", "organizations", "users", "referring_physicians", "roles", "permissions", "user_roles", "role_permissions",
     "templates", "template_versions", "workspace_preferences", "account_activations",
     "disabled_demo_templates", "accession_counters",
 )
@@ -83,7 +83,7 @@ def copy_reference_data(connection, stage):
     connection.exec_driver_sql(f"INSERT INTO {stage}.role_permissions SELECT * FROM {DEMO_SCHEMA}.role_permissions")
     for table in ("roles", "permissions", "laboratories"):
         columns = {"roles": ("description", "is_active", "modified_at"), "permissions": ("description",),
-                   "laboratories": ("name",)}[table]
+                   "laboratories": APPLICATION_COLUMN_UPDATES["laboratories"]}[table]
         edits = ", ".join(f"{field}=saved.{field}" for field in columns)
         connection.exec_driver_sql(f"UPDATE {stage}.{table} fresh SET {edits} FROM {DEMO_SCHEMA}.{table} saved "
                                    "WHERE fresh.id = saved.id")
