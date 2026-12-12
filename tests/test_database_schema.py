@@ -466,8 +466,10 @@ class PostgreSQLSchemaTests(TestCase):
                     ("REVOKE INSERT ON audit_events FROM", "GRANT INSERT ON audit_events TO"),
                     ("REVOKE UPDATE (valid_until) ON browser_auth_state FROM",
                      "GRANT UPDATE (valid_until) ON browser_auth_state TO"),
-                    ("GRANT UPDATE (ciphertext) ON browser_auth_state TO",
-                     "REVOKE UPDATE (ciphertext) ON browser_auth_state FROM"),
+                    ("REVOKE UPDATE (ciphertext) ON browser_auth_state FROM",
+                     "GRANT UPDATE (ciphertext) ON browser_auth_state TO"),
+                    ("GRANT UPDATE (scope) ON browser_auth_state TO",
+                     "REVOKE UPDATE (scope) ON browser_auth_state FROM"),
                     ("REVOKE DELETE ON editing_locks FROM", "GRANT DELETE ON editing_locks TO"),
                     ("REVOKE UPDATE (issued_by) ON report_version_authorizations FROM",
                      "GRANT UPDATE (issued_by) ON report_version_authorizations TO"),
@@ -1022,6 +1024,54 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertIsNot(restarted.repository(actor), original)
             finally:
                 restarted.close()
+
+    def test_access_token_rotation_serializes_workers_without_moving_session_deadlines(self):
+        from secrets import token_urlsafe
+        from time import time
+        from pathodesk.authentication import Authentication, Settings
+
+        with self.persistent_environment() as (owner, actor), TestClient(app):
+            first = app.state.authentication
+            other_runtime = DatabaseRuntime(app.state.database.settings)
+            self.addCleanup(other_runtime.close)
+            second = Authentication(Settings.from_environment(), other_runtime)
+            key = token_urlsafe(32)
+            original = {"user_id": str(actor), "access_token": "old-access", "refresh_token": "old-refresh",
+                        "access_expires_at": time() - 1, "csrf": "synthetic-csrf", "auth_time": 100}
+            first.store.put("session", key, original, time() + 1800)
+            before = first.store.confirm(key, activity=False)
+            with (
+                patch.object(Authentication, "metadata", return_value={"token_endpoint": "http://127.0.0.1/token"}),
+                patch("pathodesk.authentication.OAuth2Client.refresh_token") as rotate,
+            ):
+                for generation in range(2):
+                    rotate.reset_mock()
+                    rotate.return_value = {"access_token": f"access-{generation}",
+                                           "refresh_token": f"refresh-{generation}", "expires_in": 60}
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        requests = [pool.submit(worker.renew, key, original) for worker in (first, second)]
+                        answers = [request.result() for request in requests]
+                    rotate.assert_called_once_with("http://127.0.0.1/token", refresh_token=original["refresh_token"])
+                    self.assertEqual(answers[0], answers[1])
+                    self.assertEqual(answers[1]["auth_time"], 100)
+                    self.assertEqual(answers[1]["refresh_token"], f"refresh-{generation}")
+                    self.assertEqual(second.store.confirm(key, activity=False), before)
+                    original = first.store.change_session(key, lambda value: {**value, "access_expires_at": time() - 1})
+            with owner() as connection:
+                table = Base.metadata.tables["browser_auth_state"]
+                self.assertNotIn(b"refresh-1", connection.scalar(select(table.c.ciphertext)))
+                connection.execute(update(table).values(valid_until=func.now() - text("interval '1 second'")))
+            self.assertIsNone(second.renew(key, original))
+            self.assertIsNone(first.store.confirm(key, activity=True))
+            key = token_urlsafe(32)
+            first.store.put("session", key, original, time() + 30)
+            cap = first.store.confirm(key, activity=True)
+            self.assertEqual(cap.valid_until, cap.expires_at)
+            self.assertEqual(second.store.confirm(key, activity=True), cap)
+            with owner() as connection:
+                past = func.now() - text("interval '1 second'")
+                connection.execute(update(table).values(expires_at=past, valid_until=past))
+            self.assertIsNone(second.store.confirm(key, activity=True))
 
     def test_verified_identity_owns_persistent_editing_lease(self):
         from time import time

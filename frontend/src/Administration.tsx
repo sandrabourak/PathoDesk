@@ -73,7 +73,6 @@ export function Administration({ allowed, development, manage, administratorRole
         <h2 id="accounts-heading">User accounts</h2>
         {manage && <div className="workspace-actions">
           <button type="button" className="button primary" onClick={() => setDialog({ kind: "invite" })}>Invite user</button>
-          <a className="button secondary" href="/api/auth/login?return_to=%2Fadministration">Verify identity again</a>
         </div>}
         <form className="form-stack" onSubmit={event => {
           event.preventDefault();

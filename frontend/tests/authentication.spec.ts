@@ -63,3 +63,41 @@ test("a failed sign-in retains a clear retry action", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("Sign-in could not be completed");
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
 });
+
+test("typing renews inactivity without losing the same-user working copy", async ({ page }) => {
+  let activity = 0;
+  let status = 200;
+  const account = () => ({
+    id: "synthetic-user", name: "Synthetic User", roles: ["Pathologist"], csrf: "fixture",
+    server_time: Date.now(), expires_at: Date.now() + 3_600_000,
+    idle_expires_at: Date.now() + (activity ? 900_000 : 60_000),
+  });
+  await page.route("**/api/auth/session", route =>
+    route.fulfill({ status, json: status === 200 ? account() : { detail: "Session unavailable" } }));
+  await page.route("**/api/auth/activity", route => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-pathodesk-csrf"]).toBe("fixture");
+    activity++;
+    return route.fulfill({ json: account() });
+  });
+  await page.goto("/?storage=temporary");
+  await expect(page.getByText("The workspace will lock soon due to inactivity.")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  expect(activity).toBe(0);
+  await page.getByRole("button", { name: "Open synthetic example" }).click();
+  const comments = page.getByLabel("Comments", { exact: true });
+  await comments.fill("Synthetic unsaved content");
+  await expect.poll(() => activity).toBeGreaterThan(0);
+  await expect(page.getByRole("button", { name: "Stay signed in" })).toHaveCount(0);
+
+  status = 503;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("button", { name: "Retry connection" })).toBeVisible();
+  await expect(comments).toBeHidden();
+  status = 401;
+  await page.getByRole("button", { name: "Retry connection" }).click();
+  await expect(page.getByText("Sign in as the same user to resume your working copy.")).toBeVisible();
+  status = 200;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(comments).toHaveValue("Synthetic unsaved content");
+});

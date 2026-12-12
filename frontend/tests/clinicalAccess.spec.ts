@@ -31,6 +31,7 @@ test("the account directory is reachable without clinical access and denies an u
 
 test("an administrator can prepare a local invitation and the recipient can activate it", async ({ page }) => {
   const activationCode = "a".repeat(43);
+  let verified = false;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
     permissions: ["account.directory", "account.manage"],
@@ -42,6 +43,7 @@ test("an administrator can prepare a local invitation and the recipient can acti
       first_name: "Synthetic", last_name: "Invite", roles: ["Pathologist"],
     });
     expect(route.request().headers()["x-pathodesk-csrf"]).toBe("fixture");
+    if (!verified) return route.fulfill({ status: 403, json: { detail: { code: "fresh_authentication_required" } } });
     return route.fulfill({ json: {
       activation_code: activationCode, username: "synthetic-invite", expires_at: "2030-01-01T12:00:00Z",
     } });
@@ -54,6 +56,12 @@ test("an administrator can prepare a local invitation and the recipient can acti
   await invite.getByLabel("Last name").fill("Invite");
   await invite.getByLabel("Email").fill("invite@example.invalid");
   await invite.getByLabel("Pathologist").check();
+  await invite.getByRole("button", { name: "Create invitation" }).click();
+  await expect(invite.getByRole("link", { name: "Verify identity to continue" }))
+    .toHaveAttribute("href", "/api/auth/login?step_up=true");
+  await expect(invite.getByLabel("First name")).toHaveValue("Synthetic");
+  await expect(invite.getByLabel("Pathologist")).toBeChecked();
+  verified = true;
   await invite.getByRole("button", { name: "Create invitation" }).click();
   await expect(invite.getByLabel("Activation code")).toHaveValue(activationCode);
   await invite.getByRole("button", { name: "Done" }).click();

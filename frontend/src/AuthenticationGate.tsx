@@ -9,7 +9,9 @@ import { Logo } from "./Logo";
 import { DecisionDialog, ErrorText } from "./ui";
 
 type Account = { id: string; name: string; roles: string[]; csrf: string; permissions?: string[]; security_url?: string;
-  workspace_preferences?: boolean };
+  workspace_preferences?: boolean; idle_expires_at?: number; expires_at?: number; server_time?: number; idle_timeout?: number };
+const activityInterval = 30_000;
+const warningInterval = 120_000;
 
 export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account>();
@@ -20,18 +22,41 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const retrySession = useRef<() => void>(() => {});
+  const recordActivity = useRef<() => void>(() => {});
+  const [warning, setWarning] = useState<"idle" | "absolute">();
 
   useEffect(() => {
     let active = true;
-    async function check() {
-      request.current?.abort();
+    let identity: Account | undefined;
+    let lastActivity = -Infinity;
+    let pendingActivity = false;
+    async function check(engaged = false) {
+      if (request.current) {
+        pendingActivity ||= engaged;
+        return;
+      }
       const current = new AbortController();
       request.current = current;
       try {
-        const response = await fetch("/api/auth/session", { signal: current.signal, cache: "no-store" });
+        const activity = engaged && identity?.idle_expires_at !== undefined;
+        const response = await fetch(activity ? "/api/auth/activity" : "/api/auth/session", {
+          signal: current.signal, cache: "no-store",
+          ...(activity && identity ? {
+            method: "POST",
+            headers: { "X-PathoDesk-User": identity.id, "X-PathoDesk-CSRF": identity.csrf },
+          } : {}),
+        });
         if (!response.ok) {
+          if (activity && [401, 403].includes(response.status)) {
+            // Another tab may have replaced the cookie or CSRF value.
+            request.current = null;
+            await check();
+            return;
+          }
           if (response.status !== 401) throw new Error("Identity verification is unavailable.");
           if (active && !current.signal.aborted) {
+            identity = undefined;
+            pendingActivity = false;
             setBrowserIdentity();
             setLocked(true);
             setUnavailable(false);
@@ -42,23 +67,55 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
         const next: Account = await response.json();
         if (!next.id || !next.csrf) throw new Error("Identity verification is unavailable.");
         if (active && !current.signal.aborted) {
+          if (next.id !== identity?.id) {
+            lastActivity = -Infinity;
+            pendingActivity = false;
+          }
+          identity = next;
           setBrowserIdentity(next);
           setAccount(next);
           setLocked(false);
           setUnavailable(false);
           setError("");
+          const now = next.server_time ?? Date.now();
+          const idleWarning = Math.min(warningInterval, (next.idle_timeout ?? 900) * 200);
+          setWarning(next.expires_at !== undefined && next.expires_at - now <= warningInterval ? "absolute" :
+            next.idle_expires_at !== undefined && next.idle_expires_at - now <= idleWarning ? "idle" : undefined);
         }
       } catch {
         if (active && !current.signal.aborted) {
           setBrowserIdentity();
+          identity = undefined;
+          pendingActivity = false;
           setLocked(true);
           setUnavailable(true);
         }
       } finally {
+        if (request.current === current) {
+          request.current = null;
+          if (active && pendingActivity && identity) {
+            pendingActivity = false;
+            void check(true);
+          }
+        }
         if (active && !current.signal.aborted) setChecked(true);
       }
     }
+    function poll() { void check(); }
+    function signalActivity(force = false) {
+      if (!identity?.idle_expires_at || document.visibilityState !== "visible") return;
+      const interval = Math.min(activityInterval, Math.max(1000,
+        (identity.idle_expires_at - (identity.server_time ?? Date.now())) / 4));
+      if (!force && performance.now() - lastActivity < interval) return;
+      lastActivity = performance.now();
+      void check(true);
+    }
+    function userActivity(event: Event) { if (event.isTrusted) signalActivity(); }
     function lock() {
+      request.current?.abort();
+      request.current = null;
+      identity = undefined;
+      pendingActivity = false;
       setBrowserIdentity();
       setLocked(true);
       void check();
@@ -68,15 +125,19 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
       setUnavailable(false);
       void check();
     };
+    recordActivity.current = () => signalActivity(true);
     void check();
-    const timer = window.setInterval(check, 5000);
-    window.addEventListener("focus", check);
+    const timer = window.setInterval(poll, 5000);
+    const signals = ["pointerdown", "keydown", "input", "wheel", "touchmove"];
+    for (const signal of signals) window.addEventListener(signal, userActivity, { passive: true, capture: true });
+    window.addEventListener("focus", poll);
     window.addEventListener("pathodesk:session-required", lock);
     return () => {
       active = false;
       request.current?.abort();
       window.clearInterval(timer);
-      window.removeEventListener("focus", check);
+      for (const signal of signals) window.removeEventListener(signal, userActivity, true);
+      window.removeEventListener("focus", poll);
       window.removeEventListener("pathodesk:session-required", lock);
       setBrowserIdentity();
     };
@@ -117,6 +178,11 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
         </div>
       </details>
         <ErrorText message={error} />
+        {warning && <div className="account-session-warning">
+          <span role="status">{warning === "absolute" ? "Your session is ending soon. Save your work." :
+            "The workspace will lock soon due to inactivity."}</span>
+          {warning === "idle" && <button className="button secondary compact" onClick={recordActivity.current}>Stay signed in</button>}
+        </div>}
       </div>}
       <AccessContext.Provider value={{ ...account, locked }}>
         {location.pathname === "/administration/development"
@@ -135,7 +201,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
       <div className="auth-column">
         <header className="auth-brand"><Logo /><p>Pathology reporting workspace</p></header>
         <section className="auth-card" aria-labelledby="auth-heading">
-          <h1 id="auth-heading">{account ? "Workspace locked" : unavailable
+          <h1 id="auth-heading">{account ? unavailable ? "Connection unavailable" : "Workspace locked" : unavailable
             ? "Sign-in service unavailable" : "Welcome to PathoDesk"}</h1>
           {!checked ? <p role="status">Checking your session…</p> : unavailable ? <>
             <ErrorText message="PathoDesk could not check your session. Try again when the sign-in service is ready." />

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, post, put } from "./api";
 import { ErrorText, Field, Modal } from "./ui";
 import { Logo } from "./Logo";
+import { SensitiveActionError } from "./FreshAuthentication";
 
 export type Account = {
   id: string;
@@ -20,7 +21,7 @@ export function AccountForm({ account, administratorRoles, done, close }: {
   account?: Account; administratorRoles: boolean; done: () => void; close: () => void;
 }) {
   const invitation = useRef(crypto.randomUUID());
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Invitation>();
   const [organizations, setOrganizations] = useState<{ id: string; name: string }[]>([]);
@@ -52,7 +53,7 @@ export function AccountForm({ account, administratorRoles, done, close }: {
         setResult(await post<Invitation>("/administration/invitations", { ...command, invitation_id: invitation.current }));
       }
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(cause);
     } finally { setPending(false); }
   }
   return <Modal title={account ? "Edit user account" : "Invite user"} close={() => {
@@ -74,7 +75,7 @@ export function AccountForm({ account, administratorRoles, done, close }: {
         <fieldset><legend>Roles</legend>{roles.map(role => <label key={role} className="check-row">
           <input type="checkbox" name="roles" value={role} defaultChecked={account?.roles.includes(role)} /> {role}
         </label>)}</fieldset>
-        <ErrorText message={error} />
+        <SensitiveActionError cause={error} />
       </div>
       <footer className="modal-footer">
         <button type="button" className="button secondary" onClick={close} disabled={pending}>Cancel</button>
@@ -100,7 +101,7 @@ export function AccountAction({ account, recovery, done, close }: {
   account: Account; recovery: boolean; done: () => void; close: () => void;
 }) {
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>();
   const [result, setResult] = useState<Invitation>();
   const title = recovery ? "Recover account" : account.active ? "Deactivate account" : "Reactivate account";
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -117,7 +118,7 @@ export function AccountAction({ account, recovery, done, close }: {
         await post(path + "/status/" + !account.active, command);
         done();
       }
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) { setError(cause); }
     finally { setPending(false); }
   }
   return <Modal title={title} subtitle={account.first_name + " " + account.last_name}
@@ -127,7 +128,7 @@ export function AccountAction({ account, recovery, done, close }: {
         <Field label="Reason"><input name="reason" required maxLength={500} /></Field>
         <label><input name="verified" type="checkbox" required /> I verified the person's identity.</label>
         {recovery && <label><input name="reset_mfa" type="checkbox" /> Require new MFA enrollment</label>}
-        <ErrorText message={error} />
+        <SensitiveActionError cause={error} />
       </div>
       <footer className="modal-footer">
         <button type="button" className="button secondary" onClick={close} disabled={pending}>Cancel</button>

@@ -529,6 +529,7 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   gap: var(--space-2); padding: var(--space-1) var(--space-card); background: var(--tint); color: var(--navy); }
 .account-bar details { position: relative; }
 .account-bar summary { cursor: pointer; }
+.account-session-warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .account-menu {
   position: absolute;
   z-index: 4;

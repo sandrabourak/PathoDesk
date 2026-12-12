@@ -34,7 +34,7 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
     if (typeof data?.detail?.code === "string") {
       const messages: Record<string, string> = {
         permission_denied: "You do not have permission for this action.",
-        fresh_authentication_required: "Verify your identity again from Administration, then retry.",
+        fresh_authentication_required: "This action requires fresh identity verification. Your entries are kept here.",
         identity_administration_unavailable: "The dedicated Keycloak administration client is not configured.",
         identity_provider_failed: "Keycloak could not complete the request. Review the provider settings before retrying.",
         provider_account_not_managed: "A realm administrator must approve this existing identity for PathoDesk account management.",

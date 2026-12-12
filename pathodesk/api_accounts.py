@@ -100,16 +100,21 @@ def lock_accounts(session):
     session.execute(select(func.pg_advisory_xact_lock(ACCOUNT_LOCK)))
 
 
-def administrative_context(request, session, principal):
+def require_fresh_authentication(request):
     auth_time = getattr(request.state, "auth_time", None)
     if type(auth_time) not in (int, float) or not 0 <= time() - auth_time <= 300:
         raise ClinicalError(403, "fresh_authentication_required")
+
+
+def administrative_context(request, session, principal, *, fresh=True):
     lock_accounts(session)
     permissions = live_permissions(session, principal.id)
     actor = session.get(db.User, principal.id)
     generation = actor.session_generation
     if MANAGE not in permissions or generation != principal.session_generation:
         raise ClinicalError(403, "permission_denied")
+    if fresh:
+        require_fresh_authentication(request)
     request.state.verified_administrator = principal.id
     return permissions
 
@@ -219,11 +224,13 @@ def invite(command: Invitation, request: Request, session: Database, principal: 
 def edit(user_id: UUID, command: AccountEdit, request: Request, session: Database,
          principal: Principal = Depends(authenticated)):
     with session.begin():
-        permissions = administrative_context(request, session, principal)
+        permissions = administrative_context(request, session, principal, fresh=False)
         user, previous_roles = target_account(session, principal, permissions, user_id)
         if user.modified_at != command.expected_modified_at:
             raise ClinicalError(409, "account_changed")
         role_ids = validate_details(session, command, permissions, user_id)
+        if previous_roles != set(command.roles) or user.email != command.email:
+            require_fresh_authentication(request)
         if ADMIN_ROLE not in command.roles:
             preserve_administrator(session, user, previous_roles)
         provider_for(request, user).update(user.oidc_subject, **profile(command))

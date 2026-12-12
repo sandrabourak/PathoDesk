@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .auth_store import AuthStore
 from .api_database import get_database_runtime
 from .db_models import Role, User, UserRole
+from .db_config import _bounded_integer
 from .db_runtime import DatabaseFailure
 from .permissions import OPERATING_LAB, ROLE_DEFAULTS, effective_permissions
 
@@ -53,6 +54,8 @@ class Settings:
     client_id: str
     secret: str = field(repr=False)
     session_key: bytes = field(repr=False)
+    max_seconds: int = 12 * 3600
+    idle_seconds: int = 15 * 60
 
     @classmethod
     def from_environment(cls):
@@ -60,7 +63,11 @@ class Settings:
         encryption_key = b64decode(os.environ.get("PATHODESK_SESSION_KEY", ""), altchars=b"-_", validate=True)
         if len(encryption_key) != 32:
             raise ValueError("A 32-byte authentication encryption key is required")
-        settings = cls(*(os.environ.get("PATHODESK_" + key, "").strip() for key in keys), encryption_key)
+        settings = cls(
+            *(os.environ.get("PATHODESK_" + key, "").strip() for key in keys), encryption_key,
+            max_seconds=3600 * _bounded_integer("PATHODESK_SESSION_MAX_HOURS", 12, 1, 24),
+            idle_seconds=60 * _bounded_integer("PATHODESK_SESSION_IDLE_MINUTES", 15, 1, 60),
+        )
         for value in (settings.issuer, settings.origin):
             url = urlsplit(value)
             if (not url.hostname or url.username or url.password or url.query or url.fragment or "\\" in value
@@ -90,7 +97,8 @@ class Principal:
 class Authentication:
     def __init__(self, settings: Settings, runtime):
         self.settings = settings
-        self.store = AuthStore(runtime, settings.session_key, settings.issuer, settings.client_id, settings.origin)
+        self.store = AuthStore(runtime, settings.session_key, settings.issuer, settings.client_id, settings.origin,
+                               idle_seconds=settings.idle_seconds)
 
     def metadata(self):
         response = httpx2.get(self.settings.issuer + "/.well-known/openid-configuration", timeout=5, trust_env=False)
@@ -136,6 +144,42 @@ class Authentication:
             claims = response.json()
         return claims.get("active") is True and claims.get("sub") == subject
 
+    @staticmethod
+    def token_fields(tokens, issued_at, previous_refresh=None):
+        access = tokens.get("access_token")
+        refresh = tokens.get("refresh_token", previous_refresh)
+        lifetime = int(tokens["expires_in"])
+        if (not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh
+                or not 1 <= lifetime <= 86400):
+            raise ValueError("Invalid provider token response")
+        return {"access_token": access, "refresh_token": refresh, "access_expires_at": issued_at + lifetime}
+
+    def renew(self, key, session):
+        def due(value):
+            return value.get("access_expires_at", float("inf")) <= time()
+
+        if not due(session):
+            return session
+
+        def rotate(current):
+            if not due(current):
+                return current
+            refresh = current.get("refresh_token")
+            if not refresh:
+                return None
+            endpoint = self.metadata()["token_endpoint"]
+            issued_at = time()
+            try:
+                with self.client() as client:
+                    tokens = client.refresh_token(endpoint, refresh_token=refresh)
+            except OAuthError as error:
+                if error.error == "invalid_grant":
+                    return None
+                raise
+            return {**current, **self.token_fields(tokens, issued_at, refresh)}
+
+        return self.store.change_session(key, rotate)
+
 
 def configured(request: Request) -> Authentication:
     auth = getattr(request.app.state, "authentication", None)
@@ -176,19 +220,25 @@ def authenticated(request: Request, auth: Authentication = Depends(configured)) 
     session = browser_session(request, auth)
     key = request.cookies.get(COOKIE, "")
     try:
-        active = auth.active(session["access_token"], session["subject"])
+        session = auth.renew(key, session)
+        active = session is not None and auth.active(session["access_token"], session["subject"])
+        if session is not None and not active and session.get("access_expires_at", float("inf")) <= time():
+            # The access token may have expired while introspection was in flight.
+            session = auth.renew(key, session)
+            active = session is not None and auth.active(session["access_token"], session["subject"])
         principal = provisioned(request, auth.settings.issuer, session["subject"]) if active else None
-    except (httpx2.HTTPError, OAuthError, ValueError, SQLAlchemyError, DatabaseFailure):
+    except (httpx2.HTTPError, OAuthError, ValueError, TypeError, KeyError, SQLAlchemyError, DatabaseFailure):
         raise HTTPException(503, "Identity verification is temporarily unavailable.") from None
     if (not principal or str(principal.id) != session["user_id"]
             or principal.session_generation != session.get("generation", 0)):
         auth.store.revoke(key)
         log.info("Authentication session invalidated")
         raise HTTPException(401, "Sign in to PathoDesk.")
-    lease_heartbeat = request.method == "PUT" and request.url.path.endswith("/lease")
-    activity = request.url.path != "/api/auth/session" and not lease_heartbeat
-    if not auth.store.confirm(key, activity=activity):
+    activity = request.method == "POST" and request.url.path == "/api/auth/activity"
+    deadlines = auth.store.confirm(key, activity=activity)
+    if not deadlines:
         raise HTTPException(401, "Sign in to PathoDesk.")
+    request.state.session_deadlines = deadlines
     request.state.csrf = session["csrf"]
     request.state.auth_time = session.get("auth_time")
     return principal
@@ -203,19 +253,25 @@ def redirect(url: str):
 
 
 @router.get("/login")
-def login(request: Request, return_to: str = "/", auth: Authentication = Depends(configured)):
+def login(request: Request, return_to: str = "/", step_up: bool = False, auth: Authentication = Depends(configured)):
     state, nonce, verifier, key = (token_urlsafe(32) for _ in range(4))
+    opened = time()
+    existing_cookie = request.cookies.get(COOKIE, "") if step_up else ""
+    existing = browser_session(request, auth) if step_up else None
     try:
         meta = auth.metadata()
         with auth.client() as client:
             url, _ = client.create_authorization_url(
                 meta["authorization_endpoint"], state=state, nonce=nonce, code_verifier=verifier, prompt="login",
+                **({"max_age": 0} if step_up else {}),
                 claims=json.dumps({"id_token": {"acr": {"essential": True, "values": [ACR]}}}),
             )
     except (httpx2.HTTPError, OAuthError, ValueError):
         raise HTTPException(503, "Login provider unavailable.") from None
-    auth.store.put("login", key, {"state": state, "nonce": nonce, "verifier": verifier,
-                                  "destination": local_destination(return_to)}, time() + 300,
+    pending = {"state": state, "nonce": nonce, "verifier": verifier, "destination": local_destination(return_to)}
+    if existing is not None:
+        pending["step_up"] = {"user_id": existing["user_id"], "cookie": existing_cookie, "opened": opened}
+    auth.store.put("login", key, pending, opened + 300,
                    replace=request.cookies.get(FLOW, ""))
     response = redirect(url)
     cookie(response, FLOW, key, 300)
@@ -225,10 +281,12 @@ def login(request: Request, return_to: str = "/", auth: Authentication = Depends
 @router.get("/callback")
 def callback(request: Request, state: str = "", code: str = "", auth: Authentication = Depends(configured)):
     pending = auth.store.read("login", request.cookies.get(FLOW, ""), consume=True)
+    step_up = pending.get("step_up") if pending else None
     try:
         if not pending or not compare_digest(pending["state"].encode(), state.encode()) or not code:
             raise ValueError("Invalid callback")
         metadata = auth.metadata()
+        issued_at = time()
         with auth.client() as client:
             tokens = client.fetch_token(metadata["token_endpoint"], grant_type="authorization_code",
                                         code=code, code_verifier=pending["verifier"])
@@ -236,30 +294,52 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
         keys.raise_for_status()
         claims = auth.verify_token(tokens["id_token"], keys.json(), pending["nonce"])
         principal = provisioned(request, auth.settings.issuer, claims["sub"])
-        expires = min(time() + 3600, float(claims["exp"]), time() + int(tokens["expires_in"]))
-        if not principal or expires <= time() or not tokens["access_token"]:
+        if not principal:
             raise ValueError("Account is not provisioned")
-        key = token_urlsafe(32)
-        auth.store.put("session", key, {"user_id": str(principal.id), "subject": claims["sub"],
-                                       "access_token": tokens["access_token"], "csrf": token_urlsafe(32),
-                                       "generation": principal.session_generation, "auth_time": claims.get("auth_time")},
-                       expires,
-                       replace=request.cookies.get(COOKIE, ""))
-        response = redirect(auth.settings.origin + pending["destination"])
-        cookie(response, COOKIE, key, max(0, int(expires - time())))
+        fields = auth.token_fields(tokens, issued_at)
+        auth_time = claims.get("auth_time")
+        if step_up:
+            existing_cookie = request.cookies.get(COOKIE, "")
+            if (not compare_digest(existing_cookie, step_up["cookie"]) or str(principal.id) != step_up["user_id"]
+                    or type(auth_time) not in (int, float) or not step_up["opened"] - 5 <= auth_time <= time() + 5):
+                raise ValueError("Fresh authentication could not be verified")
+
+            def reauthenticate(current):
+                if (current["user_id"] != str(principal.id) or current["subject"] != claims["sub"]
+                        or current.get("generation", 0) != principal.session_generation):
+                    raise ValueError("Session changed during fresh authentication")
+                return {**current, **fields, "auth_time": auth_time}
+
+            if auth.store.change_session(existing_cookie, reauthenticate) is None:
+                raise ValueError("Session expired during fresh authentication")
+            response = redirect(auth.settings.origin + "/authentication-verified")
+        else:
+            expires = issued_at + auth.settings.max_seconds
+            key = token_urlsafe(32)
+            auth.store.put("session", key, {"user_id": str(principal.id), "subject": claims["sub"], **fields,
+                                           "csrf": token_urlsafe(32), "generation": principal.session_generation,
+                                           "auth_time": auth_time}, expires, replace=request.cookies.get(COOKIE, ""))
+            response = redirect(auth.settings.origin + pending["destination"])
+            cookie(response, COOKIE, key, max(0, int(expires - time())))
         log.info("Authentication login accepted")
     except (httpx2.HTTPError, OAuthError, JoseError, ValueError, KeyError, TypeError, SQLAlchemyError, DatabaseFailure):
         log.warning("Authentication login rejected")
-        response = redirect(auth.settings.origin + "/?authentication=failed")
+        failure = "/authentication-verified?authentication=failed" if step_up else "/?authentication=failed"
+        response = redirect(auth.settings.origin + failure)
     cookie(response, FLOW, "", 0)
     return response
 
 
 @router.get("/session")
+@router.post("/activity")
 def current_session(request: Request, principal: Principal = Depends(authenticated)):
     auth = getattr(request.app.state, "authentication", None)
     security_url = auth.settings.issuer + "/account/" if auth else None
-    return JSONResponse({"id": str(principal.id), "name": principal.name, "roles": principal.roles,
+    deadlines = getattr(request.state, "session_deadlines", None)
+    timing = {"idle_expires_at": int(deadlines[0].timestamp() * 1000),
+              "expires_at": int(deadlines[1].timestamp() * 1000),
+              "server_time": int(time() * 1000), "idle_timeout": auth.settings.idle_seconds} if deadlines else {}
+    return JSONResponse({"id": str(principal.id), "name": principal.name, "roles": principal.roles, **timing,
                          "csrf": request.state.csrf, "permissions": sorted(principal.permissions),
                          "security_url": security_url, "workspace_preferences": auth is not None},
                         headers={"Cache-Control": "no-store"})

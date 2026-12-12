@@ -27,7 +27,7 @@ APPLICATION_TABLE_GRANTS = {
     "DELETE": (*_DELETE, AUTH_TABLE, "recent_reports", "user_roles", "account_activations", "disabled_demo_templates"),
 }
 APPLICATION_COLUMN_UPDATES = {
-    AUTH_TABLE: ("valid_until",),
+    AUTH_TABLE: ("valid_until", "ciphertext"),
     "workspace_preferences": ("reading_size",),
     "recent_reports": ("opened_at",),
     "users": ("email", "first_name", "last_name", "professional_title", "organization_id", "is_active",

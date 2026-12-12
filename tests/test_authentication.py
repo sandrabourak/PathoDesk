@@ -1,5 +1,6 @@
 import hashlib
 from base64 import urlsafe_b64encode
+from datetime import datetime, timedelta, timezone
 from time import time
 import unittest
 from unittest.mock import Mock, patch
@@ -7,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from fastapi.testclient import TestClient
+from authlib.integrations.base_client.errors import OAuthError
 from joserfc import jwt
 from joserfc.jwk import RSAKey
 
@@ -39,8 +41,21 @@ class AuthenticationTests(unittest.TestCase):
             entry = (kind, key)
             return self.entries.pop(entry, None) if consume else self.entries.get(entry)
 
+        def change_session(key, change):
+            entry = ("session", key)
+            if entry not in self.entries:
+                return None
+            revised = change(self.entries[entry])
+            if revised is None:
+                self.entries.pop(entry)
+            else:
+                self.entries[entry] = revised
+            return revised
+
+        self.deadline = datetime.now(timezone.utc) + timedelta(minutes=15)
         self.auth.store = Mock(put=Mock(side_effect=put), read=Mock(side_effect=read),
-            confirm=Mock(side_effect=lambda key, **_: ("session", key) in self.entries),
+            confirm=Mock(side_effect=lambda key, **_: (self.deadline, self.deadline) if ("session", key) in self.entries else None),
+            change_session=Mock(side_effect=change_session),
             revoke=Mock(side_effect=lambda key: self.entries.pop(("session", key), None)))
         self.principal = Principal(UUID(int=1), "Synthetic User", ("Pathologist",))
         self.issuer = self.auth.settings.issuer
@@ -50,24 +65,29 @@ class AuthenticationTests(unittest.TestCase):
         metadata.start()
         self.addCleanup(metadata.stop)
 
-    def login(self, *, change=None, principal=True, state=None, token_error=False):
-        response = self.client.get("/api/auth/login", params={"return_to": "//elsewhere"}, follow_redirects=False)
+    def login(self, *, change=None, principal=True, state=None, token_error=False, step_up=False):
+        response = self.client.get("/api/auth/login", params={"return_to": "//elsewhere", "step_up": step_up},
+                                   follow_redirects=False)
         query = parse_qs(urlsplit(response.headers["location"]).query)
         self.assertEqual(query["code_challenge_method"], ["S256"])
         self.assertEqual(query["prompt"], ["login"])
+        if step_up:
+            self.assertEqual(query["max_age"], ["0"])
         self.assertIn("HttpOnly", response.headers["set-cookie"])
         pending = next(value for (kind, _), value in self.entries.items() if kind == 'login')
         challenge = urlsafe_b64encode(hashlib.sha256(pending["verifier"].encode()).digest()).decode().rstrip("=")
         self.assertEqual(query["code_challenge"], [challenge])
         claims = {"iss": self.issuer, "aud": [self.auth.settings.client_id], "sub": "synthetic-oidc-subject",
-                  "iat": int(time()), "exp": int(time()) + 600, "nonce": query["nonce"][0], "acr": "2"}
+                  "iat": int(time()), "exp": int(time()) + 600, "nonce": query["nonce"][0], "acr": "2",
+                  "auth_time": int(time())}
         claims.update(change or {})
         encoded = jwt.encode({"alg": "RS256", "kid": "oidc-test"}, claims, self.key)
         either = self.principal if principal else None
         with patch("pathodesk.authentication.httpx2.get") as get, patch(
             "pathodesk.authentication.provisioned", return_value=either
         ), patch("pathodesk.authentication.OAuth2Client.fetch_token", return_value={
-            "id_token": "invalid" if token_error else encoded, "access_token": "synthetic", "expires_in": 600
+            "id_token": "invalid" if token_error else encoded, "access_token": "synthetic", "expires_in": 600,
+            "refresh_token": "synthetic-initial-refresh",
         }) as exchange:
             get.return_value.json.return_value = {"keys": [self.key.as_dict(private=False)]}
             response = self.client.get("/api/auth/callback", params={"code": "single-use",
@@ -119,8 +139,63 @@ class AuthenticationTests(unittest.TestCase):
         ):
             self.assertEqual(self.client.get("/api/auth/session").status_code, 200)
             self.assertFalse(self.auth.store.confirm.call_args.kwargs["activity"])
+            self.assertEqual(self.client.get("/api/specimen-names").status_code, 403)
+            self.assertFalse(self.auth.store.confirm.call_args.kwargs["activity"])
+            self.assertEqual(self.client.post("/api/auth/activity").status_code, 403)
+            current = self.entries["session", self.client.cookies[COOKIE]]
+            headers = {"origin": self.auth.settings.origin, "x-pathodesk-csrf": current["csrf"]}
+            self.assertEqual(self.client.post("/api/auth/activity", headers=headers).status_code, 200)
+            self.assertTrue(self.auth.store.confirm.call_args.kwargs["activity"])
         with patch.object(self.auth, "active", return_value=True), patch(
             "pathodesk.authentication.provisioned", return_value=None
         ):
             self.assertEqual(self.client.get("/api/specimen-names").status_code, 401)
             self.assertFalse(self.entries)
+
+    def test_expired_access_token_rotates_without_fresh_mfa_or_new_cookie(self):
+        self.login()
+        key = self.client.cookies[COOKIE]
+        payload = self.entries["session", key]
+        self.assertAlmostEqual(self.auth.store.put.call_args.args[3] - time(), 12 * 3600, delta=5)
+        payload["auth_time"] = 100
+        payload["access_expires_at"] = time() - 1
+        with patch("pathodesk.authentication.OAuth2Client.refresh_token", return_value={
+            "access_token": "next-access", "refresh_token": "next-refresh", "expires_in": 90,
+        }) as refresh, patch.object(self.auth, "active", return_value=True) as inspect, patch(
+            "pathodesk.authentication.provisioned", return_value=self.principal,
+        ):
+            response = self.client.get("/api/auth/session")
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("next-refresh", response.text)
+            self.assertNotIn("next-access", response.text)
+            self.assertEqual(self.client.cookies[COOKIE], key)
+            self.assertTrue(self.client.get("/api/auth/session").is_success)
+            refresh.assert_called_once_with(self.endpoints["token_endpoint"], refresh_token="synthetic-initial-refresh")
+            inspect.assert_called_with("next-access", "synthetic-oidc-subject")
+        self.assertEqual(self.entries["session", key]["auth_time"], 100)
+        self.assertEqual(self.entries["session", key]["refresh_token"], "next-refresh")
+
+    def test_revoked_refresh_requires_sign_in_but_provider_failure_retains_session(self):
+        self.login()
+        key = self.client.cookies[COOKIE]
+        self.entries["session", key]["access_expires_at"] = time() - 1
+        with patch("pathodesk.authentication.OAuth2Client.refresh_token",
+                   side_effect=OAuthError(error="temporarily_unavailable")):
+            self.assertEqual(self.client.get("/api/auth/session").status_code, 503)
+        self.assertIn(("session", key), self.entries)
+        with patch("pathodesk.authentication.OAuth2Client.refresh_token", side_effect=OAuthError(error="invalid_grant")):
+            self.assertEqual(self.client.get("/api/auth/session").status_code, 401)
+        self.assertNotIn(("session", key), self.entries)
+
+    def test_contextual_mfa_is_bound_to_original_identity_and_keeps_session(self):
+        self.login()
+        key = self.client.cookies[COOKIE]
+        initial = self.entries["session", key]
+        initial["auth_time"] -= 500
+        self.assertTrue(self.login(step_up=True, change={"sub": "different-subject"}).headers["location"]
+                        .endswith("/authentication-verified?authentication=failed"))
+        self.assertIs(self.entries["session", key], initial)
+        self.assertTrue(self.login(step_up=True).headers["location"].endswith("/authentication-verified"))
+        self.assertEqual(self.client.cookies[COOKIE], key)
+        self.assertEqual(self.entries["session", key]["csrf"], initial["csrf"])
+        self.assertGreater(self.entries["session", key]["auth_time"], initial["auth_time"])

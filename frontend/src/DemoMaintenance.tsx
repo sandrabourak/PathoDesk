@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { api, errorMessage, post, put } from "./api";
-import { ErrorText, Field } from "./ui";
+import { api, post, put } from "./api";
+import { Field } from "./ui";
+import { SensitiveActionError } from "./FreshAuthentication";
 
 type Impact = { counts: Record<string, number>; fingerprint: string; confirmation: string };
 type TemplateSwitch = { id: string; name: string; enabled: boolean };
@@ -9,7 +10,7 @@ export function DemoMaintenance() {
   const [impact, setImpact] = useState<Impact>();
   const [templates, setTemplates] = useState<TemplateSwitch[]>([]);
   const [approval, setApproval] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const base = "/administration/demo";
 
@@ -17,7 +18,7 @@ export function DemoMaintenance() {
     setError("");
     setBusy(true);
     try { await action(); }
-    catch (cause) { setError(errorMessage(cause)); }
+    catch (cause) { setError(cause); }
     finally { setBusy(false); }
   }
   function preview() {
@@ -43,9 +44,8 @@ export function DemoMaintenance() {
   }
   return <section className="panel patient-panel" aria-labelledby="maintenance-heading">
     <h2 id="maintenance-heading">Disposable demo maintenance</h2>
-    <div className="workspace-actions"><button className="button secondary" onClick={preview} disabled={busy}>Preview impact</button>
-      <a className="button secondary" href="/api/auth/login?return_to=%2Fadministration%2Fdevelopment">Verify identity again</a></div>
-    <ErrorText message={error} />
+    <div className="workspace-actions"><button className="button secondary" onClick={preview} disabled={busy}>Preview impact</button></div>
+    <SensitiveActionError cause={error} />
     {approval && <p role="status">Approval {approval} is valid for 15 minutes. Run the separate demo maintenance command with this ID.</p>}
     {impact && <form className="form-stack" onSubmit={confirm}>
       <p>{impact.counts.patients} patients, {impact.counts.cases} cases, {impact.counts.specimens} specimens and {impact.counts.reports} reports are currently in the active demo.</p>

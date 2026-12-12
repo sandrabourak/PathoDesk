@@ -2,7 +2,9 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AuthenticationGate } from "./AuthenticationGate";
 import { ActivateAccount } from "./AccountAdministration";
+import { FreshAuthenticationResult } from "./FreshAuthentication";
 import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(location.pathname === "/activate"
-  ? <ActivateAccount /> : <AuthenticationGate><App /></AuthenticationGate>);
+createRoot(document.getElementById("root")!).render(location.pathname === "/activate" ? <ActivateAccount />
+  : location.pathname === "/authentication-verified" ? <FreshAuthenticationResult />
+  : <AuthenticationGate><App /></AuthenticationGate>);
