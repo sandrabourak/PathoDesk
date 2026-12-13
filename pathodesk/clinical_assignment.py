@@ -1,22 +1,24 @@
 """Case assignment and administrative release under the clinical report lock."""
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from . import db_models as db
 from .authorization import live_permissions, owned_patient
-from .clinical_repository import ClinicalError, audit, record, report_for_case
-from .permissions import OPERATING_LAB, effective_permissions
+from .clinical_repository import ClinicalError, assignment_details, audit, record, report_for_case
+from .permissions import OPERATING_LAB, development_override_id, effective_permissions, has_development_override
 from .report_lifecycle import PREPARATION_STATUSES
 
 
 def eligible_pathologists(session):
-    users = session.scalars(select(db.User).join(db.UserRole, db.UserRole.user_id == db.User.id)
+    users = session.execute(select(db.User, db.Role.name).join(db.UserRole, db.UserRole.user_id == db.User.id)
         .join(db.Role, db.Role.id == db.UserRole.role_id).where(
             db.User.laboratory_id == OPERATING_LAB, db.User.is_active, db.User.synthetic_access,
-            db.User.oidc_subject.is_not(None), db.Role.name == "Pathologist", db.Role.is_active,
+            db.User.oidc_subject.is_not(None), db.Role.is_active,
+            or_(db.Role.name == "Pathologist", db.User.id == development_override_id()),
         ).order_by(db.User.last_name, db.User.first_name, db.User.id))
-    return [{"id": user.id, "name": f"{user.first_name} {user.last_name}"}
-            for user in users if "draft.edit" in effective_permissions(session, user.id)]
+    return list({user.id: {"id": user.id, "name": f"{user.first_name} {user.last_name}"}
+                 for user, role in users if (role == "Pathologist" or has_development_override(user.id, (role,)))
+                 and "draft.edit" in effective_permissions(session, user.id)}.values())
 
 
 def _reason(command):
@@ -60,7 +62,7 @@ def assign(session, case_id, command, actor):
                 "from": str(current) if current else None, "to": str(target) if target else None,
                 "reason": reason, "operation": operation, "lease_released": lease is not None,
             })
-        result = {"assigned_pathologist_id": report.assigned_pathologist_id}
+        result = assignment_details(session, report)
     return result
 
 

@@ -16,6 +16,8 @@ The separation of internal review, authorization and release supports traceabili
 
 ## Local upgrade and manual check
 
+For synthetic development only, set `PATHODESK_ENVIRONMENT=development` and `PATHODESK_DEVELOPMENT_SUPERADMIN_ID` to the permanent PathoDesk user UUID of the mapped Development Superadmin before starting the launcher. Use the PathoDesk UUID, which is returned as `id` by the authenticated session endpoint. The override requires loopback web and identity origins. Leaving the UUID unset disables it. The override grants role checks and catalogue permissions without changing persisted role memberships or audit identity.
+
 Back up the development database and run `python -m alembic upgrade head` as the migration owner, then restart PathoDesk. Revision `0011_report_review_status` extends the existing status check constraint without rewriting report rows. Existing grants are sufficient. A downgrade requires returning ready reports to Draft through the authorized workflow first.
 
 1. Open a saved synthetic report as its assigned pathologist and choose **Mark ready for review**.

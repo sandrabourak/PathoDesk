@@ -25,6 +25,13 @@ def fields(row):
     return {column.name: getattr(row, column.name) for column in row.__table__.columns}
 
 
+def assignment_details(session, report):
+    identity = report.assigned_pathologist_id
+    user = session.get(db.User, identity) if identity else None
+    return {"assigned_pathologist_id": identity,
+            "assigned_pathologist_name": f"{user.first_name} {user.last_name}" if user else None}
+
+
 def identifiers(session, patient_id):
     return list(session.scalars(
         select(db.PatientIdentifier).where(db.PatientIdentifier.patient_id == patient_id)

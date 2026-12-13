@@ -76,6 +76,8 @@ function summary(patient: PatientRecord): PatientSummary {
 
 export type ReportSummary = {
   status?: string;
+  assigned_pathologist_id?: string | null;
+  assigned_pathologist_name?: string | null;
   id: string; case_id?: string; accession_number: string; report_date: string | null; created_at: string;
   specimen_names: string[]; reporting_pathologist: string;
 };
@@ -244,6 +246,8 @@ export function PatientRecordView({ patient, reports, edit, create, open, assign
       <ul className="patient-results">{reports.map(report => <li key={report.id}>
         <button type="button" className="button secondary" disabled={busy} onClick={() => open(report.id)}>{can("report.read") ? "Open report" : "Prepare case"} {report.accession_number}</button>
         <ReportStatusBadge status={report.status} />
+        {report.assigned_pathologist_id !== undefined &&
+          <span>{report.assigned_pathologist_id ? report.assigned_pathologist_name ?? "Assigned" : "Unassigned"}</span>}
         {assign && report.case_id && <button className="button secondary" disabled={busy}
           onClick={() => assign(report.case_id!)}>Case assignment</button>}
         <p>{displayDate(report.report_date ?? report.created_at)}

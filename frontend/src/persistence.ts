@@ -12,14 +12,16 @@ export type PersistentDraft = StoredReport & {
 };
 export type ReportAccess = {
   case_id: string; status?: string; assigned_pathologist_id?: string | null; can_edit?: boolean; can_claim?: boolean;
-  can_assign?: boolean; can_manage_review?: boolean;
+  assigned_pathologist_name?: string | null; can_assign?: boolean; can_manage_review?: boolean;
 };
+export type Assignment = { assigned_pathologist_id: string | null; assigned_pathologist_name?: string | null };
 export type PersistentCase = {
   id: string; report_id: string; assigned_pathologist_id?: string | null; accession_number: string; created_at: string; modified_at: string;
   date_received: string; requesting_service: string | null; requesting_physician: string | null;
   organization_id: string | null; specimens: { id: string; specimen_name: string }[];
   requesting_physician_id?: string | null; referring_organization_name?: string | null;
   report_status?: string;
+  assigned_pathologist_name?: string | null;
 };
 type PersistentPatient = Omit<PatientRecord, "external_identifiers" | "laboratory_identifier"> & { identifiers: Identifier[] };
 
@@ -70,6 +72,7 @@ export async function patientCases(id: string, offset = 0): Promise<ReportSummar
   const cases = await api<PersistentCase[]>(persistentPath(`/patients/${id}/cases${query}`));
   return cases.map(item => ({ id: item.report_id, case_id: item.id, accession_number: item.accession_number,
     report_date: null, created_at: item.created_at, reporting_pathologist: "", status: item.report_status,
+    assigned_pathologist_id: item.assigned_pathologist_id, assigned_pathologist_name: item.assigned_pathologist_name,
     specimen_names: item.specimens.map(specimen => specimen.specimen_name) }));
 }
 

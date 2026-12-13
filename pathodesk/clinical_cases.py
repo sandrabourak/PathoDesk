@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from . import db_models as db
 from .clinical_patients import check_validation
 from .clinical_repository import (
-    ClinicalError, audit, case_specimens, fields, identifiers, patient_projection, record, report_for_case,
+    ClinicalError, assignment_details, audit, case_specimens, fields, identifiers, patient_projection, record, report_for_case,
 )
 from .db_numbering import insert_numbered_case, insert_numbered_specimen
 from .drafts import DraftCase, DraftSpecimen
@@ -27,7 +27,7 @@ def case_details(session, case):
         **fields(case),
         "report_id": report.id,
         "report_status": report.status,
-        "assigned_pathologist_id": report.assigned_pathologist_id,
+        **assignment_details(session, report),
         "specimens": [fields(row) for row in case_specimens(session, case.id)],
     }
 
@@ -71,7 +71,7 @@ def register_case(session, patient_id, command, actor, timezone):
             if created is None:
                 raise ClinicalError(409, "accession_already_registered")
         principal = session.info.get("principal")
-        assigned = actor if principal and "Pathologist" in principal.roles and "draft.edit" in principal.permissions else None
+        assigned = actor if principal and principal.has_role("Pathologist") and "draft.edit" in principal.permissions else None
         report = db.Report(id=uuid4(), case_id=case_id, status="draft", created_by=actor, modified_by=actor,
                            assigned_pathologist_id=assigned)
         session.add(report)

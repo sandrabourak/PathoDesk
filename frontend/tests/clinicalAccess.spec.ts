@@ -106,7 +106,8 @@ test("accessioning prepares and assigns a case without opening the draft editor"
   } }));
   await page.route("**/api/health/ready", route => route.fulfill({ json: { database: "ready", persistent_api_storage: "postgresql" } }));
   const record = { id: caseId, report_id: reportId, accession_number: "SYN-001", created_at: "2025-01-03",
-    date_received: "2025-01-02", assigned_pathologist_id: null as string | null, specimens: [] as { id: string; specimen_name: string }[] };
+    date_received: "2025-01-02", assigned_pathologist_id: null as string | null,
+    assigned_pathologist_name: null as string | null, specimens: [] as { id: string; specimen_name: string }[] };
   const entry = { id: patient, first_name: "Synthetic", last_name: "Patient", birth_date: "1980-01-01", identifiers: [] };
   let created = false;
   await page.route("**/api/persistent/**", route => {
@@ -134,7 +135,8 @@ test("accessioning prepares and assigns a case without opening the draft editor"
         expected_pathologist_id: null, pathologist_id: pathologist, reason: "",
       });
       record.assigned_pathologist_id = pathologist;
-      return route.fulfill({ json: { assigned_pathologist_id: pathologist } });
+      record.assigned_pathologist_name = "Synthetic pathologist";
+      return route.fulfill({ json: record });
     }
     if (path.endsWith("/cases/" + caseId)) return route.fulfill({ json: record });
     return route.fulfill({ status: 403, json: { detail: { code: "permission_denied" } } });
@@ -160,7 +162,7 @@ test("accessioning prepares and assigns a case without opening the draft editor"
   await assignment.getByLabel("Assigned pathologist").selectOption({ label: "Synthetic pathologist" });
   await expect(assignment.getByLabel("Reason")).toHaveCount(0);
   await assignment.getByRole("button", { name: "Save assignment" }).click();
-  await expect(prepared.getByText("Assigned to a pathologist")).toBeVisible();
+  await expect(prepared.getByText("Synthetic pathologist", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Report editor" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Templates" })).toHaveCount(0);
 });
@@ -194,7 +196,7 @@ test("an eligible pathologist can claim an empty case without a premature editin
     if (path.endsWith("/assignment")) {
       expect(request.postDataJSON()).toEqual({ expected_pathologist_id: null, pathologist_id: account });
       assigned = true;
-      return route.fulfill({ json: { assigned_pathologist_id: account } });
+      return route.fulfill({ json: { assigned_pathologist_id: account, assigned_pathologist_name: "Synthetic pathologist" } });
     }
     if (path.endsWith("/lease")) {
       expect(assigned).toBe(true);
@@ -211,19 +213,64 @@ test("an eligible pathologist can claim an empty case without a premature editin
     if (path.endsWith("/draft")) return route.fulfill({ status: 404, json: { detail: { code: "record_not_found" } } });
     if (path.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
       case_id: caseId, status: "draft", can_edit: assigned, can_claim: !assigned,
+      assigned_pathologist_id: assigned ? account : null,
     } });
     if (path.endsWith("/cases/" + caseId)) return route.fulfill({ json: {
       id: caseId, report_id: reportId, accession_number: "SYN-CLAIM", specimens: [],
       assigned_pathologist_id: assigned ? account : null,
+      assigned_pathologist_name: assigned ? "Synthetic pathologist" : null,
     } });
+    if (path.endsWith("/pathologists")) return route.fulfill({ json: [{ id: account, name: "Synthetic pathologist" }] });
     return route.fulfill({ status: 404 });
   });
   await page.route("**/api/workspace/recent/**", route => route.fulfill({ status: 204 }));
   await page.goto("/reports/" + reportId);
   await expect(page.getByRole("heading", { name: "Case overview" })).toBeVisible();
   await expect(page.getByText("No working draft has been created.")).toBeVisible();
+  await expect(page.getByText("Unassigned", { exact: true })).toBeVisible();
   expect(leases).toBe(0);
   await page.getByRole("button", { name: "Claim case" }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
+  await expect(page.getByText("Assigned to you (Synthetic pathologist)")).toBeVisible();
+  await page.getByRole("button", { name: "Case assignment" }).click();
+  await expect(page.getByLabel("Assigned pathologist")).toHaveValue(account);
   expect(leases).toBe(1);
+});
+
+test("the editor distinguishes unassigned, assigned elsewhere, and missing edit permission", async ({ page }) => {
+  let assigned: string | null = null;
+  let canEditDrafts = true;
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic pathologist", roles: ["Pathologist"], csrf: "fixture",
+    permissions: ["patient.read", "case.read", "report.read", ...(canEditDrafts ? ["draft.edit", "case.handover"] : [])],
+  } }));
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/persistent/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const assignment = { assigned_pathologist_id: assigned, assigned_pathologist_name: assigned ? "Synthetic Colleague" : null };
+    if (path.endsWith("/cases/" + caseId)) return route.fulfill({ json: {
+      id: caseId, report_id: reportId, accession_number: "SYN-READ-ONLY", specimens: [], ...assignment,
+    } });
+    if (path.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
+      case_id: caseId, status: "draft", can_edit: false, can_claim: canEditDrafts && !assigned, ...assignment,
+    } });
+    if (path.endsWith("/draft")) return route.fulfill({ json: { revision: 1, templates: {}, draft: {
+      id: reportId, patient: { id: patient, identifiers: [] },
+      case: { id: caseId, accession_number: "SYN-READ-ONLY", specimens: [] }, sections: {}, template_contributions: [],
+    } } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.route("**/api/workspace/recent/**", route => route.fulfill({ status: 204 }));
+  await page.goto("/reports/" + reportId);
+  await expect(page.getByText("Read-only. This case is unassigned.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Claim case" })).toBeVisible();
+  assigned = pathologist;
+  await page.reload();
+  await expect(page.getByText("Read-only. Assigned to Synthetic Colleague.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Claim case" })).toHaveCount(0);
+  canEditDrafts = false;
+  await page.reload();
+  await expect(page.getByText("Read-only. Your permissions do not allow editing this report.", { exact: true })).toBeVisible();
 });

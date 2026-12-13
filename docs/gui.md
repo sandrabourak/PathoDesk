@@ -158,7 +158,7 @@ The [administration guide](administration.md) describes the profile, invitation 
 
 ## Saving and recovering an active report
 
-After session expiry, the sign-in tab verifies the same account and directs the user back to their original editing tab. To move editing deliberately, use **Save and continue in another tab** in the original editor. It confirms any pending save and releases that editor's lease before opening the report. The destination tab acquires a lease through the normal checks.
+After session expiry, the sign-in tab verifies the same account and directs the user back to their original editing tab. To move editing to a different tab, save the original report and leave its editor first, then open the report in the destination tab and acquire its editing lease.
 
 Persistent drafts save after about 1.5 seconds of quiet editing and at most 15 seconds of continuous editing before starting a save. The editor shows saving, saved, unsaved and failed states. **Save draft** is available for an explicit save. The editor keeps newer typing while an earlier save is in flight. Navigation can save a pending draft before leaving, and sign-out offers to save or discard unsaved report changes. A failed save keeps the workspace open.
 

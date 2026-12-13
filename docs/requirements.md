@@ -111,6 +111,7 @@ The [logical data dictionary](database-data-dictionary.md) documents proposed st
 
 - **DEV-01 · Approved.** Plan a Development Superadmin role or account for unrestricted project-owner access and testing of all application features, roles, permissions and lifecycle states in development and synthetic-data testing. Exclude these accounts and unrestricted developer access from clinical production. Prohibit hidden accounts, master passwords, hardcoded credentials and permanent backdoors.
 - **DEV-02 · Implemented for synthetic demo maintenance.** Separate infrastructure ownership from application access. Require an explicitly designated disposable database, a fresh and scoped approval, an impact preview and confirmation before maintenance. Use a separate owner-controlled cutover. Retain the previous dataset and archives under protected access. [Demo maintenance procedure](administration.md#isolated-disposable-demo)
+- **DEV-03 · Implemented locally.** Explicitly designate one active, mapped synthetic Development Superadmin for the loopback development authorization override. Central permission and role checks recognize the override while preserving the actor, resource scope and existing clinical and security safeguards. Leave the override disabled by default and reject it in production.
 
 ## 13. Security and privacy
 

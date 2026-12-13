@@ -4,7 +4,7 @@ import { CaseAssignment } from "./ClinicalAccess";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
-  storageMode, type Lease, type PersistentCase, type PersistentDraft, type ReportAccess, type StorageMode } from "./persistence";
+  storageMode, type Assignment, type Lease, type PersistentCase, type PersistentDraft, type ReportAccess, type StorageMode } from "./persistence";
 import {
   administrativeSexLabels, blankSpecimen, changeDraftSpecimen, commitTemplate, laboratoryIdentifierSystem, sectionContributions, sectionNames, sectionText,
   hasSpecimenFindings, normalizedSpecimenName, optionalFindings, primaryPatientIdentifier,
@@ -1354,11 +1354,34 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     <button className="button secondary" onClick={() => void navigate({ page: "reports" })}>Back to workspace</button>
   </main>;
 
-  const canClaim = persistent && reportAccess?.can_claim && access.can("case.handover") && canonicalCase;
+  const assignee = canonicalCase?.assigned_pathologist_id === undefined
+    ? reportAccess?.assigned_pathologist_id : canonicalCase.assigned_pathologist_id;
+  const assigneeName = canonicalCase?.assigned_pathologist_name ?? reportAccess?.assigned_pathologist_name;
+  const assignmentLabel = !assignee ? "Unassigned" :
+    assignee === access.id ? `Assigned to you${assigneeName ? ` (${assigneeName})` : ""}` : `Assigned to ${assigneeName ?? "another pathologist"}`;
+  const canClaim = persistent && !assignee && reportAccess?.can_claim && access.can("case.handover") && canonicalCase;
+  const outsideWorkflow = reportAccess?.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress"].includes(reportAccess.status);
+  const readOnlyReason = outsideWorkflow ? "Read-only. This report is outside its editable workflow."
+    : !access.can("draft.edit") ? "Read-only. Your permissions do not allow editing this report."
+      : reportAccess?.can_edit === false && !assignee ? "Read-only. This case is unassigned."
+        : reportAccess?.can_edit === false && assignee !== access.id ? `Read-only. ${assignmentLabel}.`
+          : "Read-only. Editing access is unavailable.";
+
+  function synchronizeAssignment(record: PersistentCase, assignment: Assignment) {
+    setReports(current => current.map(item => item.id === record.report_id ? { ...item, ...assignment } : item));
+    setRecent(current => current.map(item => item.id === record.report_id ? { ...item, ...assignment } : item));
+    setPreparedCase(current => current?.id === record.id ? { ...current, ...assignment } : current);
+    if (canonicalCase?.id !== record.id) return;
+    setCanonicalCase(current => current?.id === record.id ? { ...current, ...assignment } : current);
+    setReportAccess(current => current?.case_id === record.id ? { ...current, ...assignment } : current);
+    if (record.assigned_pathologist_id !== assignment.assigned_pathologist_id) letGo();
+  }
+
   const claim = canClaim && <button className="button primary" disabled={busy || dirty} onClick={() => void perform(async () => {
-    await put(persistentPath(`/cases/${canonicalCase.id}/assignment`), {
+    const assignment = await put<Assignment>(persistentPath(`/cases/${canonicalCase.id}/assignment`), {
       expected_pathologist_id: null, pathologist_id: access.id,
     });
+    synchronizeAssignment(canonicalCase, assignment);
     await loadPersistentReport(canonicalCase.report_id, canonicalCase.id, false);
   })}>Claim case</button>;
 
@@ -1381,16 +1404,17 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       <div className="workspace-heading">
         <div><p className="breadcrumb">{view === "report" ? <>
           <button type="button" onClick={() => void navigate({ page: "reports" })}>Reports</button>
-          {draft && <><Icon name="chevron" size={13} /> {draft.accession}</>}
+          {draft && <><Icon name="chevron" size={13} /> <span className="editor-accession">{draft.accession}</span></>}
         </> : view === "patient" ? <>
           <button type="button" onClick={() => void navigate({ page: "search" })}>Patients</button>
           {patient && <><Icon name="chevron" size={13} /> {patientName(patient) || patient.laboratory_identifier}</>}
         </> : view === "search" ? "Patients" : "Reports"}</p>
           <h1>{view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
             : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable" : "Reports"}</h1>
-          {view === "report" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : `Accession ${draft.accession}`}</p>}
+          {view === "report" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : <>Accession <span className="editor-accession">{draft.accession}</span></>}</p>}
         </div>
-        {view === "report" && draft && <div className="workspace-actions"><ReportStatusBadge status={reportAccess?.status} />
+        {view === "report" && draft && <div className="workspace-actions editor-actions">
+          <div className="workspace-actions editor-status-actions"><ReportStatusBadge status={reportAccess?.status} />
           {persistent && writable && reportAccess?.can_manage_review && lease && revision !== undefined &&
             ["draft", "in_progress", "ready_for_review"].includes(reportAccess.status ?? "") &&
             <button type="button" className="button secondary" disabled={busy || dirty || backgroundSave.current}
@@ -1400,25 +1424,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                   { status, revision, lease_id: lease.lease_id });
                 applyReportStatus(record);
               })}>{reportAccess.status === "ready_for_review" ? "Return to Draft" : "Mark ready for review"}</button>}
+          </div>
           {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
             {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
           <button className="button secondary" onClick={() => setModal("preview")}><Icon name="eye" size={17} /> Preview report</button>
-        {persistent && writable && <button className="button secondary" disabled={busy} onClick={() => {
-          const tab = window.open("about:blank", "_blank");
-          if (!tab) { setError("Allow popups to continue editing in another tab."); return; }
-          tab.opener = null;
-          let transferred = false;
-          void perform(async () => {
-            const held = leaseRef.current;
-            if (!held || held.id !== draft.reportId || tab.closed) return;
-            if (dirty) await saveWorkingCopy();
-            await releaseLease(held.id, held.lease);
-            leaseRef.current = undefined;
-            setLease(undefined);
-            transferred = true;
-            tab.location.replace(destinationUrl({ page: "report", id: held.id }));
-          }).finally(() => { if (!transferred) tab.close(); });
-        }}>Save and continue in another tab</button>}
           {persistent && <button className="button secondary" disabled={busy || !writable}
             onClick={() => setModal("discardDraft")}>Discard working draft</button>}
         </div>}
@@ -1448,24 +1457,21 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         }) : undefined} />}
       {!modal && <ErrorText message={error} />}
       {view === "report" && !draft && canonicalCase && <section className="panel form-stack">
-        <h2>{canonicalCase.accession_number}</h2>
+        <h2 className="editor-accession">{canonicalCase.accession_number}</h2>
         <ReportStatusBadge status={canonicalCase.report_status} />
-        <p>{canonicalCase.assigned_pathologist_id ? "Assigned to a pathologist" : "Unassigned"}</p>
+        <p>{assignmentLabel}</p>
         <p>No working draft has been created.</p>
         {claim}
+        {!canClaim && reportAccess?.can_edit === false && <p role="status">{readOnlyReason}</p>}
       </section>}
       {view === "report" && savedNotice && !dirty && <p role="status">{persistent ? "Draft saved to PostgreSQL." : "Saved for this session."}</p>}
-      {persistent && view === "report" && draft && <div className="workspace-actions">
+      {persistent && view === "report" && draft && <div className="workspace-actions editor-actions">
+        <p>{assignmentLabel}</p>
         <p role="status">{backgroundSave.current ? "Saving" : dirty ? saveFailed ? "Save failed" : "Unsaved changes" : "All changes saved"}</p>
         {claim}
         {canonicalCase && access.managed && reportAccess?.can_assign !== false && (access.can("case.assign") || access.can("case.handover")) &&
           <button type="button" className="button secondary" disabled={dirty || busy} onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</button>}
-        {!writable && <><p role="status">{reportAccess?.can_edit === false ?
-          reportAccess.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress"].includes(reportAccess.status)
-            ? "Read-only. This report is outside its editable workflow."
-            : reportAccess.assigned_pathologist_id ? "Read-only. The report is assigned to another pathologist."
-            : "Read-only. This case is unassigned or your account cannot edit it."
-          : "Read-only. Editing access is unavailable."}</p>
+        {!writable && <><p role="status">{readOnlyReason}</p>
           {!lease && !needsReload && reportAccess?.can_edit !== false && <button className="button secondary" disabled={busy}
             onClick={() => void perform(() => refreshEditing(false))}>Retry editing</button>}
           <button className="button secondary" disabled={busy} onClick={() => void perform(reviewSavedDraft)}>Preview saved version</button>
@@ -1519,7 +1525,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       close={() => setPreparedCase(undefined)} size="small-modal">
       <div className="modal-scroll form-stack">
         <p>Received {preparedCase.date_received}</p>
-        <p>{preparedCase.assigned_pathologist_id ? "Assigned to a pathologist" : "Unassigned"}</p>
+        <p>{preparedCase.assigned_pathologist_id ? preparedCase.assigned_pathologist_name ?? "Assigned" : "Unassigned"}</p>
         {preparedCase.specimens.map(item => <p key={item.id}>{item.specimen_name}</p>)}
         <ErrorText message={error} />
       </div>
@@ -1535,17 +1541,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setSpecimenForCase(false);
         if (patient) setReports(await patientCases(patient.id));
       })} />}
-    {assignmentCase && <CaseAssignment record={assignmentCase} close={() => setAssignmentCase(undefined)} saved={() => {
-      const id = assignmentCase.id;
+    {assignmentCase && <CaseAssignment record={assignmentCase} close={() => setAssignmentCase(undefined)} saved={assignment => {
+      synchronizeAssignment(assignmentCase, assignment);
       setAssignmentCase(undefined);
-      void perform(async () => {
-        const updated = await api<PersistentCase>(persistentPath(`/cases/${id}`));
-        if (preparedCase?.id === id) setPreparedCase(updated);
-        if (canonicalCase?.id === id) {
-          setCanonicalCase(updated);
-          if (updated.assigned_pathologist_id !== access.id && !access.can("draft.override")) letGo();
-        }
-      });
+      if (canonicalCase?.id === assignmentCase.id)
+        void perform(() => loadPersistentReport(assignmentCase.report_id, assignmentCase.id, false));
     }} />}
     {modal === "new" && patient && <NewReport close={close} create={create} pending={busy} error={error} patient={patient}
       persistent={persistent} uncertain={uncertainCase} reviewedCases={reviewedCases} open={openReport}

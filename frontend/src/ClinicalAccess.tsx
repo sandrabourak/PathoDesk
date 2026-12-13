@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import { useAccess } from "./access";
-import { persistentPath, type PersistentCase } from "./persistence";
+import { persistentPath, type Assignment, type PersistentCase } from "./persistence";
 import { ErrorText, Field, Modal } from "./ui";
 import { ReportStatusBadge } from "./ReportStatus";
 
-export function CaseAssignment({ record, close, saved }: { record: PersistentCase; close: () => void; saved: () => void }) {
+export function CaseAssignment({ record, close, saved }: { record: PersistentCase; close: () => void; saved: (assignment: Assignment) => void }) {
+  const [selected, setSelected] = useState(record.assigned_pathologist_id ?? "");
   const [list, setList] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(true);
@@ -22,12 +23,12 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
     setPending(true);
     setError("");
     try {
-      await put(persistentPath(`/cases/${record.id}/assignment`), {
+      const assignment = await put<Assignment>(persistentPath(`/cases/${record.id}/assignment`), {
         expected_pathologist_id: record.assigned_pathologist_id ?? null,
         pathologist_id: values.get("pathologist") || null,
         reason: values.get("reason") ?? "",
       });
-      saved();
+      saved(assignment);
     } catch (cause) {
       setError(errorMessage(cause));
       setPending(false);
@@ -37,10 +38,11 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
     <form onSubmit={submit}>
       <div className="modal-scroll form-stack">
         <p>Changing the assignment releases any current editing lease. Saved findings are retained.</p>
-        <Field label="Assigned pathologist"><select name="pathologist" defaultValue={record.assigned_pathologist_id ?? ""}>
+        <Field label="Assigned pathologist"><select name="pathologist" value={selected}
+          onChange={event => setSelected(event.target.value)}>
           <option value="">Unassigned</option>
           {record.assigned_pathologist_id && !list.some(item => item.id === record.assigned_pathologist_id) &&
-            <option value={record.assigned_pathologist_id}>Current assignment</option>}
+            <option value={record.assigned_pathologist_id}>{record.assigned_pathologist_name ?? "Current assignment"}</option>}
           {list.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></Field>
         {record.assigned_pathologist_id && <Field label="Reason"><input name="reason" maxLength={500} required /></Field>}

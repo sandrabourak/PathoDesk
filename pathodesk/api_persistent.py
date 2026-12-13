@@ -23,7 +23,7 @@ from .clinical_commands import (
     CaseAssignment, ChangeReportStatus, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
     RegisterCase, RegisterPersistentPatient, SavePersistentDraft, SpecimenOrder,
 )
-from .clinical_repository import ClinicalError, case_specimens, fields, record, report_for_case
+from .clinical_repository import ClinicalError, assignment_details, case_specimens, fields, record, report_for_case
 from .db_integrity import current_issued_version
 from .drafts import CalendarDate
 from .issuing_authorities import require_configured_authorities
@@ -208,7 +208,7 @@ def _report_metadata(session, report):
     working = session.get(db.ReportDraft, report.id)
     latest = session.scalar(select(db.ReportVersion.id).where(db.ReportVersion.report_id == report.id)
                             .order_by(db.ReportVersion.version_number.desc()).limit(1))
-    return {**fields(report), "working_revision": working.revision if working else None,
+    return {**fields(report), **assignment_details(session, report), "working_revision": working.revision if working else None,
             "latest_completed_version_id": latest, "current_issued_version_id": session.scalar(current_issued_version(report.id))}
 
 
@@ -233,10 +233,10 @@ def report_metadata(report_id: UUID, session: Database, principal: Annotated[Pri
     return {
         **_report_metadata(session, report),
         "can_edit": report.status in drafts.WORKING_STATUSES and can_edit(report, principal.id, principal.permissions),
-        "can_manage_review": editable_status and "Pathologist" in principal.roles
+        "can_manage_review": editable_status and principal.has_role("Pathologist")
         and can_edit(report, principal.id, principal.permissions),
         "can_claim": (editable_status and report.assigned_pathologist_id is None
-                      and {"case.handover", "draft.edit"} <= principal.permissions and "Pathologist" in principal.roles),
+                      and {"case.handover", "draft.edit"} <= principal.permissions and principal.has_role("Pathologist")),
         "can_assign": editable_status and (
             ("case.assign" in principal.permissions and (
                 report.assigned_pathologist_id is None or "lease.force" in principal.permissions

@@ -32,6 +32,8 @@ Reuse established components and patterns. Modify only the layers that genuinely
 
 ## Persistent data integrity
 
+The designated Development Superadmin can exercise permission- and role-based workflows through the centralized development override. It requires explicit enablement, an active mapped synthetic account and loopback deployment. Keep it disabled by default, reject it in production, and retain the actual actor UUID, resource ownership, leases, fresh authentication, clinical validation and immutable history. Future features must use the shared authorization checks and permission catalogue.
+
 - Assess the impact on existing records, identifiers, relationships, and constraints before changing persistent data.
 - Use the established migration mechanism for schema changes. Preserve existing records and identifiers through migrations and ordinary operations.
 - Protect clinical and patient information from silent removal, overwrite, or corruption. Verify that new or changed data survives save, retrieval, editing, and application restart.

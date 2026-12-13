@@ -1461,6 +1461,32 @@ class PostgreSQLSchemaTests(TestCase):
                         tables["report_versions"].c.id == version).values(sealed_at=instant))
                 call("external", "GET", historical, 404)
                 call("external", "HEAD", historical, 404)
+
+                with patch.dict(os.environ, {"PATHODESK_ENVIRONMENT": "development",
+                                             "PATHODESK_DEVELOPMENT_SUPERADMIN_ID": str(identities["developer"])}):
+                    extra = call("accession", "POST", f"/patients/{patient['id']}/cases", 201, json={
+                        "date_received": "2025-01-02", "clinical_information": "Synthetic override check.",
+                    })
+                    extra_report = f"/reports/{extra['report_id']}"
+                    self.assertTrue(call("developer", "GET", extra_report, 200)["can_claim"])
+                    assigned = call("developer", "PUT", f"/cases/{extra['id']}/assignment", 200, json={
+                        "expected_pathologist_id": None, "pathologist_id": str(identities["developer"]),
+                    })
+                    self.assertEqual(assigned, {"assigned_pathologist_id": str(identities["developer"]),
+                                                "assigned_pathologist_name": "Synthetic developer"})
+                    self.assertTrue(call("developer", "GET", extra_report, 200)["can_manage_review"])
+                    access = call("developer", "POST", extra_report + "/lease", 201)
+                    draft = call("developer", "GET", extra_report + "/draft", 200)
+                    transition = {"lease_id": access["lease_id"], "revision": draft["revision"]}
+                    self.assertEqual(call("developer", "PUT", extra_report + "/status", 200,
+                                          json={**transition, "status": "ready_for_review"})["report_status"], "ready_for_review")
+                    self.assertEqual(call("developer", "PUT", extra_report + "/status", 200,
+                                          json={**transition, "status": "draft"})["report_status"], "draft")
+                    with owner() as connection:
+                        event = tables["audit_events"]
+                        self.assertEqual(set(connection.scalars(select(event.c.actor_id).where(
+                            event.c.resource_id == UUID(extra["report_id"]), event.c.action == "report.status_change",
+                        ))), {identities["developer"]})
                 self.assertEqual(call("first", "GET", historical, 200)["document_status"], "NON-FINAL")
                 with owner() as connection:
                     connection.execute(insert(tables["issued_report_access"]).values(version_id=version, user_id=identities["external"]))

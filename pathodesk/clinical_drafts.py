@@ -362,7 +362,7 @@ def _set_status(session, report, status, actor, reason):
 
 
 def change_report_status(session, report_id, command, actor, principal):
-    if "Pathologist" not in principal.roles:
+    if not principal.has_role("Pathologist"):
         raise ClinicalError(403, "permission_denied")
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
@@ -450,7 +450,7 @@ def save_draft(session, report_id, command, actor):
         current = _reconstruct(session, report, _wire(stored))
         _validate_save(session, report, command.draft, current)
         principal = session.info.get("principal")
-        name = (principal.name if principal and "Pathologist" in principal.roles
+        name = (principal.name if principal and principal.has_role("Pathologist")
                 else current.reporting_pathologist)
         draft = command.draft.model_copy(update={"reporting_pathologist": name, "pathologist_title": current.pathologist_title}) if principal else command.draft
         previous = {item.id: item for item in current.case.specimens}
