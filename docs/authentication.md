@@ -1,5 +1,9 @@
 # Phase 9.1 local identity setup
 
+## Windows credential configuration
+
+After provisioning the realm and session key, run the [one-time Windows configuration](gui.md#one-time-setup). It stores administrative client credentials only when a client ID is configured and uses the existing Keycloak account, TOTP and browser session workflows. DPAPI files are tied to the current Windows user. Use the hidden prompts again after moving to another account or machine. The separate demo launcher ignores regular saved configuration. For demo, explicitly supply its session key to the process or provision a separate protected `demo-session-key.dpapi` using the session-key procedure below.
+
 Use an existing supported local Keycloak installation where available. Keep Keycloak, PostgreSQL, Vite and FastAPI bound to loopback, and use only synthetic PathoDesk records. Outside local development the configured issuer and browser origin must use HTTPS. The first release is scoped to explicitly provisioned synthetic users. See [clinical access](clinical-access.md) for role-specific actions and local case assignment. Production access and multi-laboratory deployment remain deferred.
 
 ## Start Keycloak locally

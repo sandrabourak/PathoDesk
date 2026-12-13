@@ -1,5 +1,9 @@
 # PathoDesk database migrations
 
+Use the [Windows update procedure](gui.md#update-and-restart) for an already provisioned local development database. The updater verifies the old revision, makes a PostgreSQL archive and checks its table of contents before applying migrations. It verifies the new revision and reapplies established restricted grants. The commands below remain available for initial provisioning and manual recovery.
+
+If a future revision cannot be safely applied by the normal migration owner and grant command, declare a `manual_provisioning` string in that revision with the operator procedure. The updater reports that procedure before running the migration. Keep credentials and record data out of the message.
+
 Phase 10.2 adds revision `0010_laboratory_referrals`. Apply it as the migration owner and reapply the restricted grants. The [laboratory administration guide](laboratory-administration.md#local-upgrade) covers data preservation and rollback.
 
 Phase 11.1 adds revision `0011_report_review_status`. It extends the existing report status constraint and preserves legacy rows. See [report status upgrade and rollback](report-status.md#local-upgrade-and-manual-check).
