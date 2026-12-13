@@ -14,11 +14,11 @@ from .clinical_repository import (
     record, report_for_case, specimen_projection,
 )
 from .drafts import DraftReportSections, DraftSpecimenSections, ReportDraft
+from .report_lifecycle import PREPARATION_STATUSES, REVIEW_TRANSITIONS, WORKING_STATUSES, ReportStatus
 from .templates import Template
 
 FORMAT_VERSION = 1
 LEASE_DURATION = timedelta(minutes=5)
-WORKING_STATUSES = {"draft", "in_progress", "amendment_in_progress"}
 
 
 def _lock_report(session, report_id, actor=None):
@@ -266,6 +266,7 @@ def draft_details(session, report, stored):
         "created_at": stored.created_at, "modified_at": stored.modified_at,
         "base_version_id": stored.base_version_id, "templates": _template_states(session, draft, stored),
         "last_save_id": last_save_id,
+        "report_status": report.status,
     }
 
 
@@ -326,6 +327,8 @@ def _access(session, report_id, command, actor):
 
 def _conditional_access(session, report, command, actor):
     """Check optional editor context while holding the same report lock as draft writes."""
+    if report.status not in WORKING_STATUSES:
+        raise ClinicalError(409, "report_not_editable")
     stored = session.get(db.ReportDraft, report.id)
     lease = session.get(db.EditingLock, report.id)
     principal = session.info.get("principal")
@@ -337,7 +340,7 @@ def _conditional_access(session, report, command, actor):
             raise ClinicalError(403, "permission_denied")
         if lease is not None and lease.expires_at > _now(session):
             raise ClinicalError(409, "editing_lease_held")
-        if report.status not in {"draft", "in_progress"}:
+        if report.status not in PREPARATION_STATUSES:
             raise ClinicalError(409, "report_not_editable")
         return stored
     if stored is not None or (lease is not None and lease.expires_at > _now(session)) or command.lease_id is not None:
@@ -349,8 +352,38 @@ def _conditional_access(session, report, command, actor):
     return stored
 
 
+def _set_status(session, report, status, actor, reason):
+    previous = report.status
+    report.status = status
+    report.modified_at = func.clock_timestamp()
+    report.modified_by = actor
+    audit(session, actor, "report.status_change", "report", report.id, report=report.id,
+          details={"previous": previous, "status": status, "reason": reason})
+
+
+def change_report_status(session, report_id, command, actor, principal):
+    if "Pathologist" not in principal.roles:
+        raise ClinicalError(403, "permission_denied")
+    with session.begin():
+        report, stored = _access(session, report_id, command, actor)
+        if REVIEW_TRANSITIONS.get(report.status) != command.status:
+            raise ClinicalError(409, "invalid_report_status_transition")
+        _set_status(session, report, command.status, actor, "manual")
+        result = draft_details(session, report, stored)
+    return result
+
+
+def _clinical_content(draft):
+    case = draft.case.model_dump(exclude={"specimens"})
+    specimens = [specimen.model_dump(exclude={"expanded_findings", "findings_review_required", "template_specimen_name"})
+                 for specimen in draft.case.specimens]
+    return draft.sections, draft.report_date, case, specimens
+
+
 def _write(session, report, stored, draft, actor, *, operation="save", save_id=None):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
+    if report.status == ReportStatus.READY_FOR_REVIEW and _clinical_content(_wire(stored)) != _clinical_content(draft):
+        _set_status(session, report, ReportStatus.DRAFT, actor, "clinical_content_changed")
     payload = _envelope(session, draft, stored)
     _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload,
             save_id=save_id)
@@ -442,6 +475,8 @@ def discard_draft(session, report_id, command, actor):
         report, stored = _access(session, report_id, command, actor)
         if report.status == "amendment_in_progress" or stored.base_version_id is not None:
             raise ClinicalError(409, "amendment_workflow_required")
+        if report.status == ReportStatus.READY_FOR_REVIEW:
+            _set_status(session, report, ReportStatus.DRAFT, actor, "draft_discarded")
         _change(session, report_id, actor, "discard", stored.revision, stored.payload, stored.revision + 1, None)
         session.delete(stored)
         session.execute(delete(db.EditingLock).where(db.EditingLock.report_id == report_id))

@@ -27,12 +27,12 @@ TEST_AUTH = {
 
 
 @contextmanager
-def authenticated_fixture(actor=UUID(int=1), repository=None):
+def authenticated_fixture(actor=UUID(int=1), repository=None, roles=("Development Superadmin",)):
     repository = repository if repository is not None else PatientSession()
 
     def principal(request: Request):
         request.state.csrf = "fixture"
-        return Principal(actor, "Synthetic fixture", ("Development Superadmin",), PERMISSIONS)
+        return Principal(actor, "Synthetic fixture", roles, PERMISSIONS)
 
     def database(session: Session = Depends(get_database_session)):
         return session

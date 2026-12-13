@@ -5,6 +5,7 @@ import type { StoredReport } from "./Patients";
 import type { StorageMode } from "./persistence";
 import { displayPatientDate } from "./patientRegistration";
 import { primaryPatientIdentifier } from "./report";
+import { ReportStatusBadge } from "./ReportStatus";
 
 export type RecentAccess = { id: string; openedAt: number } & Partial<RecentDetails>;
 type RecentDetails = {
@@ -63,7 +64,7 @@ export function RecentReports({ entries, storage, dirtyId, open, patient, active
             {item ? <>
               <h3>{item.accession} · {item.patient || "Patient details unavailable"}</h3>
               <p>{[item.laboratory, displayPatientDate(item.birth), item.specimens.filter(Boolean).join(", "),
-                item.received && `Received ${displayPatientDate(item.received)}`, item.status, item.pathologist].filter(Boolean).join(" · ")}</p>
+                item.received && `Received ${displayPatientDate(item.received)}`, item.pathologist].filter(Boolean).join(" · ")} <ReportStatusBadge status={item.status} /></p>
               <p>Last opened {new Date(openedAt).toLocaleString()}
                 {item.modified && ` · Modified ${new Date(item.modified).toLocaleString()}`}</p>
               {dirtyId === id && <p>Unsaved changes</p>}

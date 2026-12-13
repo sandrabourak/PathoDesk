@@ -6,6 +6,7 @@ from . import db_models as db
 from .authorization import live_permissions, owned_patient
 from .clinical_repository import ClinicalError, audit, record, report_for_case
 from .permissions import OPERATING_LAB, effective_permissions
+from .report_lifecycle import PREPARATION_STATUSES
 
 
 def eligible_pathologists(session):
@@ -30,7 +31,7 @@ def assign(session, case_id, command, actor):
         report = record(session, db.Report, report_for_case(session, case_id).id, lock=True)
         if owned_patient(session, db.Report, report.id) is None:
             raise ClinicalError(404, "record_not_found")
-        if report.status not in {"draft", "in_progress"}:
+        if report.status not in PREPARATION_STATUSES:
             raise ClinicalError(409, "report_not_editable")
         current, target = report.assigned_pathologist_id, command.pathologist_id
         codes = live_permissions(session, actor)

@@ -94,7 +94,7 @@ def recent(session: Database, principal: Principal = Depends(authenticated)):
     return [RecentEntry(
         id=report_id, openedAt=int(opened_at.timestamp() * 1000), accession=accession, patientId=patient_id,
         patient=" ".join(filter(None, (first, middle, last))), laboratory=lab or "", birth=birth or "",
-        specimens=[name for name in (names or []) if name], received=received, status=status.replace("_", " "),
+        specimens=[name for name in (names or []) if name], received=received, status=status,
         modified=modified, pathologist=pathologist,
     ) for report_id, opened_at, accession, patient_id, first, middle, last, lab, birth, names, received, status, modified,
           pathologist in rows]

@@ -48,7 +48,7 @@ function ReportDocument({ report, generated, children }: { report: ReportSnapsho
       </address>
     </header>
     <h1>{documentTitle}</h1>
-    <p className="document-draft">Draft · Unsigned</p>
+    <p className="document-draft">NON-FINAL</p>
     <div className="document-information">
       <dl>
         <Detail label="Patient name" value={patientName} />

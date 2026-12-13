@@ -233,7 +233,7 @@ test("A4 and plain text use the same validated clinical data while the working d
   const print = page.locator(".report-print");
   expect(await preview.locator("dl > div").filter({ hasText: "Accession number" }).locator("dd").textContent())
     .toBe(report.patient.cases[0].accession_number);
-  await expect(preview).toContainText("Draft · Unsigned");
+  await expect(preview).toContainText("NON-FINAL");
   await expect(preview).toContainText("de l’Étoile 山田, Élodie Anne-Marie");
   expect(text).toContain("Élodie Anne-Marie de l’Étoile 山田");
   const a4 = await preview.textContent() ?? "";
@@ -262,7 +262,7 @@ test("A4 and plain text use the same validated clinical data while the working d
   expect(report.patient.identifiers).toEqual(saved.patient.identifiers);
   expect(report.specimen_findings[1].gross_description).toBeNull();
   expect(report.signature).toBe(saved.signature);
-  expect(text).toContain("Status: Draft (unsigned)");
+  expect(text).toContain("Status: NON-FINAL");
   expect(text).toContain("000034");
   expect(a4).toContain("000012");
   expect(a4).not.toContain("000034");

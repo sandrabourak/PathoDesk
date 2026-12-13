@@ -6,6 +6,7 @@ from enum import StrEnum
 class ReportStatus(StrEnum):
     DRAFT = "draft"
     IN_PROGRESS = "in_progress"
+    READY_FOR_REVIEW = "ready_for_review"
     COMPLETED = "completed"
     FINALIZED = "finalized"
     AMENDMENT_IN_PROGRESS = "amendment_in_progress"
@@ -16,9 +17,24 @@ class ReportStatus(StrEnum):
 REPORT_STATUS_LABELS = {
     ReportStatus.DRAFT: "Draft",
     ReportStatus.IN_PROGRESS: "In progress",
+    ReportStatus.READY_FOR_REVIEW: "Ready for review",
     ReportStatus.COMPLETED: "Completed",
     ReportStatus.FINALIZED: "Finalized",
     ReportStatus.AMENDMENT_IN_PROGRESS: "Amendment in progress",
     ReportStatus.AMENDED: "Amended",
     ReportStatus.CANCELLED: "Cancelled",
 }
+
+PREPARATION_STATUSES = frozenset({ReportStatus.DRAFT, ReportStatus.IN_PROGRESS, ReportStatus.READY_FOR_REVIEW})
+WORKING_STATUSES = PREPARATION_STATUSES | {ReportStatus.AMENDMENT_IN_PROGRESS}
+REVIEW_TRANSITIONS = {
+    ReportStatus.DRAFT: ReportStatus.READY_FOR_REVIEW,
+    ReportStatus.IN_PROGRESS: ReportStatus.READY_FOR_REVIEW,
+    ReportStatus.READY_FOR_REVIEW: ReportStatus.DRAFT,
+}
+
+
+def document_label(*, sealed=False, authorized=False, amendment=False):
+    if not (sealed and authorized):
+        return "NON-FINAL"
+    return "AMENDED" if amendment else None

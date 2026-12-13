@@ -159,13 +159,19 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByRole("button", { name: "Correct case details" }).click();
   await expect(referralCorrection.getByLabel("Referring organization")).toHaveValue("Synthetic Clinic on the case");
   await referralCorrection.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Mark ready for review" }).click();
+  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
+  await page.reload();
+  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview.getByText(laboratoryNumber, { exact: true })).toBeVisible();
   await expect(preview.getByText("Synthetic fragment 🧪.")).toBeVisible();
   await expect(preview.getByText("Synthetic service")).toBeVisible();
   await expect(preview.getByText("Prof. Synthetic Referrer", { exact: true })).toBeVisible();
+  await expect(preview.getByText("NON-FINAL", { exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "Back to report" }).click();
+  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
   await page.getByRole("button", { name: "Correct case details" }).click();
   await referralCorrection.getByLabel("Referring organization").fill("Synthetic Referral Clinic");
   await referralCorrection.getByRole("button", { name: "Synthetic Referral Clinic", exact: true }).click();
@@ -175,6 +181,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await referralCorrection.getByRole("button", { name: "Save correction" }).click();
   await expect(referralCorrection).toBeHidden();
   await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Dr. New Synthetic Physician");
+  await expect(page.locator(".draft-label")).toHaveText("Draft");
   await page.getByRole("button", { name: "Correct case details" }).click();
   await referralCorrection.getByLabel("Requesting physician").fill("Dr. Synthetic Referrer");
   await referralCorrection.getByRole("button", { name: /^(Dr\. Synthetic Referrer) · Synthetic Referral Clinic$/ }).click();

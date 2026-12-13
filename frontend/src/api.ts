@@ -43,6 +43,7 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
         account_changed: "The account changed. Refresh the directory before editing it.",
         last_administrator: "This action would remove the last active Administrator.",
         report_not_assigned: "This report can only be edited by its assigned pathologist.",
+        invalid_report_status_transition: "The report status changed or this action is no longer available. Reopen the report to review its status.",
         assignment_not_allowed: "You do not have permission to change this assignment.",
         assignment_changed: "The case assignment has changed. Reopen the case before trying again.",
         pathologist_not_eligible: "The selected pathologist is no longer eligible.",

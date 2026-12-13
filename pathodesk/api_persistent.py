@@ -17,9 +17,10 @@ from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patie
 from .authentication import Principal, authenticated
 from .authorization import can_edit, guard
 from .permissions import OPERATING_LAB
+from .report_lifecycle import PREPARATION_STATUSES, document_label
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
-    CaseAssignment, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
+    CaseAssignment, ChangeReportStatus, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
     RegisterCase, RegisterPersistentPatient, SavePersistentDraft, SpecimenOrder,
 )
 from .clinical_repository import ClinicalError, case_specimens, fields, record, report_for_case
@@ -228,10 +229,12 @@ def case_report(case_id: UUID, session: Database):
 @router.get("/reports/{report_id}", dependencies=[guard('report.read', 'report_id')])
 def report_metadata(report_id: UUID, session: Database, principal: Annotated[Principal, Depends(authenticated)]):
     report = record(session, db.Report, report_id)
-    editable_status = report.status in {"draft", "in_progress"}
+    editable_status = report.status in PREPARATION_STATUSES
     return {
         **_report_metadata(session, report),
         "can_edit": report.status in drafts.WORKING_STATUSES and can_edit(report, principal.id, principal.permissions),
+        "can_manage_review": editable_status and "Pathologist" in principal.roles
+        and can_edit(report, principal.id, principal.permissions),
         "can_claim": (editable_status and report.assigned_pathologist_id is None
                       and {"case.handover", "draft.edit"} <= principal.permissions and "Pathologist" in principal.roles),
         "can_assign": editable_status and (
@@ -285,6 +288,8 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
     row, authorization, external = authorized_version(report_id, version_id, session, principal)
     findings = session.scalars(select(db.SpecimenFindings).where(db.SpecimenFindings.report_version_id == version_id)
                                .order_by(db.SpecimenFindings.position, db.SpecimenFindings.id))
+    label = document_label(sealed=row.sealed_at is not None, authorized=authorization is not None,
+                           amendment=bool(row.previous_version_id and row.amendment_reason))
     if external:
         report_fields = ("diagnosis", "clinical_information", "comments", "report_date",
                          "reporting_pathologist_name", "pathologist_title", "patient_snapshot", "case_snapshot")
@@ -293,8 +298,8 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
                            "special_stains", "molecular_studies")
         return {"report": {key: getattr(row, key) for key in report_fields},
                 "specimens": [{key: getattr(item, key) for key in specimen_fields} for item in findings],
-                "issued_at": authorization.issued_at}
-    return {"version": fields(row), "specimen_findings": [fields(item) for item in findings],
+                "issued_at": authorization.issued_at, "document_status": label}
+    return {"version": fields(row), "specimen_findings": [fields(item) for item in findings], "document_status": label,
             "authorization": fields(authorization) if authorization else None}
 
 
@@ -317,6 +322,12 @@ def release_lease(report_id: UUID, token: LeaseToken, session: Database, actor: 
 @router.get("/reports/{report_id}/draft", dependencies=[guard('report.read', 'report_id')])
 def draft_details(report_id: UUID, session: Database):
     return drafts.draft_details(session, record(session, db.Report, report_id), record(session, db.ReportDraft, report_id))
+
+
+@router.put("/reports/{report_id}/status", dependencies=[guard('draft.edit', 'report_id')])
+def change_report_status(report_id: UUID, command: ChangeReportStatus, session: Database, actor: Actor,
+                         principal: Annotated[Principal, Depends(authenticated)]):
+    return drafts.change_report_status(session, report_id, command, actor, principal)
 
 
 @router.post("/reports/{report_id}/draft", status_code=201, dependencies=[guard('draft.edit', 'report_id')])

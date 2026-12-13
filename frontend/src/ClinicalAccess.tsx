@@ -3,6 +3,7 @@ import { api, ApiError, errorMessage, post, put } from "./api";
 import { useAccess } from "./access";
 import { persistentPath, type PersistentCase } from "./persistence";
 import { ErrorText, Field, Modal } from "./ui";
+import { ReportStatusBadge } from "./ReportStatus";
 
 export function CaseAssignment({ record, close, saved }: { record: PersistentCase; close: () => void; saved: () => void }) {
   const [list, setList] = useState<{ id: string; name: string }[]>([]);
@@ -52,7 +53,7 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
 }
 
 type Issued = { id: string; report_id: string; report_date: string | null; issued_at: string };
-type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string };
+type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string; document_status?: string | null };
 
 export function RestrictedWorkspace() {
   const { can } = useAccess();
@@ -144,6 +145,7 @@ export function RestrictedWorkspace() {
       </form>
       <ul className="patient-results">{cases.map(item => <li key={item.id}>
         <strong>{item.accession_number}</strong>
+        <ReportStatusBadge status={item.report_status} />
         {can("case.assign") && <button className="button secondary" onClick={() => setAssignment(item)}>Case assignment</button>}
         {can("lease.force") && <button className="button secondary" onClick={() => void release(item)}>Release editing lease</button>}
       </li>)}</ul>
@@ -175,6 +177,7 @@ export function RestrictedWorkspace() {
     </Modal>}
     {can("issued.read") && selected && report && <Modal title="Issued report" close={() => { setSelected(undefined); setReport(undefined); }}>
       <div className="modal-scroll form-stack">
+        {report.document_status && <p>{report.document_status}</p>}
         {Object.entries(report.report).map(([field, value]) => value != null && <section key={field}>
           <h3>{field.replaceAll("_", " ")}</h3>
           <p>{typeof value === "object" ? JSON.stringify(value) : String(value)}</p>

@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, Field, StrictStr, field_validator
 from .drafts import CalendarDate, DraftPatientIdentifier, ReportDraft
 from .models import AdministrativeSex, PatientName, RecordModel
 from .referrals import NewReferral
+from .report_lifecycle import ReportStatus
 
 
 class PatientDemographics(RecordModel):
@@ -98,6 +99,10 @@ class DirectRegisterSpecimen(RegisterSpecimen, EditingContext):
 class DraftAccess(RecordModel):
     lease_id: UUID
     revision: int = Field(strict=True, ge=1)
+
+
+class ChangeReportStatus(DraftAccess):
+    status: ReportStatus
 
 
 class SavePersistentDraft(DraftAccess):

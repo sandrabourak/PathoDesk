@@ -26,6 +26,7 @@ def case_details(session, case):
     return {
         **fields(case),
         "report_id": report.id,
+        "report_status": report.status,
         "assigned_pathologist_id": report.assigned_pathologist_id,
         "specimens": [fields(row) for row in case_specimens(session, case.id)],
     }

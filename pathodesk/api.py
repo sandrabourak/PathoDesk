@@ -366,7 +366,7 @@ def validate_persistent_preview(
     for key in ("accession_number", "requesting_physician", "requesting_service", "date_received"):
         case[key] = getattr(registered_case, key)
     values = report.model_dump()
-    if not can_edit(registration, principal.id, principal.permissions):
+    if registration.status not in clinical_drafts.WORKING_STATUSES or not can_edit(registration, principal.id, principal.permissions):
         # Read-only users can preview the saved draft, even with a custom client.
         case["specimens"] = [item.model_dump(exclude={"sections", "expanded_findings", "findings_review_required"})
                              for item in current.case.specimens]

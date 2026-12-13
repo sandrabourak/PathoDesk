@@ -70,7 +70,7 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await expect(document).toContainText("Requesting service");
   await expect(document).toContainText("Synthetic consultation service");
   await expect(document).toContainText("Draft generation date");
-  await expect(document).toContainText("Draft · Unsigned");
+  await expect(document).toContainText("NON-FINAL");
   await expect(document).not.toContainText("Collection date");
   await expect(document).not.toContainText("Comment");
   await expect(document).not.toContainText("PathoDesk");

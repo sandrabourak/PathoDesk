@@ -311,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0010_laboratory_referrals")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0011_report_review_status")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -677,7 +677,7 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(connection.execute(select(patients)).all(), before)
 
     @contextmanager
-    def persistent_environment(self):
+    def persistent_environment(self, roles=("Development Superadmin",)):
         password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
         if not password:
             self.skipTest("Disposable runtime login password not supplied")
@@ -701,7 +701,7 @@ class PostgreSQLSchemaTests(TestCase):
                     {"system": "urn:race", "name": "Synthetic Concurrent System"},
                     {"system": "urn:synthetic:browser", "name": "Synthetic Browser Hospital"},
                 ]),
-            }), authenticated_fixture(actor), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
+            }), authenticated_fixture(actor, roles=roles), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
     def test_workspace_preferences_and_account_directory_are_user_scoped(self):
@@ -1093,7 +1093,7 @@ class PostgreSQLSchemaTests(TestCase):
         npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
         self.assertIsNotNone(npm, "Node.js and frontend dependencies are required")
         root = Path(__file__).resolve().parents[1]
-        with self.persistent_environment() as (owner, _), socket.socket() as listener:
+        with self.persistent_environment(roles=("Development Superadmin", "Pathologist")) as (owner, _), socket.socket() as listener:
             from pathodesk.api import library
 
             with owner() as connection:
@@ -1387,11 +1387,25 @@ class PostgreSQLSchemaTests(TestCase):
                         "save_id": str(uuid4())}
                 written = call("first", "PUT", report + "/draft", 200, json=save)
                 self.assertEqual(call("first", "GET", report + "/draft", 200)["last_save_id"], save["save_id"])
+                self.assertEqual(written["report_status"], "draft")
+                status_path = report + "/status"
+                change = {"lease_id": lease["lease_id"], "revision": written["revision"]}
+                call("admin", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
+                call("second", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
+                call("first", "PUT", status_path, 409, json={**change, "status": "finalized"})
+                self.assertEqual(call("first", "PUT", status_path, 200,
+                                      json={**change, "status": "ready_for_review"})["report_status"], "ready_for_review")
+                self.assertEqual(call("first", "PUT", status_path, 200,
+                                      json={**change, "status": "draft"})["report_status"], "draft")
+                call("first", "PUT", status_path, 200, json={**change, "status": "ready_for_review"})
+                written = call("first", "PUT", report + "/draft", 200, json={**change, "draft": written["draft"]})
+                self.assertEqual(written["report_status"], "ready_for_review")
                 recent_path = "/api/workspace/recent"
                 self.assertEqual(client.put(recent_path + "/" + case["report_id"], headers=actor_headers["first"]).status_code, 204)
                 [summary] = client.get(recent_path, headers=actor_headers["first"]).json()
                 self.assertEqual(summary["patient"], "Prepared Synthetic")
                 self.assertEqual(summary["specimens"], ["Synthetic biopsy"])
+                self.assertEqual(summary["status"], "ready_for_review")
                 self.assertNotIn("draft", summary)
                 self.assertEqual(client.get(recent_path, headers=actor_headers["second"]).json(), [])
                 self.assertEqual(written["draft"]["reporting_pathologist"], "Synthetic first")
@@ -1406,6 +1420,12 @@ class PostgreSQLSchemaTests(TestCase):
                 })
                 self.assertEqual(preview["report"]["diagnosis"], "Synthetic findings")
                 self.assertEqual(preview["report"]["reporting_pathologist"], "Synthetic first")
+                self.assertEqual(call("first", "GET", report, 200)["status"], "ready_for_review")
+                saved["sections"]["comments"] = "New synthetic clinical comments"
+                changed = call("first", "PUT", report + "/draft", 200, json={
+                    "lease_id": lease["lease_id"], "revision": written["revision"], "draft": saved,
+                })
+                self.assertEqual(changed["report_status"], "draft")
                 call("first", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": str(identities["first"]), "pathologist_id": str(identities["second"]),
                     "reason": "Handover",
@@ -1441,6 +1461,7 @@ class PostgreSQLSchemaTests(TestCase):
                         tables["report_versions"].c.id == version).values(sealed_at=instant))
                 call("external", "GET", historical, 404)
                 call("external", "HEAD", historical, 404)
+                self.assertEqual(call("first", "GET", historical, 200)["document_status"], "NON-FINAL")
                 with owner() as connection:
                     connection.execute(insert(tables["issued_report_access"]).values(version_id=version, user_id=identities["external"]))
                 call("external", "GET", historical, 404)
@@ -1448,11 +1469,27 @@ class PostgreSQLSchemaTests(TestCase):
                     connection.execute(insert(tables["report_version_authorizations"]).values(
                         report_version_id=version, authorized_at=instant, authorized_by=identities["first"],
                         issued_at=instant, issued_by=identities["first"]))
-                self.assertEqual(call("external", "GET", historical, 200)["report"]["diagnosis"], "Synthetic issued text")
+                issued = call("external", "GET", historical, 200)
+                self.assertEqual(issued["report"]["diagnosis"], "Synthetic issued text")
+                self.assertIsNone(issued["document_status"])
                 call("external", "HEAD", historical, 204)
                 self.assertEqual(len(call("external", "GET", "/issued-reports", 200)), 1)
                 call("external", "GET", report + "/versions", 403)
                 call("external", "GET", report + "/draft", 403)
+                call("external", "GET", report, 403)
+                call("external", "POST", report + "/preview", 403, json={})
+                call("external", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
+                with owner() as connection:
+                    connection.execute(update(tables["reports"]).where(
+                        tables["reports"].c.id == UUID(case["report_id"])).values(status="finalized"))
+                call("developer", "POST", report + "/lease", 409)
+                locked_preview = call("developer", "POST", report + "/preview", 200, json={
+                    "id": saved["id"], "case_id": saved["case"]["id"],
+                    "patient": {**saved["patient"], "cases": [{**saved["case"], "specimens": specimen_metadata}]},
+                    "diagnosis": "Forged preview diagnosis",
+                })
+                self.assertEqual(locked_preview["report"]["diagnosis"], "Synthetic findings")
+                self.assertEqual(call("external", "GET", historical, 200)["report"]["diagnosis"], "Synthetic issued text")
                 with owner() as connection:
                     connection.execute(delete(tables["issued_report_access"]).where(tables["issued_report_access"].c.version_id == version))
                 call("external", "GET", historical, 404)
@@ -2347,7 +2384,7 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(tables["users"]).values(
                     id=user, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
                 ))
-                for status in ("draft", "in_progress", "completed", "finalized", "amendment_in_progress", "amended", "cancelled"):
+                for status in ("draft", "in_progress", "ready_for_review", "completed", "finalized", "amendment_in_progress", "amended", "cancelled"):
                     connection.execute(update(reports).values(status=status))
                 with self.assertRaises(IntegrityError), connection.begin_nested():
                     connection.execute(update(reports).values(status="unsupported"))

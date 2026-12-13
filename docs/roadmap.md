@@ -102,3 +102,8 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **10-U02.** Referral directory action alignment, insufficient separation between names and statuses, and oversized search controls.
 - **10-U03.** Weak hierarchy and inefficient layout in laboratory preferences.
 - **10-U04.** Inconsistent Administration navigation button styling, underlined labels and insufficient separation from page content.
+
+## Phase 11 · Report lifecycle, audit and accountability
+
+- **11.1 · Report status management.** See the [status controls and export rules](report-status.md).
+- **11.2–11.5 · Planned.** Immutable audit infrastructure, report finalization and signing, amendments and addenda, and report history.

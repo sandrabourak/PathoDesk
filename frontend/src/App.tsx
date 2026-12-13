@@ -19,6 +19,7 @@ import { destination, destinationUrl, useNavigation, type Destination } from "./
 import { RecentReports, type RecentAccess } from "./RecentReports";
 import { Logo } from "./Logo";
 import { ReportPreview } from "./ReportPreview";
+import { ReportStatusBadge } from "./ReportStatus";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
 import { displayPatientDate } from "./patientRegistration";
@@ -673,6 +674,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function applyPersistentDraft(record: PersistentDraft, keepSelection = true) {
+    applyReportStatus(record);
     const next = restoreDraft(record.draft);
     savedDraftRef.current = next;
     setDraft(next);
@@ -686,6 +688,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     firstUnsavedAt.current = undefined;
     unconfirmedSave.current = undefined;
     setSaveFailed(false);
+  }
+
+  function applyReportStatus(record: PersistentDraft) {
+    if (record.report_status) setReportAccess(current => current ? { ...current, status: record.report_status } : current);
   }
 
   async function resumeLease(id: string) {
@@ -765,6 +771,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       const pending = unconfirmedSave.current;
       if (record && pending?.id === id && record.revision === pending.revision + 1 &&
           record.last_save_id === pending.saveId) {
+        applyReportStatus(record);
         savedDraftRef.current = restoreDraft(record.draft);
         setRevision(record.revision);
         setTemplateStates(record.templates);
@@ -1106,6 +1113,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         savedDraftRef.current = restoreDraft(record.draft);
         setRevision(record.revision);
         setTemplateStates(record.templates);
+        applyReportStatus(record);
         unconfirmedSave.current = undefined;
         firstUnsavedAt.current = Date.now();
         setSaveFailed(false);
@@ -1382,7 +1390,16 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable" : "Reports"}</h1>
           {view === "report" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : `Accession ${draft.accession}`}</p>}
         </div>
-        {view === "report" && draft && <div className="workspace-actions"><span className="draft-label">Draft</span>
+        {view === "report" && draft && <div className="workspace-actions"><ReportStatusBadge status={reportAccess?.status} />
+          {persistent && writable && reportAccess?.can_manage_review && lease && revision !== undefined &&
+            ["draft", "in_progress", "ready_for_review"].includes(reportAccess.status ?? "") &&
+            <button type="button" className="button secondary" disabled={busy || dirty || backgroundSave.current}
+              onClick={() => void perform(async () => {
+                const status = reportAccess.status === "ready_for_review" ? "draft" : "ready_for_review";
+                const record = await put<PersistentDraft>(persistentPath(`/reports/${draft.reportId}/status`),
+                  { status, revision, lease_id: lease.lease_id });
+                applyReportStatus(record);
+              })}>{reportAccess.status === "ready_for_review" ? "Return to Draft" : "Mark ready for review"}</button>}
           {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
             {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
           <button className="button secondary" onClick={() => setModal("preview")}><Icon name="eye" size={17} /> Preview report</button>
@@ -1432,6 +1449,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       {!modal && <ErrorText message={error} />}
       {view === "report" && !draft && canonicalCase && <section className="panel form-stack">
         <h2>{canonicalCase.accession_number}</h2>
+        <ReportStatusBadge status={canonicalCase.report_status} />
         <p>{canonicalCase.assigned_pathologist_id ? "Assigned to a pathologist" : "Unassigned"}</p>
         <p>No working draft has been created.</p>
         {claim}
@@ -1443,7 +1461,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         {canonicalCase && access.managed && reportAccess?.can_assign !== false && (access.can("case.assign") || access.can("case.handover")) &&
           <button type="button" className="button secondary" disabled={dirty || busy} onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</button>}
         {!writable && <><p role="status">{reportAccess?.can_edit === false ?
-          reportAccess.status && !["draft", "in_progress", "amendment_in_progress"].includes(reportAccess.status)
+          reportAccess.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress"].includes(reportAccess.status)
             ? "Read-only. This report is outside its editable workflow."
             : reportAccess.assigned_pathologist_id ? "Read-only. The report is assigned to another pathologist."
             : "Read-only. This case is unassigned or your account cannot edit it."

@@ -158,8 +158,11 @@ svg { flex-shrink: 0; }
 h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
 .workspace-subtitle { margin-top: var(--space-1); color: var(--text-secondary); font-size: var(--size-help); }
 .workspace-actions { display: flex; gap: 12px; align-items: center; }
-.draft-label { border-radius: 6px; border: 1px solid var(--periwinkle); background: var(--tint);
+.draft-label { border-radius: 6px; border: 1px solid var(--line); background: #edf0f5;
   padding: 4px 10px; font-size: var(--size-help); font-weight: var(--weight-semibold); }
+.draft-label[data-report-status="ready_for_review"] { background: #fbefce; border-color: #e4d095; color: #594211; }
+.draft-label[data-report-status="finalized"] { background: #e4f0e5; border-color: #bdd9c2; color: #294a34; }
+.draft-label[data-report-status="amended"] { background: #e6edfa; border-color: #c4d2ec; color: #2b4371; }
 .session-notice { display: flex; align-items: flex-start; gap: var(--space-2); margin-bottom: var(--space-card); font-size: var(--size-help);
   padding: var(--space-2) var(--space-3); border-left: 3px solid var(--pink-edge);
   border-radius: var(--radius-control); background: var(--pink-info); }
