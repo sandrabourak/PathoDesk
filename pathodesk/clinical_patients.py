@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 
 from . import db_models as db
+from .audit import changes_between
 from .clinical_commands import PatientDemographics
 from .clinical_repository import ClinicalError, audit, fields, identifier_owner, identifiers, patient_projection, record
 from .drafts import DraftPatientIdentifier
@@ -170,6 +171,7 @@ def correct_patient(session, patient_id, command, actor, today):
         if patient.revision != command.revision:
             raise ClinicalError(409, "stale_patient_revision", revision=patient.revision)
         changes = command.model_dump(include=set(PatientDemographics.model_fields), exclude_unset=True)
+        previous_values = {name: getattr(patient, name) for name in changes}
         original_identity = patient.first_name, patient.last_name, patient.birth_date
         previous_exceptions = patient.demographic_exceptions
         for name, value in changes.items():
@@ -187,10 +189,16 @@ def correct_patient(session, patient_id, command, actor, today):
         patient.modified_at = func.clock_timestamp()
         patient.modified_by = actor
         exceptions_changed = patient.demographic_exceptions != previous_exceptions
-        audit(session, actor, "patient.correct", "patient", patient_id, patient=patient_id, details={
-            "previous_demographic_exceptions": previous_exceptions,
-            "demographic_exceptions": patient.demographic_exceptions,
-        } if exceptions_changed else None)
+        recorded = changes_between(previous_values, changes)
+        if additions:
+            recorded.append({"field": "identifiers_added", "previous": [],
+                             "new": [{"system": item.system, "value": item.value} for item in additions]})
+        if recorded:
+            details = {"changes": recorded}
+            if exceptions_changed:
+                details.update(previous_demographic_exceptions=previous_exceptions,
+                               demographic_exceptions=patient.demographic_exceptions)
+            audit(session, actor, "patient.correct", "patient", patient_id, patient=patient_id, details=details)
         session.flush()
         session.refresh(patient)
         result = patient_details(session, patient)

@@ -311,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0011_report_review_status")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0012_audit_access")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -1335,6 +1335,10 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(tables["patients"]).values(
                     id=other_patient, laboratory_id=distant, first_name="Excluded", last_name="Synthetic",
                     birth_date=date(2000, 1, 1), revision=1))
+                other_case, other_report = uuid4(), uuid4()
+                connection.execute(insert(tables["cases"]).values(
+                    id=other_case, patient_id=other_patient, accession_number="EXCLUDED-SYNTHETIC"))
+                connection.execute(insert(tables["reports"]).values(id=other_report, case_id=other_case, status="draft"))
             for name, actor in identities.items():
                 key = token_urlsafe(32)
                 auth.store.put("session", key, {"user_id": str(actor), "subject": name,
@@ -1356,6 +1360,7 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(call("multiple", "GET", "/patients", 200), [])
                 self.assertEqual(call("accession", "GET", "/patients?given=Excluded", 200), [])
                 call("accession", "GET", f"/patients/{other_patient}", 404)
+                call("first", "POST", f"/reports/{other_report}/lease", 404)
                 patient = call("accession", "POST", "/patients", 201, json={
                     "first_name": "Prepared", "last_name": "Synthetic", "birth_date": "1980-01-01",
                 })
@@ -1365,22 +1370,32 @@ class PostgreSQLSchemaTests(TestCase):
                 })
                 self.assertIsNone(case["assigned_pathologist_id"])
                 case_path, report = f"/cases/{case['id']}", f"/reports/{case['report_id']}"
+                clinical_history = f"/api/audit/clinical?report_id={case['report_id']}&limit=100"
+                admin_history = "/api/audit/administrative"
+                call("first", "GET", f"/patients/{patient['id']}?intent=open", 200)
+                call("first", "GET", case_path + "?intent=open", 200)
+                call("first", "GET", report + "?intent=open", 200)
                 specimen = call("accession", "POST", case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
                 call("accession", "GET", report + "/draft", 403)
                 call("accession", "PUT", report + "/draft", 403, json={"draft": {"diagnosis": "Forged"}})
-                call("first", "POST", report + "/lease", 403)
+                unassigned_lease = call("first", "POST", report + "/lease", 201)
+                self.assertIsNone(call("first", "GET", report, 200)["assigned_pathologist_id"])
+                call("first", "DELETE", report + "/lease", 204, json={"lease_id": unassigned_lease["lease_id"]})
                 self.assertTrue(call("first", "GET", report, 200)["can_claim"])
-                self.assertFalse(call("first", "GET", report, 200)["can_edit"])
+                self.assertTrue(call("first", "GET", report, 200)["can_edit"])
+                collaborator = call("second", "POST", report + "/lease", 201)
                 call("accession", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
                 })
+                call("first", "POST", report + "/lease", 409)
+                call("second", "DELETE", report + "/lease", 204, json={"lease_id": collaborator["lease_id"]})
                 self.assertTrue(call("first", "GET", report, 200)["can_edit"])
-                self.assertFalse(call("second", "GET", report, 200)["can_edit"])
+                self.assertTrue(call("second", "GET", report, 200)["can_edit"])
                 draft = call("first", "GET", report + "/draft", 200)
                 self.assertEqual(draft["draft"]["sections"]["clinical_information"], "Synthetic referral text.")
                 self.assertEqual(draft["draft"]["reporting_pathologist"], "")
                 lease = call("first", "POST", report + "/lease", 201)
-                call("second", "POST", report + "/lease", 403)
+                call("second", "POST", report + "/lease", 409)
                 draft["draft"]["reporting_pathologist"] = "Spoofed pathologist"
                 draft["draft"]["sections"]["diagnosis"] = "Synthetic findings"
                 save = {"lease_id": lease["lease_id"], "revision": draft["revision"], "draft": draft["draft"],
@@ -1391,7 +1406,7 @@ class PostgreSQLSchemaTests(TestCase):
                 status_path = report + "/status"
                 change = {"lease_id": lease["lease_id"], "revision": written["revision"]}
                 call("admin", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
-                call("second", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
+                call("second", "PUT", status_path, 409, json={**change, "status": "ready_for_review"})
                 call("first", "PUT", status_path, 409, json={**change, "status": "finalized"})
                 self.assertEqual(call("first", "PUT", status_path, 200,
                                       json={**change, "status": "ready_for_review"})["report_status"], "ready_for_review")
@@ -1426,11 +1441,62 @@ class PostgreSQLSchemaTests(TestCase):
                     "lease_id": lease["lease_id"], "revision": written["revision"], "draft": saved,
                 })
                 self.assertEqual(changed["report_status"], "draft")
+                call("first", "POST", report + "/export", 204)
+                call("first", "DELETE", report + "/lease", 204, json={"lease_id": lease["lease_id"]})
+                other_lease = call("second", "POST", report + "/lease", 201)
+                other_draft = call("second", "GET", report + "/draft", 200)
+                other_draft["draft"]["case"]["specimens"][0]["sections"]["gross_description"] = "Synthetic tissue"
+                call("second", "PUT", report + "/draft", 200, json={
+                    "lease_id": other_lease["lease_id"], "revision": other_draft["revision"], "draft": other_draft["draft"],
+                })
+                self.assertEqual(call("second", "GET", report, 200)["assigned_pathologist_id"], str(identities["first"]))
+                call("second", "DELETE", report + "/lease", 204, json={"lease_id": other_lease["lease_id"]})
+                history = client.get(clinical_history, headers=actor_headers["first"]).json()
+                self.assertTrue({"case.access", "report.access", "report.preview", "report.export"} <= {row["action"] for row in history})
+                saves = [row for row in history if row["action"] == "draft.save"]
+                self.assertEqual(len(saves), 3)
+                self.assertEqual(saves[0]["actor_id"], str(identities["second"]))
+                self.assertIn({"field": "gross_description", "specimen_id": specimen["id"], "previous": "", "new": "Synthetic tissue"},
+                              saves[0]["details"]["changes"])
+                reset = next(row for row in history if row["action"] == "report.status_change"
+                             and row["details"]["reason"] == "clinical_content_changed")
+                self.assertEqual(reset["correlation_id"], saves[1]["correlation_id"])
+                self.assertEqual(client.get(clinical_history, headers=actor_headers["admin"]).status_code, 403)
+                self.assertEqual(client.get(clinical_history, headers=actor_headers["external"]).status_code, 403)
+                self.assertEqual(client.get(admin_history, headers=actor_headers["first"]).status_code, 403)
+                denied = client.get(admin_history + "?action=auth.access_denied", headers=actor_headers["admin"])
+                self.assertEqual(denied.status_code, 200, denied.text)
+                self.assertTrue(denied.json())
+                self.assertTrue(all(row["report_id"] is None and "fixture-token" not in str(row) for row in denied.json()))
+                rollback_lease = call("first", "POST", report + "/lease", 201)
+                rollback_before = call("first", "GET", report + "/draft", 200)
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_save_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'draft.save' THEN RAISE EXCEPTION 'fixture audit failure' USING ERRCODE = '23514'; END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_save_audit BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_save_audit()
+                    """)
+                try:
+                    rollback_before["draft"]["sections"]["diagnosis"] = "Synthetic rejected change"
+                    call("first", "PUT", report + "/draft", 409, json={
+                        "lease_id": rollback_lease["lease_id"], "revision": rollback_before["revision"],
+                        "draft": rollback_before["draft"],
+                    })
+                    restored = call("first", "GET", report + "/draft", 200)
+                    self.assertEqual(restored["revision"], rollback_before["revision"])
+                    self.assertEqual(restored["draft"]["sections"]["diagnosis"], "Synthetic findings")
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_save_audit ON audit_events")
                 call("first", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": str(identities["first"]), "pathologist_id": str(identities["second"]),
                     "reason": "Handover",
                 })
-                call("first", "PUT", report + "/draft", 403, json=save)
+                call("first", "PUT", report + "/draft", 409, json=save)
                 call("second", "POST", report + "/lease", 201)
                 self.assertEqual(call("second", "GET", report + "/draft", 200)["draft"]["sections"]["diagnosis"], "Synthetic findings")
                 active = call("admin", "GET", report + "/administrative-lease", 200)
@@ -1482,6 +1548,9 @@ class PostgreSQLSchemaTests(TestCase):
                                           json={**transition, "status": "ready_for_review"})["report_status"], "ready_for_review")
                     self.assertEqual(call("developer", "PUT", extra_report + "/status", 200,
                                           json={**transition, "status": "draft"})["report_status"], "draft")
+                    self.assertEqual(client.get(f"/api/audit/clinical?report_id={extra['report_id']}",
+                                                headers=actor_headers["developer"]).status_code, 200)
+                    self.assertEqual(client.get(admin_history, headers=actor_headers["developer"]).status_code, 200)
                     with owner() as connection:
                         event = tables["audit_events"]
                         self.assertEqual(set(connection.scalars(select(event.c.actor_id).where(
@@ -2119,9 +2188,11 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(connection.scalars(select(tables["referring_physicians"].c.name)).all(), ["Br. Synthetic"])
                 self.assertEqual(connection.scalars(select(tables["organizations"].c.name)).all(), ["Old case institution"])
                 event = tables["audit_events"]
-                self.assertEqual(connection.execute(select(event.c.actor_id, event.c.details).where(event.c.action == "case.correct")).one(),
-                                 (actor, {"development_only": True,
-                                          "fields": ["referring_organization_name", "requesting_physician", "requesting_service"]}))
+                event_actor, details = connection.execute(
+                    select(event.c.actor_id, event.c.details).where(event.c.action == "case.correct")).one()
+                self.assertEqual(event_actor, actor)
+                self.assertEqual(details["fields"], ["referring_organization_name", "requesting_physician", "requesting_service"])
+                self.assertIn({"field": "requesting_physician", "previous": "Br. Synthetic", "new": "Dr. Synthetic"}, details["changes"])
             stale = client.put(case_path, json={**correction, "draft_revision": corrected["draft_revision"]})
             self.assertEqual(stale.json()["detail"]["code"], "stale_case_metadata")
             with owner() as connection:

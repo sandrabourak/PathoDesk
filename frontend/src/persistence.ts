@@ -61,8 +61,8 @@ export async function persistentPatients(query: URLSearchParams, signal: AbortSi
   return records.map(patientRecord);
 }
 
-export async function persistentPatient(id: string) {
-  return patientRecord(await api<PersistentPatient>(persistentPath(`/patients/${id}`)));
+export async function persistentPatient(id: string, explicit = false) {
+  return patientRecord(await api<PersistentPatient>(persistentPath(`/patients/${id}${explicit ? "?intent=open" : ""}`)));
 }
 
 export const casePageSize = 25;

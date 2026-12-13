@@ -24,6 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .auth_store import AuthStore
 from .api_database import get_database_runtime
+from .audit import security_event
 from .db_models import User
 from .db_config import _bounded_integer
 from .db_runtime import DatabaseFailure
@@ -214,6 +215,7 @@ def browser_session(request: Request, auth: Authentication) -> dict:
         request.headers.get("origin") != auth.settings.origin or
         not compare_digest(request.headers.get("x-pathodesk-csrf", "").encode(), session["csrf"].encode())
     ):
+        security_event(request, UUID(session["user_id"]), "auth.access_denied", outcome="denied", operation="csrf")
         raise HTTPException(403, "The request could not be verified.")
     return session
 
@@ -330,8 +332,10 @@ def callback(request: Request, state: str = "", code: str = "", auth: Authentica
             destination = "/authentication-verified?resume=1" if pending.get("resume_user") else pending["destination"]
             response = redirect(auth.settings.origin + destination)
             cookie(response, COOKIE, key, max(0, int(expires - time())))
+        security_event(request, principal.id, "auth.login", operation="fresh_verification" if step_up else "oidc_callback")
         log.info("Authentication login accepted")
     except (httpx2.HTTPError, OAuthError, JoseError, ValueError, KeyError, TypeError, SQLAlchemyError, DatabaseFailure):
+        security_event(request, None, "auth.login_failed", outcome="failure", operation="oidc_callback")
         log.warning("Authentication login rejected")
         failure = "/authentication-verified?authentication=failed" if step_up or (
             pending and pending.get("resume_user")
@@ -358,8 +362,9 @@ def current_session(request: Request, principal: Principal = Depends(authenticat
 
 @router.post("/logout")
 def logout(request: Request, auth: Authentication = Depends(configured)):
-    browser_session(request, auth)
+    session = browser_session(request, auth)
     auth.store.revoke(request.cookies.get(COOKIE, ""))
+    security_event(request, UUID(session["user_id"]), "auth.logout")
     log.info("Authentication logout")
     url = auth.settings.origin + "/"
     try:

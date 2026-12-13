@@ -48,7 +48,7 @@ class AccountRoute(PersistentRoute):
 
 def record_provider_failure(request, actor, action):
     with get_database_runtime(request).transaction() as session:
-        audit(session, actor, "account.provider_failure", "user", None,
+        audit(session, actor, "account.provider_failure", "user", actor,
               details={"operation": action}, outcome="failure")
 
 
@@ -232,17 +232,21 @@ def edit(user_id: UUID, command: AccountEdit, request: Request, session: Databas
         if user.modified_at != command.expected_modified_at:
             raise ClinicalError(409, "account_changed")
         role_ids = validate_details(session, command, permissions, user_id)
+        values = command.model_dump(exclude={"expected_modified_at", "roles"})
+        changed_fields = sorted(field for field, value in values.items() if getattr(user, field) != value)
+        if not changed_fields and previous_roles == set(command.roles):
+            return
         if previous_roles != set(command.roles) or user.email != command.email:
             require_fresh_authentication(request)
         if ADMIN_ROLE not in command.roles:
             preserve_administrator(session, user, previous_roles)
         provider_for(request, user).update(user.oidc_subject, **profile(command))
-        for field, value in command.model_dump(exclude={"expected_modified_at", "roles"}).items():
+        for field, value in values.items():
             setattr(user, field, value)
         apply_roles(session, user_id, role_ids, principal.id)
         user.modified_at = func.clock_timestamp()
         audit(session, principal.id, "account.edited", "user", user.id,
-              details={"previous_roles": sorted(previous_roles), "roles": sorted(set(command.roles))})
+              details={"fields": changed_fields, "previous_roles": sorted(previous_roles), "roles": sorted(set(command.roles))})
 
 
 @router.post("/users/{user_id}/status/{active}", status_code=204, dependencies=[guard(MANAGE)])

@@ -464,6 +464,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const unconfirmedSave = useRef<{ id: string; revision: number; saveId: string; epoch: number } | undefined>(undefined);
   const [saveFailed, setSaveFailed] = useState(false);
   const [reportAccess, setReportAccess] = useState<ReportAccess>();
+  const [choseReadOnly, setChoseReadOnly] = useState(false);
+  const collaborativeChoices = useRef(new Map<string, string>());
   const [specimenAction, setSpecimenAction] = useState<{ id: string; action: SpecimenAction } | null>(null);
   const [removal, setRemoval] = useState<{ draft: Draft; selectedId: string; dirty: boolean } | null>(null);
   const cancelSpecimenAction = useRef<HTMLButtonElement>(null);
@@ -709,12 +711,34 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     return acquireLease(id);
   }
 
-  async function loadPersistentReport(id: string, caseId: string, navigateToEditor = true, knownAccess?: ReportAccess) {
+  async function collaborativeEditing(id: string, info: PersistentCase, eligibility: ReportAccess, requestEdit: boolean) {
+    const assigned = info.assigned_pathologist_id === undefined ? eligibility.assigned_pathologist_id : info.assigned_pathologist_id;
+    if (!assigned || assigned === access.id || leaseRef.current?.id === id) return true;
+    const key = `pathodesk.collaboration.${access.id}.${id}.${assigned}`;
+    let previous = collaborativeChoices.current.get(key);
+    try { previous ??= sessionStorage.getItem(key) ?? undefined; } catch { /* The tab still keeps an in-memory choice. */ }
+    if (previous === "edit" || (previous === "read" && !requestEdit)) return previous === "edit";
+    const name = info.assigned_pathologist_name ?? eligibility.assigned_pathologist_name ?? "another pathologist";
+    const answer = await decide({ title: "Case assigned to another pathologist",
+      message: `This case is assigned to ${name}. You can edit this report without changing its assignment. Your changes will be recorded in the report history.`,
+      actions: [{ label: "Open read-only", value: "read" }, { label: "Edit report", value: "edit" }],
+    });
+    const choice = answer === "edit" ? "edit" : "read";
+    collaborativeChoices.current.set(key, choice);
+    try { sessionStorage.setItem(key, choice); } catch { /* In-memory choice remains available. */ }
+    return choice === "edit";
+  }
+
+  async function loadPersistentReport(id: string, caseId: string, navigateToEditor = true, knownAccess?: ReportAccess,
+                                      requestEdit = false) {
     const info = await api<PersistentCase>(persistentPath(`/cases/${caseId}`));
     const eligibility = knownAccess ?? await api<ReportAccess>(reportPath(id));
     let record = await readDraft(id);
     let token: Lease | undefined;
-    if (access.can("draft.edit") && eligibility.can_edit !== false) {
+    const mayEdit = access.can("draft.edit") && eligibility.can_edit !== false;
+    const shouldEdit = mayEdit && await collaborativeEditing(id, info, eligibility, requestEdit);
+    setChoseReadOnly(mayEdit && !shouldEdit);
+    if (shouldEdit) {
       try { token = await resumeLease(id); }
       catch (cause) {
         if (!(cause instanceof ApiError && [403, 409].includes(cause.status))) throw cause;
@@ -749,11 +773,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     }
   }
 
-  async function refreshEditing(reload: boolean) {
+  async function refreshEditing(reload: boolean, requestEdit = false) {
     if (!draft || (reload && !await allowReplacement(false))) return;
     const id = draft.reportId;
     if (reload || !dirty) {
-      await loadPersistentReport(id, draft.caseId, reload);
+      await loadPersistentReport(id, draft.caseId, reload, undefined, requestEdit);
       return;
     }
     const eligibility = await api<ReportAccess>(reportPath(id));
@@ -924,9 +948,9 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     });
   }
 
-  async function loadPatient(id: string, confirmedMessage?: string) {
+  async function loadPatient(id: string, confirmedMessage?: string, explicit = false) {
       const [record, linkedReports] = await Promise.all([
-        persistent ? persistentPatient(id) : api<PatientRecord>(`/patients/${id}`),
+        persistent ? persistentPatient(id, explicit) : api<PatientRecord>(`/patients/${id}`),
         persistent ? patientCases(id) : api<ReportSummary[]>(`/patients/${id}/reports`),
       ]).catch(cause => {
         if (confirmedMessage) throw new Error(`${confirmedMessage} Search for the patient again to retrieve the record.`);
@@ -953,7 +977,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   function openCasePreparation(id: string) {
     void perform(async () => {
       const match = reports.find(item => item.id === id);
-      if (match?.case_id) setPreparedCase(await api<PersistentCase>(persistentPath(`/cases/${match.case_id}`)));
+      if (match?.case_id) setPreparedCase(await api<PersistentCase>(persistentPath(`/cases/${match.case_id}?intent=open`)));
     });
   }
 
@@ -1026,6 +1050,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         return;
       }
       await perform(async () => {
+        const explicit = !direct || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type !== "reload";
         let releaseAfterNavigation = !dirty;
         if (delta && view === "report" && dirty && next.page !== "report") {
           const choice = await decide({ title: "Unsaved report changes",
@@ -1067,12 +1092,12 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           } else {
             if (!flushed && !await allowReplacement()) return;
             if (persistent) {
-              const metadata = await api<ReportAccess>(reportPath(next.id));
+              const metadata = await api<ReportAccess>(reportPath(next.id) + (explicit ? "?intent=open" : ""));
               await loadPersistentReport(next.id, metadata.case_id, false, metadata);
             } else openDraft(await api<StoredReport>(`/reports/drafts/${next.id}`), false);
           }
         } else if (next.page === "patient") {
-          await loadPatient(next.id);
+          await loadPatient(next.id, undefined, explicit);
         }
         if (next.page !== "report" && persistent && releaseAfterNavigation) letGo();
         setModal(startReport && next.page === "patient" ? "new" : null);
@@ -1363,6 +1388,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const outsideWorkflow = reportAccess?.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress"].includes(reportAccess.status);
   const readOnlyReason = outsideWorkflow ? "Read-only. This report is outside its editable workflow."
     : !access.can("draft.edit") ? "Read-only. Your permissions do not allow editing this report."
+      : choseReadOnly ? "Read-only. You chose to open this report without editing."
       : reportAccess?.can_edit === false && !assignee ? "Read-only. This case is unassigned."
         : reportAccess?.can_edit === false && assignee !== access.id ? `Read-only. ${assignmentLabel}.`
           : "Read-only. Editing access is unavailable.";
@@ -1374,7 +1400,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     if (canonicalCase?.id !== record.id) return;
     setCanonicalCase(current => current?.id === record.id ? { ...current, ...assignment } : current);
     setReportAccess(current => current?.case_id === record.id ? { ...current, ...assignment } : current);
-    if (record.assigned_pathologist_id !== assignment.assigned_pathologist_id) letGo();
+    if (record.assigned_pathologist_id === access.id &&
+        record.assigned_pathologist_id !== assignment.assigned_pathologist_id) letGo();
   }
 
   const claim = canClaim && <button className="button primary" disabled={busy || dirty} onClick={() => void perform(async () => {
@@ -1462,6 +1489,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         <p>{assignmentLabel}</p>
         <p>No working draft has been created.</p>
         {claim}
+        {choseReadOnly && <button className="button secondary" onClick={() => void perform(() =>
+          loadPersistentReport(canonicalCase.report_id, canonicalCase.id, false, undefined, true))}>Edit report</button>}
         {!canClaim && reportAccess?.can_edit === false && <p role="status">{readOnlyReason}</p>}
       </section>}
       {view === "report" && savedNotice && !dirty && <p role="status">{persistent ? "Draft saved to PostgreSQL." : "Saved for this session."}</p>}
@@ -1473,7 +1502,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           <button type="button" className="button secondary" disabled={dirty || busy} onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</button>}
         {!writable && <><p role="status">{readOnlyReason}</p>
           {!lease && !needsReload && reportAccess?.can_edit !== false && <button className="button secondary" disabled={busy}
-            onClick={() => void perform(() => refreshEditing(false))}>Retry editing</button>}
+            onClick={() => void perform(() => refreshEditing(false, true))}>{choseReadOnly ? "Edit report" : "Retry editing"}</button>}
           <button className="button secondary" disabled={busy} onClick={() => void perform(reviewSavedDraft)}>Preview saved version</button>
           <button className="button secondary" disabled={busy} onClick={() => void perform(() => refreshEditing(true))}>Reopen saved draft</button>
         </>}

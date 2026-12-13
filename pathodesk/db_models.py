@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint,
-    Integer, LargeBinary, MetaData, String, Text, UniqueConstraint, func, text,
+    Index, Integer, LargeBinary, MetaData, String, Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -394,6 +394,9 @@ class EditingLock(Base):
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     __table_args__ = (
+        Index("ix_audit_events_chronology", "occurred_at", "id"),
+        Index("ix_audit_events_report_chronology", "report_id", "occurred_at", "id"),
+        Index("ix_audit_events_patient_chronology", "patient_id", "occurred_at", "id"),
         CheckConstraint("(actor_type = 'user' AND actor_id IS NOT NULL) OR "
                         "(actor_type = 'system' AND actor_id IS NULL)", name="audit_actor"),
     )

@@ -56,11 +56,12 @@ def assign(session, case_id, command, actor):
             report.modified_by = actor
             report.modified_at = func.clock_timestamp()
             lease = session.get(db.EditingLock, report.id)
-            if lease is not None:
+            releases_outgoing = lease is not None and current is not None and lease.user_id == current
+            if releases_outgoing:
                 session.delete(lease)
             audit(session, actor, "case.assign", "case", case_id, report=report.id, details={
                 "from": str(current) if current else None, "to": str(target) if target else None,
-                "reason": reason, "operation": operation, "lease_released": lease is not None,
+                "reason": reason, "operation": operation, "lease_released": releases_outgoing,
             })
         result = assignment_details(session, report)
     return result

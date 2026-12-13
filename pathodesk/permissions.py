@@ -12,10 +12,11 @@ REFERRAL_ENTRY = ("referral.read", "referral.create")
 ROLE_DEFAULTS = {
     "Development Superadmin": (*PATIENTS, *ACCESSION, *PATHOLOGY, "draft.override", "lease.force", "issued.read",
                                "account.directory", "account.manage", "account.manage_administrators", "demo.manage",
-                               *LAB_ADMINISTRATION, "referral.create"),
-    "Administrator": ("case.read", "case.assign", "lease.force", "account.directory", "account.manage", *LAB_ADMINISTRATION),
+                               *LAB_ADMINISTRATION, "referral.create", "audit.clinical", "audit.administrative"),
+    "Administrator": ("case.read", "case.assign", "lease.force", "account.directory", "account.manage",
+                      *LAB_ADMINISTRATION, "audit.administrative"),
     "Accessioning Staff": (*PATIENTS, *ACCESSION, *REFERRAL_ENTRY),
-    "Pathologist": (*PATIENTS, "case.read", "case.register", "case.prepare", *PATHOLOGY, *REFERRAL_ENTRY),
+    "Pathologist": (*PATIENTS, "case.read", "case.register", "case.prepare", *PATHOLOGY, *REFERRAL_ENTRY, "audit.clinical"),
     "External Clinician": ("issued.read",),
 }
 PERMISSIONS = frozenset(code for grants in ROLE_DEFAULTS.values() for code in grants)

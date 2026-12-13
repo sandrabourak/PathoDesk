@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from . import db_models as db
+from .audit import changes_between
 from .clinical_patients import check_validation
 from .clinical_repository import (
     ClinicalError, assignment_details, audit, case_specimens, fields, identifiers, patient_projection, record, report_for_case,
@@ -77,6 +78,7 @@ def register_case(session, patient_id, command, actor, timezone):
         session.add(report)
         session.flush()
         audit(session, actor, "case.register", "case", case_id, patient=patient_id, report=report.id)
+        audit(session, actor, "report.create", "report", report.id, patient=patient_id, report=report.id)
         if command.clinical_information:
             from .clinical_drafts import initialize_draft
 
@@ -100,13 +102,14 @@ def apply_case_correction(session, case, report, command, actor, timezone):
            for row in case_specimens(session, case.id)):
         raise ClinicalError(422, "receipt_before_collection")
     values = case_values(session, command, actor, case)
-    changed_fields = sorted(name for name, value in values.items() if getattr(case, name) != value)
+    changes = changes_between({name: getattr(case, name) for name in values}, values)
     for name, value in values.items():
         setattr(case, name, value)
     case.modified_at = func.greatest(func.clock_timestamp(), case.modified_at + timedelta(microseconds=1))
     case.modified_by = actor
-    audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id,
-          details={"fields": changed_fields})
+    if changes:
+        audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id,
+              details={"fields": [change["field"] for change in changes], "changes": changes})
     session.flush()
     session.refresh(case)
 

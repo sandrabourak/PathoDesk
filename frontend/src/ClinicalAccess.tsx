@@ -37,7 +37,7 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
   return <Modal title="Case assignment" subtitle={record.accession_number} close={close} size="small-modal">
     <form onSubmit={submit}>
       <div className="modal-scroll form-stack">
-        <p>Changing the assignment releases any current editing lease. Saved findings are retained.</p>
+        <p>Handover releases the previous assignee’s lease if they hold it. A collaborator can finish editing. Saved findings are retained.</p>
         <Field label="Assigned pathologist"><select name="pathologist" value={selected}
           onChange={event => setSelected(event.target.value)}>
           <option value="">Unassigned</option>
@@ -112,7 +112,8 @@ export function RestrictedWorkspace() {
   }, [selected]);
   async function read(item: Issued, checking = false) {
     try {
-      const current = await api<IssuedReport>(persistentPath(`/reports/${item.report_id}/versions/${item.id}`));
+      const current = await api<IssuedReport>(persistentPath(
+        `/reports/${item.report_id}/versions/${item.id}?intent=${checking ? "export" : "open"}`));
       if (checking) {
         const url = URL.createObjectURL(new Blob([JSON.stringify(current, null, 2)], { type: "application/json" }));
         const link = document.createElement("a");

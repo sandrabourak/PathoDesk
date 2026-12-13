@@ -274,3 +274,52 @@ test("the editor distinguishes unassigned, assigned elsewhere, and missing edit 
   await page.reload();
   await expect(page.getByText("Read-only. Your permissions do not allow editing this report.", { exact: true })).toBeVisible();
 });
+
+test("collaborating on an assigned report confirms only once per tab and keeps assignment", async ({ page }) => {
+  let leases = 0;
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic editor", roles: ["Pathologist"], csrf: "fixture",
+    permissions: ["patient.read", "case.read", "report.read", "draft.edit", "case.handover"],
+  } }));
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/workspace/recent/**", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/persistent/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const assignment = { assigned_pathologist_id: pathologist, assigned_pathologist_name: "Synthetic Colleague" };
+    if (path.endsWith("/cases/" + caseId)) return route.fulfill({ json: {
+      id: caseId, report_id: reportId, accession_number: "SYN-COLLAB", specimens: [], ...assignment,
+    } });
+    if (path.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
+      case_id: caseId, status: "draft", can_edit: true, can_claim: false, ...assignment,
+    } });
+    if (path.endsWith("/lease")) {
+      if (request.method() === "POST") leases++;
+      return route.fulfill({ json: { lease_id: caseId, expires_at: "2030-01-01T12:00:00Z" } });
+    }
+    if (path.endsWith("/draft")) return route.fulfill({ json: { revision: 1, templates: {}, draft: {
+      id: reportId, patient: { id: patient, identifiers: [] },
+      case: { id: caseId, accession_number: "SYN-COLLAB", specimens: [] }, sections: {}, template_contributions: [],
+    } } });
+    return route.fulfill({ status: 404 });
+  });
+  const prompt = page.getByRole("dialog", { name: "Case assigned to another pathologist" });
+  await page.goto("/reports/" + reportId);
+  await expect(prompt).toContainText("This case is assigned to Synthetic Colleague.");
+  expect(leases).toBe(0);
+  await prompt.getByRole("button", { name: "Open read-only" }).click();
+  await expect(page.getByText("Read-only. You chose to open this report without editing.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Read-only. You chose to open this report without editing.")).toBeVisible();
+  await expect(prompt).toBeHidden();
+  await page.getByRole("button", { name: "Edit report", exact: true }).click();
+  await prompt.getByRole("button", { name: "Edit report", exact: true }).click();
+  await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
+  await expect(page.getByText("Assigned to Synthetic Colleague", { exact: true })).toBeVisible();
+  expect(leases).toBe(1);
+  await page.reload();
+  await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
+  await expect(prompt).toBeHidden();
+});

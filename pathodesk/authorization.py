@@ -38,6 +38,7 @@ RESOURCE = {"patient_id": db.Patient, "case_id": db.Case, "specimen_id": db.Spec
 
 def guard(permission, *resource_ids):
     def authorize(request: Request, principal=Depends(authenticated)):
+        request.state.audit_actor = principal.id
         check_permission(principal, permission)
         if resource_ids:
             with get_database_runtime(request).session() as session:
@@ -47,6 +48,7 @@ def guard(permission, *resource_ids):
                     except ValueError:
                         raise ClinicalError(404, "record_not_found") from None
                     if owned_patient(session, RESOURCE[key], identity) is None:
+                        request.state.audit_scope_denied = True
                         raise ClinicalError(404, "record_not_found")
     authorize.clinical_policy = True
     return Depends(authorize)
@@ -60,17 +62,17 @@ def live_permissions(session, user_id):
 
 
 def can_edit(report, actor, codes):
-    return "draft.edit" in codes and ("draft.override" in codes or report.assigned_pathologist_id == actor)
+    return "draft.edit" in codes
 
 
 def report_editor(session, report, actor):
-    """Enforce assignment while the caller owns the report row lock."""
+    """Recheck editing permission and laboratory ownership under the report lock."""
     if session.info.get("principal") is None:
         return  # Offline synthetic services use an explicit non-HTTP actor.
     if owned_patient(session, db.Report, report.id) is None:
         raise ClinicalError(404, "record_not_found")
     if not can_edit(report, actor, live_permissions(session, actor)):
-        raise ClinicalError(403, "report_not_assigned")
+        raise ClinicalError(403, "permission_denied")
 
 
 def require_declared_policy(router):

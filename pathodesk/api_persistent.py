@@ -1,7 +1,7 @@
 """Local synthetic-only transport for PostgreSQL clinical operations."""
 
-from typing import Annotated
-from uuid import UUID
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
@@ -11,10 +11,12 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from . import clinical_assignment as assignment
 from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patients as patients, db_models as db
 from .authentication import Principal, authenticated
+from .audit import audit, security_event
 from .authorization import can_edit, guard
 from .permissions import OPERATING_LAB
 from .report_lifecycle import PREPARATION_STATUSES, document_label
@@ -39,6 +41,11 @@ class PersistentRoute(APIRoute):
             try:
                 return await handler(request)
             except ClinicalError as error:
+                background = request.method == "HEAD" or (request.method == "PUT" and self.path.endswith("/lease"))
+                if not background and (error.status == 403 or getattr(request.state, "audit_scope_denied", False)):
+                    await run_in_threadpool(security_event, request, getattr(request.state, "audit_actor", None),
+                                            "auth.access_denied", outcome="denied",
+                                            operation=f"{request.method} {self.path}")
                 return JSONResponse(status_code=error.status, content=jsonable_encoder({"detail": error.detail}))
             except (RequestValidationError, ValidationError) as error:
                 issues = [{"code": item["type"], "path": item["loc"]} for item in error.errors()]
@@ -55,6 +62,7 @@ router = APIRouter(prefix="/api/persistent", route_class=PersistentRoute, depend
 def clinical_session(principal: Annotated[Principal, Depends(authenticated)],
                      session: Annotated[Session, Depends(get_database_session)]):
     session.info["principal"] = principal
+    session.info["audit_correlation"] = uuid4()
     return session
 
 
@@ -127,8 +135,12 @@ def patient_by_identifier(system: str, value: str, session: Database):
 
 
 @router.get("/patients/{patient_id}", dependencies=[guard('patient.read', 'patient_id')])
-def patient_details(patient_id: UUID, session: Database):
-    return patients.patient_details(session, record(session, db.Patient, patient_id))
+def patient_details(patient_id: UUID, session: Database, actor: Actor, intent: Literal["open"] | None = None):
+    result = patients.patient_details(session, record(session, db.Patient, patient_id))
+    if intent:
+        audit(session, actor, "patient.access", "patient", patient_id, patient=patient_id)
+        session.commit()
+    return result
 
 
 @router.patch("/patients/{patient_id}", dependencies=[guard('patient.correct', 'patient_id')])
@@ -162,8 +174,13 @@ def search_cases(accession: str, session: Database, exact: bool = False, limit: 
 
 
 @router.get("/cases/{case_id}", dependencies=[guard('case.read', 'case_id')])
-def case_details(case_id: UUID, session: Database):
-    return cases.case_details(session, record(session, db.Case, case_id))
+def case_details(case_id: UUID, session: Database, actor: Actor, intent: Literal["open"] | None = None):
+    case = record(session, db.Case, case_id)
+    result = cases.case_details(session, case)
+    if intent:
+        audit(session, actor, "case.access", "case", case_id, patient=case.patient_id, report=result["report_id"])
+        session.commit()
+    return result
 
 
 @router.put("/cases/{case_id}", dependencies=[guard('case.prepare', 'case_id')])
@@ -227,10 +244,11 @@ def case_report(case_id: UUID, session: Database):
 
 
 @router.get("/reports/{report_id}", dependencies=[guard('report.read', 'report_id')])
-def report_metadata(report_id: UUID, session: Database, principal: Annotated[Principal, Depends(authenticated)]):
+def report_metadata(report_id: UUID, session: Database, principal: Annotated[Principal, Depends(authenticated)],
+                    intent: Literal["open"] | None = None):
     report = record(session, db.Report, report_id)
     editable_status = report.status in PREPARATION_STATUSES
-    return {
+    result = {
         **_report_metadata(session, report),
         "can_edit": report.status in drafts.WORKING_STATUSES and can_edit(report, principal.id, principal.permissions),
         "can_manage_review": editable_status and principal.has_role("Pathologist")
@@ -243,6 +261,10 @@ def report_metadata(report_id: UUID, session: Database, principal: Annotated[Pri
             )) or ("case.handover" in principal.permissions and report.assigned_pathologist_id == principal.id)
         ),
     }
+    if intent:
+        audit(session, principal.id, "report.access", "report", report_id, report=report_id)
+        session.commit()
+    return result
 
 
 @router.get("/reports/{report_id}/versions", dependencies=[guard('report.read', 'report_id')])
@@ -284,7 +306,7 @@ def verify_version_access(report_id: UUID, version_id: UUID, session: Database,
 
 @router.get("/reports/{report_id}/versions/{version_id}", dependencies=[guard(('report.read', 'issued.read'), 'report_id')])
 def historical_version(report_id: UUID, version_id: UUID, session: Database,
-                       principal: Annotated[Principal, Depends(authenticated)]):
+                       principal: Annotated[Principal, Depends(authenticated)], intent: Literal["open", "export"] | None = None):
     row, authorization, external = authorized_version(report_id, version_id, session, principal)
     findings = session.scalars(select(db.SpecimenFindings).where(db.SpecimenFindings.report_version_id == version_id)
                                .order_by(db.SpecimenFindings.position, db.SpecimenFindings.id))
@@ -296,11 +318,17 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
         specimen_fields = ("specimen_identifier", "specimen_name", "specimen_type", "anatomical_source",
                            "gross_description", "microscopic_description", "immunohistochemistry",
                            "special_stains", "molecular_studies")
-        return {"report": {key: getattr(row, key) for key in report_fields},
-                "specimens": [{key: getattr(item, key) for key in specimen_fields} for item in findings],
-                "issued_at": authorization.issued_at, "document_status": label}
-    return {"version": fields(row), "specimen_findings": [fields(item) for item in findings], "document_status": label,
-            "authorization": fields(authorization) if authorization else None}
+        result = {"report": {key: getattr(row, key) for key in report_fields},
+                  "specimens": [{key: getattr(item, key) for key in specimen_fields} for item in findings],
+                  "issued_at": authorization.issued_at, "document_status": label}
+    else:
+        result = {"version": fields(row), "specimen_findings": [fields(item) for item in findings],
+                  "document_status": label, "authorization": fields(authorization) if authorization else None}
+    if intent:
+        audit(session, principal.id, "report.export" if intent == "export" else "report.access",
+              "report_version", version_id, report=report_id, details={"operation": "historical_version"})
+        session.commit()
+    return result
 
 
 @router.post("/reports/{report_id}/lease", status_code=201, dependencies=[guard('draft.edit', 'report_id')])
@@ -322,6 +350,15 @@ def release_lease(report_id: UUID, token: LeaseToken, session: Database, actor: 
 @router.get("/reports/{report_id}/draft", dependencies=[guard('report.read', 'report_id')])
 def draft_details(report_id: UUID, session: Database):
     return drafts.draft_details(session, record(session, db.Report, report_id), record(session, db.ReportDraft, report_id))
+
+
+@router.post("/reports/{report_id}/export", status_code=204, dependencies=[guard("report.read", "report_id")])
+def record_pdf_export(report_id: UUID, session: Database, actor: Actor):
+    with session.begin():
+        record(session, db.ReportDraft, report_id)
+        audit(session, actor, "report.export", "report", report_id, report=report_id,
+              details={"operation": "browser_print_requested"})
+    return Response(status_code=204)
 
 
 @router.put("/reports/{report_id}/status", dependencies=[guard('draft.edit', 'report_id')])

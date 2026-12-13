@@ -1,6 +1,6 @@
 # Report status
 
-New persistent reports start as Draft. A pathologist with editing access can mark a saved report Ready for review or return it to Draft. This action is optional. The same report row lock, assigned-editor policy, lease and expected draft revision apply to status changes. Existing audit events record the actor, old and new codes and reason. A saved change to report narrative, date, case details or specimen data returns a ready report to Draft. Closing the editor, previewing, exporting and saving the same clinical content preserve readiness. The temporary workspace remains a synthetic draft workspace.
+New persistent reports start as Draft. A pathologist with editing access can mark a saved report Ready for review or return it to Draft. This action is optional. The same report row lock, laboratory access policy, lease and expected draft revision apply to status changes. Existing audit events record the actor, old and new codes and reason. A saved change to report narrative, date, case details or specimen data returns a ready report to Draft. Closing the editor, previewing, exporting and saving the same clinical content preserve readiness. The temporary workspace remains a synthetic draft workspace.
 
 The persistent `PUT /api/persistent/reports/{id}/status` endpoint takes the target `status`, the current draft `revision` and `lease_id`. It returns the existing draft response envelope with `report_status` outside the serialized draft. Draft save and retrieval use the same outer field.
 

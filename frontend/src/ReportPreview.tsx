@@ -104,6 +104,8 @@ function printString(value: string) {
 export function ReportPreview({ draft, close, persistent = false }: { draft: Draft; close: () => void; persistent?: boolean }) {
   const { available } = useAccess();
   const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot } | { source: Draft; error: string } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [generated] = useState(() => new Intl.DateTimeFormat("en-GB").format(new Date()));
   const current = result?.source === draft ? result : null;
   const report = current && "report" in current ? current.report : null;
@@ -137,7 +139,14 @@ export function ReportPreview({ draft, close, persistent = false }: { draft: Dra
     </div>
     <footer className="modal-footer">
       <button className="button secondary" onClick={close}>Back to report</button>
-      <button className="button primary" disabled={!report} onClick={() => { if (report) window.print(); }}>Print / Save PDF</button>
+      <ErrorText message={exportError} />
+      <button className="button primary" disabled={!report || !available || exporting} onClick={() => {
+        if (!persistent) { window.print(); return; }
+        setExportError("");
+        setExporting(true);
+        void post(`/persistent/reports/${draft.reportId}/export`, {}).then(() => window.print())
+          .catch(cause => setExportError(errorMessage(cause))).finally(() => setExporting(false));
+      }}>Print / Save PDF</button>
     </footer>
     {report && available && createPortal(<div className="report-print">
       <style>{`@media print { @page pathology {

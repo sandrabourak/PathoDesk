@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, Field, StrictStr, field_validator
 from sqlalchemy import func
 
 from . import db_models as db
+from .audit import changes_between
 from .api_accounts import require_fresh_authentication
 from .api_persistent import Actor, Database, PersistentRoute, laboratory
 from .authorization import guard, live_permissions, require_declared_policy
@@ -45,15 +46,19 @@ def update_entry(session, row, command, actor, resource, action):
     changes = {key: value for key, value in command.model_dump(exclude={"expected_modified_at"}).items()
                if getattr(row, key) != value}
     if changes:
+        recorded = changes_between({key: getattr(row, key) for key in changes}, changes)
         for key, value in changes.items():
             setattr(row, key, value)
         row.modified_by = actor
         row.modified_at = func.greatest(func.clock_timestamp(), row.modified_at + timedelta(microseconds=1))
         if "is_active" in changes:
-            audit(session, actor, "referral.reactivate" if row.is_active else "referral.deactivate", resource, row.id)
+            audit(session, actor, "referral.reactivate" if row.is_active else "referral.deactivate", resource, row.id,
+                  details={"changes": [change for change in recorded if change["field"] == "is_active"]})
         updated_fields = sorted(set(changes) - {"is_active"})
         if updated_fields:
-            audit(session, actor, action, resource, row.id, details={"fields": updated_fields})
+            audit(session, actor, action, resource, row.id, details={
+                "fields": updated_fields, "changes": [change for change in recorded if change["field"] in updated_fields],
+            })
         session.flush()
         session.refresh(row)
     return fields(row)

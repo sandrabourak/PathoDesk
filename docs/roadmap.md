@@ -106,4 +106,5 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 ## Phase 11 · Report lifecycle, audit and accountability
 
 - **11.1 · Report status management.** See the [status controls and export rules](report-status.md).
-- **11.2–11.5 · Planned.** Immutable audit infrastructure, report finalization and signing, amendments and addenda, and report history.
+- **11.2 · Immutable audit and collaborative editing.** See [audit infrastructure](audit.md).
+- **11.3–11.5 · Planned.** Report finalization and signing, amendments and addenda, and report history.

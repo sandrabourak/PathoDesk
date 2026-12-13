@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select, tuple_
 
 from . import db_models as db
+from .audit import changes_between, draft_changes
 from .authorization import can_edit, live_permissions, report_editor
 from .clinical_cases import apply_case_correction, case_details, insert_specimen, specimen_values
 from .clinical_repository import (
@@ -65,7 +66,6 @@ def renew_lease(session, report_id, actor, lease_id):
         lease = _lease(session, report_id, actor, lease_id)
         lease.renewed_at = _now(session)
         lease.expires_at = lease.renewed_at + LEASE_DURATION
-        audit(session, actor, "lease.renew", "report", report_id, report=report_id)
         result = fields(lease)
     return result
 
@@ -286,7 +286,9 @@ def _change(session, report_id, actor, operation, before, previous, after, repla
         format_version=FORMAT_VERSION, resource_type="report_draft", resource_id=report_id,
         operation=operation, previous_value=previous, new_value=replacement, change_group_id=save_id or uuid4(),
     ))
-    audit(session, actor, "draft." + operation, "report", report_id, report=report_id)
+    if operation in {"create", "discard"}:
+        audit(session, actor, "draft." + operation, "report", report_id, report=report_id,
+              details={"revision": after})
 
 
 def initialize_draft(session, report, actor, clinical_information=""):
@@ -358,7 +360,8 @@ def _set_status(session, report, status, actor, reason):
     report.modified_at = func.clock_timestamp()
     report.modified_by = actor
     audit(session, actor, "report.status_change", "report", report.id, report=report.id,
-          details={"previous": previous, "status": status, "reason": reason})
+          details={"previous": previous, "status": status, "reason": reason,
+                   "changes": changes_between({"status": previous}, {"status": status})})
 
 
 def change_report_status(session, report_id, command, actor, principal):
@@ -380,10 +383,16 @@ def _clinical_content(draft):
     return draft.sections, draft.report_date, case, specimens
 
 
-def _write(session, report, stored, draft, actor, *, operation="save", save_id=None):
+def _write(session, report, stored, draft, actor, *, operation="save", save_id=None, audit_content=True):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
-    if report.status == ReportStatus.READY_FOR_REVIEW and _clinical_content(_wire(stored)) != _clinical_content(draft):
+    previous = _wire(stored)
+    session.info.setdefault("audit_correlation", save_id or uuid4())
+    if report.status == ReportStatus.READY_FOR_REVIEW and _clinical_content(previous) != _clinical_content(draft):
         _set_status(session, report, ReportStatus.DRAFT, actor, "clinical_content_changed")
+    changes = draft_changes(previous, draft) if audit_content else []
+    if changes:
+        audit(session, actor, "draft." + operation, "report", report.id, report=report.id,
+              details={"changes": changes, "revision": stored.revision + 1})
     payload = _envelope(session, draft, stored)
     _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload,
             save_id=save_id)
@@ -406,7 +415,7 @@ def correct_case(session, case_id, command, actor, timezone):
         result["draft_revision"] = None
         if stored is not None:
             result["draft_revision"] = _write(
-                session, report, stored, _reconstruct(session, report, _wire(stored)), actor,
+                session, report, stored, _reconstruct(session, report, _wire(stored)), actor, audit_content=False,
             )["revision"]
     return result
 
@@ -425,7 +434,7 @@ def register_specimen(session, case_id, command, actor, timezone):
         result["draft_revision"] = None
         if stored is not None:
             result["draft_revision"] = _write(
-                session, report, stored, _reconstruct(session, report, _wire(stored)), actor,
+                session, report, stored, _reconstruct(session, report, _wire(stored)), actor, audit_content=False,
             )["revision"]
     return result
 
@@ -452,7 +461,8 @@ def save_draft(session, report_id, command, actor):
         principal = session.info.get("principal")
         name = (principal.name if principal and principal.has_role("Pathologist")
                 else current.reporting_pathologist)
-        draft = command.draft.model_copy(update={"reporting_pathologist": name, "pathologist_title": current.pathologist_title}) if principal else command.draft
+        draft = command.draft.model_copy(update={"reporting_pathologist": current.reporting_pathologist,
+                                               "pathologist_title": current.pathologist_title}) if principal else command.draft
         previous = {item.id: item for item in current.case.specimens}
         for item in draft.case.specimens:
             before = previous.get(item.id)
@@ -466,12 +476,15 @@ def save_draft(session, report_id, command, actor):
         draft = draft.model_copy(update={"diagnosis_review_required": bool(draft.sections.diagnosis.strip()) and (
             draft.diagnosis_review_required or current.diagnosis_review_required or _support_removed(current, draft)
         )})
+        if principal and (_clinical_content(current) != _clinical_content(draft) or draft_changes(current, draft)):
+            draft = draft.model_copy(update={"reporting_pathologist": name})
         result = _write(session, report, stored, draft, actor, save_id=command.save_id)
     return result
 
 
 def discard_draft(session, report_id, command, actor):
     with session.begin():
+        session.info.setdefault("audit_correlation", uuid4())
         report, stored = _access(session, report_id, command, actor)
         if report.status == "amendment_in_progress" or stored.base_version_id is not None:
             raise ClinicalError(409, "amendment_workflow_required")
@@ -580,11 +593,15 @@ def correct_specimen(session, case_id, specimen_id, command, actor, timezone):
             setattr(specimen, name, value)
         specimen.modified_at = func.clock_timestamp()
         specimen.modified_by = actor
-        audit(session, actor, "specimen.correct", "specimen", specimen_id, patient=case.patient_id, report=report.id,
-              details={"chronology_exception": exception} if exception else None)
-        result = _write(session, report, stored, _replace_specimen(
-            draft, updated, diagnosis_review=changed and bool(draft.sections.diagnosis.strip()),
-        ), actor)
+        revised = _replace_specimen(draft, updated, diagnosis_review=changed and bool(draft.sections.diagnosis.strip()))
+        entries = draft_changes(draft, revised)
+        if entries or exception:
+            details = {"changes": entries}
+            if exception:
+                details["chronology_exception"] = exception
+            audit(session, actor, "specimen.correct", "specimen", specimen_id, patient=case.patient_id, report=report.id,
+                  details=details)
+        result = _write(session, report, stored, revised, actor, audit_content=False)
     return result
 
 
@@ -596,10 +613,14 @@ def reorder_specimens(session, case_id, command, actor):
         rows = {row.id: row for row in case_specimens(session, case_id)}
         if set(command.specimen_ids) != set(rows) or len(command.specimen_ids) != len(rows):
             raise ClinicalError(422, "invalid_specimen_order")
+        changes = []
         for position, identifier in enumerate(command.specimen_ids):
             row = rows[identifier]
+            if row.position != position:
+                changes.append({"field": "position", "specimen_id": identifier, "previous": row.position, "new": position})
             row.position, row.modified_by, row.modified_at = position, actor, func.clock_timestamp()
         session.flush()
-        audit(session, actor, "specimen.reorder", "case", case_id, report=report.id)
-        result = _write(session, report, stored, _reconstruct(session, report, draft), actor)
+        if changes:
+            audit(session, actor, "specimen.reorder", "case", case_id, report=report.id, details={"changes": changes})
+        result = _write(session, report, stored, _reconstruct(session, report, draft), actor, audit_content=False)
     return result
