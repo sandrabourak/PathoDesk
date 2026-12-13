@@ -14,15 +14,15 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from . import clinical_assignment as assignment
-from . import clinical_cases as cases, clinical_drafts as drafts, clinical_patients as patients, db_models as db
+from . import clinical_cases as cases, clinical_drafts as drafts, clinical_finalization as finalization, clinical_patients as patients, db_models as db
 from .authentication import Principal, authenticated
 from .audit import audit, security_event
 from .authorization import can_edit, guard
 from .permissions import OPERATING_LAB
-from .report_lifecycle import PREPARATION_STATUSES, document_label
+from .report_lifecycle import AUTHORIZATION_STATUSES, PREPARATION_STATUSES, ReportStatus, document_label
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
-    CaseAssignment, ChangeReportStatus, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
+    CaseAssignment, ChangeReportStatus, FinalizeReport, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
     RegisterCase, RegisterPersistentPatient, SavePersistentDraft, SpecimenOrder,
 )
 from .clinical_repository import ClinicalError, assignment_details, case_specimens, fields, record, report_for_case
@@ -248,11 +248,15 @@ def report_metadata(report_id: UUID, session: Database, principal: Annotated[Pri
                     intent: Literal["open"] | None = None):
     report = record(session, db.Report, report_id)
     editable_status = report.status in PREPARATION_STATUSES
+    can_authorize = "report.authorize" in principal.permissions and can_edit(report, principal.id, principal.permissions)
     result = {
         **_report_metadata(session, report),
         "can_edit": report.status in drafts.WORKING_STATUSES and can_edit(report, principal.id, principal.permissions),
-        "can_manage_review": editable_status and principal.has_role("Pathologist")
-        and can_edit(report, principal.id, principal.permissions),
+        "can_manage_review": editable_status and can_authorize,
+        "can_finalize": report.status in AUTHORIZATION_STATUSES and can_authorize,
+        "authorizer_name": principal.name if can_authorize else None,
+        "has_authorized_snapshot": report.status == ReportStatus.FINALIZED
+        and finalization.issued_snapshot(session, report_id, allow_missing=True) is not None,
         "can_claim": (editable_status and report.assigned_pathologist_id is None
                       and {"case.handover", "draft.edit"} <= principal.permissions and principal.has_role("Pathologist")),
         "can_assign": editable_status and (
@@ -355,6 +359,8 @@ def draft_details(report_id: UUID, session: Database):
 @router.post("/reports/{report_id}/export", status_code=204, dependencies=[guard("report.read", "report_id")])
 def record_pdf_export(report_id: UUID, session: Database, actor: Actor):
     with session.begin():
+        if finalization.issued_snapshot(session, report_id, allow_missing=True):
+            raise ClinicalError(409, "authorized_snapshot_required")
         record(session, db.ReportDraft, report_id)
         audit(session, actor, "report.export", "report", report_id, report=report_id,
               details={"operation": "browser_print_requested"})
@@ -365,6 +371,27 @@ def record_pdf_export(report_id: UUID, session: Database, actor: Actor):
 def change_report_status(report_id: UUID, command: ChangeReportStatus, session: Database, actor: Actor,
                          principal: Annotated[Principal, Depends(authenticated)]):
     return drafts.change_report_status(session, report_id, command, actor, principal)
+
+
+@router.post("/reports/{report_id}/finalize", dependencies=[guard("report.authorize", "report_id")])
+def finalize_report(report_id: UUID, command: FinalizeReport, request: Request, session: Database, actor: Actor):
+    from .api_accounts import require_fresh_authentication
+
+    require_fresh_authentication(request)
+    return finalization.finalize(session, report_id, command, actor, laboratory(request))
+
+
+@router.get("/reports/{report_id}/finalized", dependencies=[guard("report.read", "report_id")])
+def finalized_report(report_id: UUID, session: Database, actor: Actor, intent: Literal["preview", "export"] | None = None):
+    version, authorization = finalization.issued_snapshot(session, report_id)
+    result = finalization.version_document(session, version, authorization)
+    if intent:
+        audit(session, actor, "report.preview" if intent == "preview" else "report.export",
+              "report_version", version.id, report=report_id,
+              details={"operation": "authorized_preview" if intent == "preview" else "browser_print_requested",
+                       "version_id": version.id})
+        session.commit()
+    return result
 
 
 @router.post("/reports/{report_id}/draft", status_code=201, dependencies=[guard('draft.edit', 'report_id')])

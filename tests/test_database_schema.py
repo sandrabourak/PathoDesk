@@ -311,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0012_audit_access")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0013_report_authorization")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -1301,6 +1301,7 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(client.get("/api/auth/session", headers=headers).status_code, 401)
 
     def test_live_clinical_access_and_handover(self):
+        from pathodesk.permissions import OPERATING_LAB
         from secrets import token_urlsafe
         from time import time
         from pathodesk.api_persistent import clinical_session
@@ -1503,6 +1504,93 @@ class PostgreSQLSchemaTests(TestCase):
                 call("admin", "POST", report + "/administrative-lease/release", 204,
                      json={"lease_id": active["lease_id"], "reason": "Synthetic intervention"})
                 call("developer", "POST", report + "/lease", 201)
+
+                def verify_fresh(name):
+                    key = actor_headers[name]["cookie"].split("=", 1)[1]
+                    auth.store.change_session(key, lambda current: {**current, "auth_time": time()})
+
+                final_case = call("accession", "POST", f"/patients/{patient['id']}/cases", 201, json={
+                    "date_received": "2025-01-02", "clinical_information": "Synthetic finalization referral.",
+                })
+                final_path = f"/reports/{final_case['report_id']}"
+                final_case_path = f"/cases/{final_case['id']}"
+                call("accession", "POST", final_case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
+                call("accession", "PUT", final_case_path + "/assignment", 200, json={
+                    "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
+                })
+                final_lease = call("second", "POST", final_path + "/lease", 201)
+                pending = call("second", "GET", final_path + "/draft", 200)
+                finalize_command = {"lease_id": final_lease["lease_id"], "revision": pending["revision"], "confirmed": True}
+                call("admin", "POST", final_path + "/finalize", 403, json=finalize_command)
+                self.assertEqual(call("second", "POST", final_path + "/finalize", 403, json=finalize_command)["detail"]["code"],
+                                 "fresh_authentication_required")
+                verify_fresh("second")
+                call("second", "POST", final_path + "/finalize", 422, json=finalize_command)
+                pending["draft"]["sections"]["diagnosis"] = "Synthetic diagnosis for authorization"
+                pending["draft"]["diagnosis_review_required"] = True
+                reviewed = call("second", "PUT", final_path + "/draft", 200, json={
+                    **{key: finalize_command[key] for key in ("lease_id", "revision")}, "draft": pending["draft"],
+                })
+                call("second", "POST", final_path + "/finalize", 409, json=finalize_command)
+                finalize_command["revision"] = reviewed["revision"]
+                call("second", "POST", final_path + "/finalize", 422, json=finalize_command)
+                clean = call("second", "POST", final_path + "/draft/diagnosis-review/acknowledge", 200, json={
+                    "lease_id": finalize_command["lease_id"], "revision": finalize_command["revision"],
+                })
+                finalize_command["revision"] = clean["revision"]
+                call("second", "POST", final_path + "/finalize", 409, json={**finalize_command, "lease_id": str(uuid4())})
+                call("second", "PUT", final_path + "/status", 200, json={**{
+                    key: finalize_command[key] for key in ("lease_id", "revision")
+                }, "status": "ready_for_review"})
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_issue() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'report.issue' THEN RAISE EXCEPTION 'fixture issue audit failure' USING ERRCODE = '23514'; END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_issue BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_issue()
+                    """)
+                try:
+                    call("second", "POST", final_path + "/finalize", 409, json=finalize_command)
+                    self.assertEqual(call("second", "GET", final_path + "/versions", 200), [])
+                    self.assertEqual(call("second", "GET", final_path, 200)["status"], "ready_for_review")
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_issue ON audit_events")
+
+                def sign():
+                    return client.post(prefix + final_path + "/finalize", headers=actor_headers["second"], json=finalize_command)
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses = list(pool.map(lambda _: sign(), range(2)))
+                self.assertCountEqual([response.status_code for response in responses], [200, 409],
+                                      [response.text for response in responses])
+                signed = next(response.json() for response in responses if response.status_code == 200)
+                self.assertEqual(signed["draft"]["reporting_pathologist"], "Synthetic second")
+                self.assertEqual(signed["draft"]["sections"]["diagnosis"], "Synthetic diagnosis for authorization")
+                self.assertTrue(call("first", "GET", final_path, 200)["has_authorized_snapshot"])
+                self.assertEqual(call("first", "GET", final_path, 200)["assigned_pathologist_id"], str(identities["first"]))
+                call("first", "POST", final_path + "/lease", 409)
+                call("external", "GET", final_path + "/finalized", 403)
+                with owner() as connection:
+                    connection.execute(update(tables["patients"]).where(tables["patients"].c.id == UUID(patient["id"]))
+                                       .values(first_name="Changed synthetic demographic"))
+                    connection.execute(update(tables["laboratories"]).where(tables["laboratories"].c.id == OPERATING_LAB)
+                                       .values(name="Changed synthetic laboratory"))
+                    connection.execute(update(tables["users"]).where(tables["users"].c.id == identities["second"])
+                                       .values(first_name="Changed synthetic signer", professional_title="Changed title"))
+                    event = tables["audit_events"]
+                    signed_events = connection.execute(select(event.c.action, event.c.correlation_id).where(
+                        event.c.report_id == UUID(final_case["report_id"]),
+                        event.c.details["version_id"].astext == signed["version_id"],
+                    )).all()
+                    self.assertEqual(len({item.correlation_id for item in signed_events}), 1)
+                    self.assertCountEqual([item.action for item in signed_events],
+                                          ["report.finalize", "report.authorize", "report.issue", "report.status_change"])
+                for intent in ("preview", "export"):
+                    self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
                 with owner() as connection:
                     # Removing a role grant applies to the already-issued cookie.
                     code = connection.scalar(select(tables["permissions"].c.id).where(tables["permissions"].c.code == "draft.edit"))
@@ -1534,6 +1622,7 @@ class PostgreSQLSchemaTests(TestCase):
                         "date_received": "2025-01-02", "clinical_information": "Synthetic override check.",
                     })
                     extra_report = f"/reports/{extra['report_id']}"
+                    call("accession", "POST", f"/cases/{extra['id']}/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
                     self.assertTrue(call("developer", "GET", extra_report, 200)["can_claim"])
                     assigned = call("developer", "PUT", f"/cases/{extra['id']}/assignment", 200, json={
                         "expected_pathologist_id": None, "pathologist_id": str(identities["developer"]),
@@ -1548,6 +1637,13 @@ class PostgreSQLSchemaTests(TestCase):
                                           json={**transition, "status": "ready_for_review"})["report_status"], "ready_for_review")
                     self.assertEqual(call("developer", "PUT", extra_report + "/status", 200,
                                           json={**transition, "status": "draft"})["report_status"], "draft")
+                    draft["draft"]["sections"]["diagnosis"] = "Synthetic override diagnosis."
+                    override_draft = call("developer", "PUT", extra_report + "/draft", 200,
+                                 json={**transition, "draft": draft["draft"]})
+                    verify_fresh("developer")
+                    signed_override = call("developer", "POST", extra_report + "/finalize", 200,
+                                           json={**transition, "revision": override_draft["revision"], "confirmed": True})
+                    self.assertEqual(signed_override["draft"]["reporting_pathologist"], "Synthetic developer")
                     self.assertEqual(client.get(f"/api/audit/clinical?report_id={extra['report_id']}",
                                                 headers=actor_headers["developer"]).status_code, 200)
                     self.assertEqual(client.get(admin_history, headers=actor_headers["developer"]).status_code, 200)

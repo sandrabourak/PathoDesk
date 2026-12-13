@@ -44,6 +44,13 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
         last_administrator: "This action would remove the last active Administrator.",
         report_not_assigned: "This report can only be edited by its assigned pathologist.",
         invalid_report_status_transition: "The report status changed or this action is no longer available. Reopen the report to review its status.",
+        report_cannot_be_finalized: "Only an initial report in Draft or Ready for review can be finalized.",
+        report_version_already_exists: "This report already has a clinical version. Reopen the report to review it.",
+        finalization_content_changed: "Saved information has changed. Reopen and review the current report before finalizing.",
+        finalization_registered_specimens_required: "Register every specimen in the report before finalizing.",
+        finalization_specimen_name_required: "Provide a specimen name or a complete legacy type and anatomical source.",
+        finalization_template_unavailable: "A saved template definition cannot be verified. Review the affected template before finalizing.",
+        finalization_template_incomplete: "Complete the required fields in the saved reporting template before finalizing.",
         assignment_not_allowed: "You do not have permission to change this assignment.",
         assignment_changed: "The case assignment has changed. Reopen the case before trying again.",
         pathologist_not_eligible: "The selected pathologist is no longer eligible.",
@@ -83,6 +90,8 @@ export async function api<T>(path: string, options?: RequestInit, validateRespon
           future_birth: "The date of birth cannot be in the future.",
           future_receipt: "The receipt date cannot be in the future.",
           demographic_required: "Enter the missing demographic information or record an explicit reason.",
+          diagnosis_coverage: "Enter the diagnosis and review that it covers all specimens.",
+          review_required: "Resolve the pending diagnosis or specimen findings review.",
         };
         const fields = issues.map(issue => issue.path?.filter(part => part !== "body")
           .map(part => String(part).replaceAll("_", " ")).join(" / ")).filter(Boolean);

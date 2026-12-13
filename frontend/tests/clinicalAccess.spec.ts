@@ -277,6 +277,7 @@ test("the editor distinguishes unassigned, assigned elsewhere, and missing edit 
 
 test("collaborating on an assigned report confirms only once per tab and keeps assignment", async ({ page }) => {
   let leases = 0;
+  let finalizations = 0;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic editor", roles: ["Pathologist"], csrf: "fixture",
     permissions: ["patient.read", "case.read", "report.read", "draft.edit", "case.handover"],
@@ -293,7 +294,8 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
       id: caseId, report_id: reportId, accession_number: "SYN-COLLAB", specimens: [], ...assignment,
     } });
     if (path.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
-      case_id: caseId, status: "draft", can_edit: true, can_claim: false, ...assignment,
+      case_id: caseId, status: "draft", can_edit: true, can_claim: false, can_finalize: true,
+      authorizer_name: "Synthetic editor", ...assignment,
     } });
     if (path.endsWith("/lease")) {
       if (request.method() === "POST") leases++;
@@ -303,6 +305,11 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
       id: reportId, patient: { id: patient, identifiers: [] },
       case: { id: caseId, accession_number: "SYN-COLLAB", specimens: [] }, sections: {}, template_contributions: [],
     } } });
+    if (path.endsWith("/finalize")) {
+      finalizations++;
+      expect(request.postDataJSON()).toEqual({ lease_id: caseId, revision: 1, confirmed: true });
+      return route.fulfill({ status: 403, json: { detail: { code: "fresh_authentication_required" } } });
+    }
     return route.fulfill({ status: 404 });
   });
   const prompt = page.getByRole("dialog", { name: "Case assigned to another pathologist" });
@@ -322,4 +329,15 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await page.reload();
   await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
   await expect(prompt).toBeHidden();
+  await page.getByRole("button", { name: "Finalize & sign" }).click();
+  const signing = page.getByRole("dialog", { name: "Finalize & sign" });
+  await expect(signing).toContainText("Assigned pathologist: Synthetic Colleague");
+  await expect(signing).toContainText("Authorizing pathologist: Synthetic editor");
+  await signing.getByRole("button", { name: "Cancel" }).click();
+  expect(finalizations).toBe(0);
+  await page.getByRole("button", { name: "Finalize & sign" }).click();
+  await signing.getByRole("button", { name: "Finalize & sign" }).click();
+  await expect.poll(() => finalizations).toBe(1);
+  await signing.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
 });

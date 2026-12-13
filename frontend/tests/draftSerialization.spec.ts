@@ -242,7 +242,7 @@ test("A4 and plain text use the same validated clinical data while the working d
     "SYN-WP5-CASE", "Gastroenterology", "Dr. Synthetic Referrer", "gastric   ANTRUM biopsy",
     "10% neutral buffered formalin", "Fresh / unfixed", "Dr. Synthetic", "Synthetic consultant",
     "Revised synthetic diagnosis.", ...Object.values(saved.case.specimens[0].sections),
-    "Synthetic microscopy C.", "Synthetic archived signature",
+    "Synthetic microscopy C.",
   ]) {
     expect(text).toContain(value);
     expect(a4).toContain(value);
@@ -257,7 +257,9 @@ test("A4 and plain text use the same validated clinical data while the working d
     "Specimen A — gastric ANTRUM biopsy", "Specimen B-02 — Synthetic custom specimen", "Specimen C — Synthetic tissue specimen",
   ]);
   await expect(preview.locator(".document-specimen").nth(1).getByRole("heading", { name: "Gross description" })).toHaveCount(0);
-  await expect(preview).toContainText("Recorded signature (unverified)");
+  await expect(preview).not.toContainText("Recorded signature (unverified)");
+  expect(a4).not.toContain("Synthetic archived signature");
+  expect(printText).not.toContain("Synthetic archived signature");
   await expect(preview).not.toContainText("Review retained findings");
   expect(report.patient.identifiers).toEqual(saved.patient.identifiers);
   expect(report.specimen_findings[1].gross_description).toBeNull();

@@ -4,7 +4,7 @@ import { CaseAssignment } from "./ClinicalAccess";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
-  storageMode, type Assignment, type Lease, type PersistentCase, type PersistentDraft, type ReportAccess, type StorageMode } from "./persistence";
+  storageMode, type Assignment, type AuthorizedReportDocument, type Lease, type PersistentCase, type PersistentDraft, type ReportAccess, type StorageMode } from "./persistence";
 import {
   administrativeSexLabels, blankSpecimen, changeDraftSpecimen, commitTemplate, laboratoryIdentifierSystem, sectionContributions, sectionNames, sectionText,
   hasSpecimenFindings, normalizedSpecimenName, optionalFindings, primaryPatientIdentifier,
@@ -20,13 +20,14 @@ import { RecentReports, type RecentAccess } from "./RecentReports";
 import { Logo } from "./Logo";
 import { ReportPreview } from "./ReportPreview";
 import { ReportStatusBadge } from "./ReportStatus";
+import { SensitiveActionError } from "./FreshAuthentication";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
 import { displayPatientDate } from "./patientRegistration";
 import type { RegistrationSuggestion } from "./patientRegistration";
 
 type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
-  | "correctCase" | "registerSpecimen" | "directSpecimen" | "correctSpecimen" | "discardDraft" | null;
+  | "correctCase" | "registerSpecimen" | "directSpecimen" | "correctSpecimen" | "discardDraft" | "finalize" | null;
 const readingSizes = ["compact", "comfortable", "large", "extra-large"] as const;
 type ReadingSize = typeof readingSizes[number];
 const readingSizeKey = "pathodesk.report-reading-size";
@@ -464,6 +465,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const unconfirmedSave = useRef<{ id: string; revision: number; saveId: string; epoch: number } | undefined>(undefined);
   const [saveFailed, setSaveFailed] = useState(false);
   const [reportAccess, setReportAccess] = useState<ReportAccess>();
+  const [finalization, setFinalization] = useState<{ reportId: string; revision: number; leaseId: string }>();
+  const [finalizationError, setFinalizationError] = useState<unknown>();
   const [choseReadOnly, setChoseReadOnly] = useState(false);
   const collaborativeChoices = useRef(new Map<string, string>());
   const [specimenAction, setSpecimenAction] = useState<{ id: string; action: SpecimenAction } | null>(null);
@@ -675,6 +678,23 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setModal("savedPreview");
   }
 
+  function displayAuthorized(document: AuthorizedReportDocument) {
+    const frozen = restoreDraft(document.draft);
+    savedDraftRef.current = frozen;
+    setDraft(frozen);
+    setSelectedId(id => frozen.specimens.find(item => item.id === id)?.id ?? frozen.specimens[0]?.id ?? "");
+    setRemoval(null);
+    setRevision(undefined);
+    setTemplateStates({});
+    setDirty(false);
+    setNeedsReload(false);
+    firstUnsavedAt.current = undefined;
+    unconfirmedSave.current = undefined;
+    setSaveFailed(false);
+    setSavedNotice(false);
+    setModal(null);
+  }
+
   function applyPersistentDraft(record: PersistentDraft, keepSelection = true) {
     applyReportStatus(record);
     const next = restoreDraft(record.draft);
@@ -733,6 +753,17 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                                       requestEdit = false) {
     const info = await api<PersistentCase>(persistentPath(`/cases/${caseId}`));
     const eligibility = knownAccess ?? await api<ReportAccess>(reportPath(id));
+    if (eligibility.has_authorized_snapshot) {
+      const document = await api<AuthorizedReportDocument>(`${reportPath(id)}/finalized`);
+      letGo();
+      setCanonicalCase(info);
+      setReportAccess(eligibility);
+      setChoseReadOnly(false);
+      displayAuthorized(document);
+      markOpened(id);
+      if (navigateToEditor) showDestination({ page: "report", id });
+      return;
+    }
     let record = await readDraft(id);
     let token: Lease | undefined;
     const mayEdit = access.can("draft.edit") && eligibility.can_edit !== false;
@@ -1386,7 +1417,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     assignee === access.id ? `Assigned to you${assigneeName ? ` (${assigneeName})` : ""}` : `Assigned to ${assigneeName ?? "another pathologist"}`;
   const canClaim = persistent && !assignee && reportAccess?.can_claim && access.can("case.handover") && canonicalCase;
   const outsideWorkflow = reportAccess?.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress"].includes(reportAccess.status);
-  const readOnlyReason = outsideWorkflow ? "Read-only. This report is outside its editable workflow."
+  const readOnlyReason = reportAccess?.has_authorized_snapshot ? "Finalized. This report is read-only."
+    : outsideWorkflow ? "Read-only. This report is outside its editable workflow."
     : !access.can("draft.edit") ? "Read-only. Your permissions do not allow editing this report."
       : choseReadOnly ? "Read-only. You chose to open this report without editing."
       : reportAccess?.can_edit === false && !assignee ? "Read-only. This case is unassigned."
@@ -1452,10 +1484,17 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                 applyReportStatus(record);
               })}>{reportAccess.status === "ready_for_review" ? "Return to Draft" : "Mark ready for review"}</button>}
           </div>
+          {persistent && reportAccess?.can_finalize && writable && lease && revision !== undefined &&
+            <button type="button" className="button primary" disabled={busy || dirty || backgroundSave.current}
+              onClick={() => {
+                setFinalization({ reportId: draft.reportId, revision, leaseId: lease.lease_id });
+                setFinalizationError(undefined);
+                setModal("finalize");
+              }}>Finalize &amp; sign</button>}
           {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
             {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
           <button className="button secondary" onClick={() => setModal("preview")}><Icon name="eye" size={17} /> Preview report</button>
-          {persistent && <button className="button secondary" disabled={busy || !writable}
+          {persistent && !reportAccess?.has_authorized_snapshot && <button className="button secondary" disabled={busy || !writable}
             onClick={() => setModal("discardDraft")}>Discard working draft</button>}
         </div>}
       </div>
@@ -1503,8 +1542,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         {!writable && <><p role="status">{readOnlyReason}</p>
           {!lease && !needsReload && reportAccess?.can_edit !== false && <button className="button secondary" disabled={busy}
             onClick={() => void perform(() => refreshEditing(false, true))}>{choseReadOnly ? "Edit report" : "Retry editing"}</button>}
-          <button className="button secondary" disabled={busy} onClick={() => void perform(reviewSavedDraft)}>Preview saved version</button>
-          <button className="button secondary" disabled={busy} onClick={() => void perform(() => refreshEditing(true))}>Reopen saved draft</button>
+          {!reportAccess?.has_authorized_snapshot && <>
+            <button className="button secondary" disabled={busy} onClick={() => void perform(reviewSavedDraft)}>Preview saved version</button>
+            <button className="button secondary" disabled={busy} onClick={() => void perform(() => refreshEditing(true))}>Reopen saved draft</button>
+          </>}
         </>}
       </div>}
       {view === "missing" && <p>Use Reports or Patients to open a workspace.</p>}
@@ -1528,7 +1569,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       {view === "report" && draft && <div className="workspace-grid" inert={busy && !backgroundSave.current}>
         <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
-          openPatient={revision === undefined ? undefined : () => openPatient(draft.patientId)} />
+          openPatient={revision === undefined && !reportAccess?.has_authorized_snapshot ? undefined : () => openPatient(draft.patientId)} />
         <ReportEditor readOnly={!writable} managedIdentity={persistent && access.managed} draft={draft} selected={selected} update={update}
           specimenWorkspace={findings => <SpecimenWorkspace draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
           persistent={persistent} registered={registered} readOnly={!writable}
@@ -1705,7 +1746,37 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             return put<PersistentDraft>(path, { ...correction, ...access, confirm_identity_change: true });
           }
         })} />}
-    {modal === "preview" && draft && <ReportPreview draft={draft} close={close} persistent={persistent} />}
+    {modal === "finalize" && draft && finalization && <Modal title="Finalize & sign" subtitle={draft.accession}
+      close={() => { if (!busy) close(); }}>
+      <div className="modal-scroll form-stack">
+        <p>Assigned pathologist: {assignee ? assigneeName ?? "Assigned pathologist" : "Unassigned"}</p>
+        <p>Authorizing pathologist: {reportAccess?.authorizer_name}</p>
+        <p>By finalizing this report, you confirm that you have reviewed its clinical content and approve it for release under your name.</p>
+        <p>The finalized report cannot be edited. Subsequent corrections require an amendment.</p>
+        <SensitiveActionError cause={finalizationError} />
+      </div>
+      <footer className="modal-footer">
+        <button className="button secondary" disabled={busy} onClick={close}>Cancel</button>
+        <button className="button primary" disabled={busy || !writable || dirty} onClick={() => void perform(async () => {
+          setFinalizationError(undefined);
+          try {
+            const document = await post<AuthorizedReportDocument>(`${reportPath(finalization.reportId)}/finalize`, {
+              lease_id: finalization.leaseId, revision: finalization.revision, confirmed: true,
+            });
+            leaseRef.current = undefined;
+            setLease(undefined);
+            setReportAccess(current => current ? { ...current, status: "finalized", can_edit: false, can_assign: false,
+              can_claim: false, can_manage_review: false, can_finalize: false, has_authorized_snapshot: true } : current);
+            setCanonicalCase(current => current ? { ...current, report_status: "finalized" } : current);
+            setReports(items => items.map(item => item.id === finalization.reportId ? { ...item, status: "finalized" } : item));
+            setRecent(items => items.map(item => item.id === finalization.reportId ? { ...item, status: "finalized" } : item));
+            displayAuthorized(document);
+          } catch (cause) { setFinalizationError(cause); }
+        })}>Finalize &amp; sign</button>
+      </footer>
+    </Modal>}
+    {modal === "preview" && draft && <ReportPreview draft={draft} close={close} persistent={persistent}
+      finalized={reportAccess?.has_authorized_snapshot === true} />}
     {modal === "savedPreview" && savedPreview && <ReportPreview draft={savedPreview} close={close} persistent />}
     {modal === "discardDraft" && draft && lease && revision !== undefined && <Modal title="Discard working draft" close={close} size="small-modal">
       <div className="modal-scroll"><p>Discard all saved and unsaved content in this working draft? The registered case and specimens will remain.</p>

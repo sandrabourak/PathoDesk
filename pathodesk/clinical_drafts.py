@@ -354,21 +354,24 @@ def _conditional_access(session, report, command, actor):
     return stored
 
 
-def _set_status(session, report, status, actor, reason):
+def _set_status(session, report, status, actor, reason, *, version_id=None):
     previous = report.status
     report.status = status
     report.modified_at = func.clock_timestamp()
     report.modified_by = actor
     audit(session, actor, "report.status_change", "report", report.id, report=report.id,
           details={"previous": previous, "status": status, "reason": reason,
+                   **({"version_id": version_id} if version_id else {}),
                    "changes": changes_between({"status": previous}, {"status": status})})
 
 
 def change_report_status(session, report_id, command, actor, principal):
-    if not principal.has_role("Pathologist"):
+    if "report.authorize" not in principal.permissions:
         raise ClinicalError(403, "permission_denied")
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
+        if session.info.get("principal") is not None and "report.authorize" not in live_permissions(session, actor):
+            raise ClinicalError(403, "permission_denied")
         if REVIEW_TRANSITIONS.get(report.status) != command.status:
             raise ClinicalError(409, "invalid_report_status_transition")
         _set_status(session, report, command.status, actor, "manual")

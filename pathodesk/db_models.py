@@ -412,7 +412,7 @@ class AuditEvent(Base):
     outcome: Mapped[str] = mapped_column(String)
     details: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     correlation_id: Mapped[UUID | None] = mapped_column()
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp())
 
 
 class DeletionRequest(Base):

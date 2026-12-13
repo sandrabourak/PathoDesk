@@ -28,7 +28,7 @@ referral.create referral.correct referral.deactivate referral.reactivate synthet
 CONTEXT_FIELDS = frozenset("""
 changes fields previous status reason previous_demographic_exceptions demographic_exceptions previous_holder
 from to operation lease_released chronology_exception previous_roles roles counts template_key enabled seed patients
-cases templates result resource revision
+cases templates result resource revision version_id
 """.split())
 
 

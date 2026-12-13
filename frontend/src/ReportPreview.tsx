@@ -1,7 +1,9 @@
 import { useAccess } from "./access";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { errorMessage, post } from "./api";
+import { api, errorMessage, post } from "./api";
+import { restoreDraft } from "./draftSerialization";
+import { reportPath, type AuthorizedReportDocument } from "./persistence";
 import { administrativeSexLabels, optionalFindings, primaryPatientIdentifier, reportSnapshot, sectionNames, type Draft, type ReportSnapshot } from "./report";
 import { ErrorText, Modal } from "./ui";
 import "./reportDocument.css";
@@ -33,22 +35,32 @@ function ClinicalSection({ title, text, caseWide = false }: { title: string; tex
   </section>;
 }
 
-function ReportDocument({ report, generated, children }: { report: ReportSnapshot; generated: string; children?: ReactNode }) {
+function ReportDocument({ report, generated, authorized, children }: {
+  report: ReportSnapshot; generated: string; authorized?: AuthorizedReportDocument; children?: ReactNode;
+}) {
   const { patient } = report;
   const selectedCase = patient.cases.find(item => item.id === report.case_id)!;
   const findings = new Map(report.specimen_findings.map(item => [item.specimen_id, item]));
   const patientName = [patient.family_name.trim(), patient.given_names.trim()].filter(Boolean).join(", ");
   const date = dateLabel(report.report_date);
+  const letterhead = authorized?.letterhead ?? hospital;
+  const authorizationDate = authorized && new Intl.DateTimeFormat("en-GB", {
+    timeZone: authorized.letterhead.timezone, day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short",
+  }).format(new Date(authorized.authorized_at));
   const clinical = <ClinicalSection title="Clinical information" text={report.clinical_information} caseWide />;
   return <article className="report-preview">
     <header className="document-letterhead">
-      <div><strong>{hospital.name}</strong><div>{hospital.department}</div><div>{hospital.institute}</div></div>
-      <address>{hospital.address.map(line => <div key={line}>{line}</div>)}
-        <div>Telephone: {hospital.telephone}</div><div>Fax: {hospital.fax}</div><div>Email: {hospital.email}</div>
+      <div><strong>{letterhead.name}</strong>{!authorized && <div>{hospital.department}</div>}
+        {letterhead.institute && <div>{letterhead.institute}</div>}</div>
+      <address>{letterhead.address.map((line, index) => <div key={index}>{line}</div>)}
+        {letterhead.telephone && <div>Telephone: {letterhead.telephone}</div>}
+        {letterhead.fax && <div>Fax: {letterhead.fax}</div>}
+        {letterhead.email && <div>Email: {letterhead.email}</div>}
       </address>
     </header>
     <h1>{documentTitle}</h1>
-    <p className="document-draft">NON-FINAL</p>
+    {!authorized && <p className="document-draft">NON-FINAL</p>}
     <div className="document-information">
       <dl>
         <Detail label="Patient name" value={patientName} />
@@ -61,7 +73,8 @@ function ReportDocument({ report, generated, children }: { report: ReportSnapsho
         <Detail label="Requesting service" value={selectedCase.requesting_service} />
         <Detail label="Requesting physician" value={selectedCase.requesting_physician} />
         <Detail label="Date received" value={dateLabel(selectedCase.date_received)} />
-        <Detail label={date ? "Report date" : "Draft generation date"} value={date ?? generated} />
+        <Detail label="Clinical report date" value={date} />
+        {!authorized && <Detail label="Draft generation date" value={generated} />}
       </dl>
     </div>
     <ClinicalSection title="Diagnosis" text={report.diagnosis} />
@@ -85,11 +98,10 @@ function ReportDocument({ report, generated, children }: { report: ReportSnapsho
     <section className="document-authorization">
       <h2>Authorization</h2>
       <dl>
-        <Detail label="Reporting pathologist" value={report.reporting_pathologist} />
+        <Detail label={authorized ? "Authorizing pathologist" : "Reporting pathologist"} value={report.reporting_pathologist} />
         <Detail label="Professional title" value={report.pathologist_title} />
-        <Detail label="Signature or authorization" value="Unsigned draft" />
-        <Detail label="Recorded signature (unverified)" value={report.signature} />
-        <Detail label="Recorded finalization timestamp (unverified)" value={report.finalized_at} />
+        {authorized ? <Detail label="Authorized on" value={authorizationDate} /> :
+          <Detail label="Signature or authorization" value="Unsigned draft" />}
       </dl>
     </section>
     {children}
@@ -101,19 +113,32 @@ function printString(value: string) {
   return `"${Array.from(value, char => `\\${char.codePointAt(0)!.toString(16)} `).join("")}"`;
 }
 
-export function ReportPreview({ draft, close, persistent = false }: { draft: Draft; close: () => void; persistent?: boolean }) {
+export function ReportPreview({ draft, close, persistent = false, finalized = false }: {
+  draft: Draft; close: () => void; persistent?: boolean; finalized?: boolean;
+}) {
   const { available } = useAccess();
-  const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot } | { source: Draft; error: string } | null>(null);
+  const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot; authorized?: AuthorizedReportDocument } |
+    { source: Draft; error: string } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const [generated] = useState(() => new Intl.DateTimeFormat("en-GB").format(new Date()));
   const current = result?.source === draft ? result : null;
   const report = current && "report" in current ? current.report : null;
+  const authorized = current && "report" in current ? current.authorized : undefined;
   const error = current && "error" in current ? current.error : "";
-  const institution = `${hospital.name} — ${hospital.department}`;
+  const institution = authorized?.letterhead.name ?? `${hospital.name} — ${hospital.department}`;
   const identifier = `Patient identifier: ${report ? primaryPatientIdentifier(report.patient)?.value ?? "" : ""}`;
   useEffect(() => {
     const controller = new AbortController();
+    if (finalized) {
+      api<AuthorizedReportDocument>(`${reportPath(draft.reportId)}/finalized?intent=preview`, { signal: controller.signal })
+        .then(document => {
+          if (!controller.signal.aborted)
+            setResult({ source: draft, report: reportSnapshot(restoreDraft(document.draft)), authorized: document });
+        })
+        .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, error: errorMessage(cause) }); });
+      return () => controller.abort();
+    }
     const path = persistent ? `/persistent/reports/${draft.reportId}/preview` : "/reports/validate";
     post<{ valid: true; report: ReportSnapshot }>(path, reportSnapshot(draft), controller.signal)
       .then(({ valid, report }) => {
@@ -123,7 +148,7 @@ export function ReportPreview({ draft, close, persistent = false }: { draft: Dra
       })
       .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, error: errorMessage(cause) }); });
     return () => controller.abort();
-  }, [draft, persistent]);
+  }, [draft, persistent, finalized]);
   useEffect(() => {
     const previous = document.title;
     document.title = documentTitle;
@@ -133,7 +158,7 @@ export function ReportPreview({ draft, close, persistent = false }: { draft: Dra
   const accession = report?.patient.cases.find(item => item.id === report.case_id)?.accession_number ?? draft.accession;
   return <Modal title="Report preview" subtitle={accession} close={close} size="report-preview-modal">
     <div className="modal-scroll document-viewport">
-      {report ? <ReportDocument report={report} generated={generated}>
+      {report ? <ReportDocument report={report} generated={generated} authorized={authorized}>
         <footer className="document-footer"><span>{institution}</span><span>{identifier}</span></footer>
       </ReportDocument> : error ? <ErrorText message={error} /> : <p role="status">Validating draft and preparing preview…</p>}
     </div>
@@ -144,7 +169,9 @@ export function ReportPreview({ draft, close, persistent = false }: { draft: Dra
         if (!persistent) { window.print(); return; }
         setExportError("");
         setExporting(true);
-        void post(`/persistent/reports/${draft.reportId}/export`, {}).then(() => window.print())
+        const recording = authorized ? api(`${reportPath(draft.reportId)}/finalized?intent=export`)
+          : post(`/persistent/reports/${draft.reportId}/export`, {});
+        void recording.then(() => window.print())
           .catch(cause => setExportError(errorMessage(cause))).finally(() => setExporting(false));
       }}>Print / Save PDF</button>
     </footer>
@@ -152,7 +179,7 @@ export function ReportPreview({ draft, close, persistent = false }: { draft: Dra
       <style>{`@media print { @page pathology {
         @bottom-left { content: ${printString(`${institution}\n${identifier}`)}; white-space: pre; }
       } }`}</style>
-      <ReportDocument report={report} generated={generated} />
+      <ReportDocument report={report} generated={generated} authorized={authorized} />
     </div>, document.body)}
   </Modal>;
 }

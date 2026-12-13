@@ -13,6 +13,12 @@ export type PersistentDraft = StoredReport & {
 export type ReportAccess = {
   case_id: string; status?: string; assigned_pathologist_id?: string | null; can_edit?: boolean; can_claim?: boolean;
   assigned_pathologist_name?: string | null; can_assign?: boolean; can_manage_review?: boolean;
+  has_authorized_snapshot?: boolean; can_finalize?: boolean; authorizer_name?: string | null;
+};
+export type AuthorizedReportDocument = {
+  draft: StoredReport["draft"]; version_id: string; authorized_at: string; issued_at: string;
+  letterhead: { name: string; institute?: string | null; address: string[]; telephone?: string | null;
+    fax?: string | null; email?: string | null; timezone: string };
 };
 export type Assignment = { assigned_pathologist_id: string | null; assigned_pathologist_name?: string | null };
 export type PersistentCase = {

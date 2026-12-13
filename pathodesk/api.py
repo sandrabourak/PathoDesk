@@ -346,6 +346,11 @@ def validate_persistent_preview(
     principal: Annotated[Principal, Depends(authenticated)],
 ) -> ValidatedDraftPreview:
     registration = record(database, db.Report, report_id)
+    if registration.status == "finalized":
+        from .clinical_finalization import issued_snapshot
+
+        if issued_snapshot(database, report_id, allow_missing=True):
+            raise ClinicalError(409, "authorized_snapshot_required")
     stored = record(database, db.ReportDraft, report_id)
     current = clinical_drafts.draft_details(database, registration, stored)["draft"]
     if (report.id, report.patient.id, report.case_id) != (report_id, current.patient.id, current.case.id):

@@ -135,6 +135,9 @@ try {
         throw 'Persistent storage was not started. Check the Python environment and application database configuration.'
     }
     $current = $preflight | ConvertFrom-Json
+    if ($current.development_override -eq 'unmatched') {
+        Write-Warning 'The configured Development Superadmin UUID does not match an active synthetic PathoDesk account in this realm with the Superadmin role. Use Configure-PathoDesk.ps1 -Edit and the PathoDesk user UUID from /api/auth/session.'
+    }
     Write-Host "Existing PostgreSQL records: $($current.patients) patients, $($current.cases) cases, $($current.specimens) specimens, $($current.drafts) drafts."
     $jobName = 'Local\PathoDesk-' + [guid]::NewGuid().ToString('N')
     $job = [PathoDeskLauncherJob]::Create($jobName)

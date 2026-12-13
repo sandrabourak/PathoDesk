@@ -1,6 +1,7 @@
 """Strict request contracts for the persistent clinical API."""
 
 from uuid import UUID
+from typing import Literal
 
 from pydantic import AwareDatetime, Field, StrictStr, field_validator
 
@@ -103,6 +104,10 @@ class DraftAccess(RecordModel):
 
 class ChangeReportStatus(DraftAccess):
     status: ReportStatus
+
+
+class FinalizeReport(DraftAccess):
+    confirmed: Literal[True]
 
 
 class SavePersistentDraft(DraftAccess):

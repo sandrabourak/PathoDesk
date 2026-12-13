@@ -32,6 +32,7 @@ REVIEW_TRANSITIONS = {
     ReportStatus.IN_PROGRESS: ReportStatus.READY_FOR_REVIEW,
     ReportStatus.READY_FOR_REVIEW: ReportStatus.DRAFT,
 }
+AUTHORIZATION_STATUSES = frozenset({ReportStatus.DRAFT, ReportStatus.READY_FOR_REVIEW})
 
 
 def document_label(*, sealed=False, authorized=False, amendment=False):
