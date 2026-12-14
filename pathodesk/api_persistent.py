@@ -19,11 +19,11 @@ from .authentication import Principal, authenticated
 from .audit import audit, security_event
 from .authorization import can_edit, guard
 from .permissions import OPERATING_LAB
-from .report_lifecycle import AUTHORIZATION_STATUSES, PREPARATION_STATUSES, ReportStatus, document_label
+from .report_lifecycle import AUTHORIZATION_STATUSES, ISSUED_STATUSES, PREPARATION_STATUSES, REVISION_STATUSES, ReportStatus, document_label
 from .api_database import get_database_runtime, get_database_session
 from .clinical_commands import (
-    CaseAssignment, ChangeReportStatus, FinalizeReport, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
-    RegisterCase, RegisterPersistentPatient, SavePersistentDraft, SpecimenOrder,
+    ApplyRevisionMetadata, CaseAssignment, ChangeReportStatus, FinalizeReport, ForcedLeaseRelease, CorrectCase, CorrectPatient, CorrectSpecimen, DirectRegisterSpecimen, DraftAccess, PromoteSpecimen,
+    RegisterCase, RegisterPersistentPatient, ResolveUrgentConcern, RevisionNotification, SavePersistentDraft, SpecimenOrder, StartRevision,
 )
 from .clinical_repository import ClinicalError, assignment_details, case_specimens, fields, record, report_for_case
 from .db_integrity import current_issued_version
@@ -249,14 +249,19 @@ def report_metadata(report_id: UUID, session: Database, principal: Annotated[Pri
     report = record(session, db.Report, report_id)
     editable_status = report.status in PREPARATION_STATUSES
     can_authorize = "report.authorize" in principal.permissions and can_edit(report, principal.id, principal.permissions)
+    snapshot = finalization.issued_snapshot(session, report_id, allow_missing=True)
+    metadata = _report_metadata(session, report)
     result = {
-        **_report_metadata(session, report),
+        **metadata,
         "can_edit": report.status in drafts.WORKING_STATUSES and can_edit(report, principal.id, principal.permissions),
         "can_manage_review": editable_status and can_authorize,
-        "can_finalize": report.status in AUTHORIZATION_STATUSES and can_authorize,
+        "can_finalize": report.status in AUTHORIZATION_STATUSES | REVISION_STATUSES and can_authorize,
+        "can_start_revision": report.status in ISSUED_STATUSES and can_authorize and snapshot is not None,
+        "working_revision_active": report.status in REVISION_STATUSES,
         "authorizer_name": principal.name if can_authorize else None,
-        "has_authorized_snapshot": report.status == ReportStatus.FINALIZED
-        and finalization.issued_snapshot(session, report_id, allow_missing=True) is not None,
+        "has_authorized_snapshot": snapshot is not None,
+        "urgent_warning": finalization.urgent_warning(session, report_id, metadata["current_issued_version_id"])
+        if metadata["current_issued_version_id"] else None,
         "can_claim": (editable_status and report.assigned_pathologist_id is None
                       and {"case.handover", "draft.edit"} <= principal.permissions and principal.has_role("Pathologist")),
         "can_assign": editable_status and (
@@ -278,6 +283,16 @@ def versions(report_id: UUID, session: Database, limit: int = Query(25, ge=1, le
         select(db.ReportVersion).where(db.ReportVersion.report_id == report_id)
         .order_by(db.ReportVersion.version_number.desc()).limit(limit).offset(offset)
     )]
+
+
+@router.get("/reports/{report_id}/issued-versions", dependencies=[guard("report.read", "report_id")])
+def issued_versions(report_id: UUID, session: Database):
+    rows = session.execute(select(db.ReportVersion.id, db.ReportVersion.version_number)
+        .join(db.ReportVersionAuthorization).where(db.ReportVersion.report_id == report_id,
+              db.ReportVersion.sealed_at.is_not(None), db.ReportVersionAuthorization.issued_at.is_not(None),
+              db.ReportVersion.letterhead_snapshot["codec"].as_string() == "1")
+        .order_by(db.ReportVersion.version_number.desc()))
+    return [{"id": identity, "version_number": number} for identity, number in rows]
 
 
 def authorized_version(report_id, version_id, session, principal):
@@ -310,12 +325,19 @@ def verify_version_access(report_id: UUID, version_id: UUID, session: Database,
 
 @router.get("/reports/{report_id}/versions/{version_id}", dependencies=[guard(('report.read', 'issued.read'), 'report_id')])
 def historical_version(report_id: UUID, version_id: UUID, session: Database,
-                       principal: Annotated[Principal, Depends(authenticated)], intent: Literal["open", "export"] | None = None):
+                       principal: Annotated[Principal, Depends(authenticated)], intent: Literal["open", "preview", "export"] | None = None,
+                       rendering: Literal["document"] | None = None, expected_superseded: bool | None = None,
+                       expected_urgent: bool | None = None):
     row, authorization, external = authorized_version(report_id, version_id, session, principal)
     findings = session.scalars(select(db.SpecimenFindings).where(db.SpecimenFindings.report_version_id == version_id)
                                .order_by(db.SpecimenFindings.position, db.SpecimenFindings.id))
+    revision = row.review_state_snapshot.get("revision_metadata") or {}
+    is_addendum = revision.get("revision_type") == "addendum"
     label = document_label(sealed=row.sealed_at is not None, authorized=authorization is not None,
-                           amendment=bool(row.previous_version_id and row.amendment_reason))
+                           amendment=bool(row.previous_version_id and row.amendment_reason and not is_addendum))
+    if is_addendum and label is None:
+        label = "REPORT WITH ADDENDUM"
+    warning = finalization.urgent_warning(session, report_id, version_id)
     if external:
         report_fields = ("diagnosis", "clinical_information", "comments", "report_date",
                          "reporting_pathologist_name", "pathologist_title", "patient_snapshot", "case_snapshot")
@@ -324,13 +346,31 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
                            "special_stains", "molecular_studies")
         result = {"report": {key: getattr(row, key) for key in report_fields},
                   "specimens": [{key: getattr(item, key) for key in specimen_fields} for item in findings],
-                  "issued_at": authorization.issued_at, "document_status": label}
+                  "issued_at": authorization.issued_at, "document_status": label, "urgent_warning": warning,
+                  "addenda": [{key: value for key, value in item.items() if key != "actor_id"}
+                              for item in row.review_state_snapshot.get("addenda", [])]}
     else:
         result = {"version": fields(row), "specimen_findings": [fields(item) for item in findings],
                   "document_status": label, "authorization": fields(authorization) if authorization else None}
+    if rendering == "document":
+        version, signature = finalization.issued_snapshot(session, report_id, version_id=version_id)
+        result = finalization.version_document(session, version, signature)
+        if intent == "export" and expected_superseded != result["superseded"]:
+            raise ClinicalError(409, "report_superseded_review_required", superseded=result["superseded"])
+        if intent == "export" and expected_urgent is not None and expected_urgent != bool(result["urgent_warning"]):
+            raise ClinicalError(409, "report_warning_review_required")
+        if external:
+            result["revision_metadata"] = {key: revision[key] for key in ("revision_type", "reason")} if revision else None
+            result["addenda"] = [{key: value for key, value in item.items() if key != "actor_id"} for item in result["addenda"]]
+            for key in ("clinical_authorization", "original_authorization"):
+                if result[key]:
+                    result[key] = {field: value for field, value in result[key].items() if field != "actor_id"}
     if intent:
-        audit(session, principal.id, "report.export" if intent == "export" else "report.access",
-              "report_version", version_id, report=report_id, details={"operation": "historical_version"})
+        action = {"export": "report.export", "preview": "report.preview", "open": "report.access"}[intent]
+        audit(session, principal.id, action,
+              "report_version", version_id, report=report_id, details={
+                  "operation": "browser_print_requested" if rendering and intent == "export" else "historical_version",
+                  "version_id": version_id})
         session.commit()
     return result
 
@@ -359,7 +399,8 @@ def draft_details(report_id: UUID, session: Database):
 @router.post("/reports/{report_id}/export", status_code=204, dependencies=[guard("report.read", "report_id")])
 def record_pdf_export(report_id: UUID, session: Database, actor: Actor):
     with session.begin():
-        if finalization.issued_snapshot(session, report_id, allow_missing=True):
+        registration = record(session, db.Report, report_id)
+        if registration.status in ISSUED_STATUSES and finalization.issued_snapshot(session, report_id, allow_missing=True):
             raise ClinicalError(409, "authorized_snapshot_required")
         record(session, db.ReportDraft, report_id)
         audit(session, actor, "report.export", "report", report_id, report=report_id,
@@ -392,6 +433,45 @@ def finalized_report(report_id: UUID, session: Database, actor: Actor, intent: L
                        "version_id": version.id})
         session.commit()
     return result
+
+
+@router.post("/reports/{report_id}/revisions", status_code=201, dependencies=[guard("report.authorize", "report_id")])
+def start_revision(report_id: UUID, command: StartRevision, session: Database, actor: Actor):
+    return finalization.start_revision(session, report_id, command, actor)
+
+
+@router.delete("/reports/{report_id}/revisions", status_code=204, dependencies=[guard("report.authorize", "report_id")])
+def discard_revision(report_id: UUID, command: DraftAccess, session: Database, actor: Actor):
+    finalization.discard_revision(session, report_id, command, actor)
+    return Response(status_code=204)
+
+
+@router.get("/reports/{report_id}/revisions/canonical-review", dependencies=[guard("report.authorize", "report_id")])
+def revision_canonical_review(report_id: UUID, request: Request, session: Database):
+    review, _, _ = finalization.canonical_revision_metadata(session, report_id, laboratory(request))
+    return review
+
+
+@router.post("/reports/{report_id}/revisions/canonical-review", dependencies=[guard("report.authorize", "report_id")])
+def apply_revision_canonical_review(report_id: UUID, command: ApplyRevisionMetadata, request: Request, session: Database, actor: Actor):
+    return finalization.apply_canonical_revision_metadata(session, report_id, command, actor, laboratory(request))
+
+
+@router.get("/reports/{report_id}/revision-followup", dependencies=[guard("report.authorize", "report_id")])
+def revision_followup(report_id: UUID, session: Database):
+    return finalization.revision_followup(session, report_id)
+
+
+@router.post("/reports/{report_id}/revision-notifications", status_code=204, dependencies=[guard("report.authorize", "report_id")])
+def record_notification(report_id: UUID, command: RevisionNotification, session: Database, actor: Actor):
+    finalization.record_followup(session, report_id, command, actor)
+    return Response(status_code=204)
+
+
+@router.post("/reports/{report_id}/resolve-urgent-concern", status_code=204, dependencies=[guard("report.authorize", "report_id")])
+def resolve_urgent_concern(report_id: UUID, command: ResolveUrgentConcern, session: Database, actor: Actor):
+    finalization.record_followup(session, report_id, command, actor, resolve=True)
+    return Response(status_code=204)
 
 
 @router.post("/reports/{report_id}/draft", status_code=201, dependencies=[guard('draft.edit', 'report_id')])

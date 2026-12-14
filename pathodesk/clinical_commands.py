@@ -108,6 +108,35 @@ class ChangeReportStatus(DraftAccess):
 
 class FinalizeReport(DraftAccess):
     confirmed: Literal[True]
+    prior_addenda_reviewed: bool = False
+
+
+class StartRevision(RecordModel):
+    base_version_id: UUID
+    kind: Literal["amendment", "addendum"]
+    category: Literal["diagnostic", "prognostic_predictive", "identification", "documentation", "other"] | None = None
+    reason: StrictStr = Field(min_length=1, max_length=4000)
+    impact: Literal["none", "potential", "urgent"]
+
+
+class RevisionNotification(RecordModel):
+    revision_id: UUID
+    recipient: StrictStr = Field(min_length=1, max_length=400)
+    organization: StrictStr = Field(min_length=1, max_length=400)
+    method: StrictStr = Field(min_length=1, max_length=200)
+    communicated_at: AwareDatetime
+    information: StrictStr = Field(min_length=1, max_length=4000)
+    outcome: Literal["successful", "failed_contact", "acknowledgment_pending", "acknowledged"]
+    notification_kind: Literal["error_warning", "issued_revision"]
+
+
+class ResolveUrgentConcern(RecordModel):
+    revision_id: UUID
+    reason: StrictStr = Field(min_length=1, max_length=4000)
+
+
+class ApplyRevisionMetadata(DraftAccess):
+    review_token: StrictStr
 
 
 class SavePersistentDraft(DraftAccess):

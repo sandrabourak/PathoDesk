@@ -1,19 +1,229 @@
-"""Authorize and internally issue an immutable initial report version."""
+"""Authorize and internally issue immutable clinical report versions."""
 
-from uuid import uuid4
+from hashlib import sha256
+import json
+from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from . import clinical_drafts as drafts, db_models as db
 from .authorization import live_permissions
+from .audit import changes_between
 from .clinical_cases import specimen_chronology_exceptions
 from .clinical_patients import check_validation
 from .clinical_repository import ClinicalError, assignment_details, audit, record
 from .drafts import DraftCase, DraftPatient, DraftSpecimen, DraftSpecimenSections, ReportDraft
 from .permissions import OPERATING_LAB
-from .report_lifecycle import AUTHORIZATION_STATUSES, ReportStatus
+from .report_lifecycle import AUTHORIZATION_STATUSES, ISSUED_STATUSES, REVISION_STATUSES, ReportStatus
 from .templates import Template, generate_text
-from .workflow_validation import ExaminationContext, completed_specimen_name, validate_finalization
+from .workflow_validation import ExaminationContext, completed_specimen_name, validate_amendment_prerequisites, validate_finalization
+
+
+def _revision_permissions(session, actor):
+    if not {"draft.edit", "report.authorize"} <= live_permissions(session, actor):
+        raise ClinicalError(403, "permission_denied")
+
+
+URGENT_WARNING = "Urgent correction pending. Do not rely on the affected report without contacting the pathology laboratory."
+
+
+def canonical_revision_metadata(session, report_id, timezone):
+    report = record(session, db.Report, report_id)
+    if report.status != ReportStatus.AMENDMENT_IN_PROGRESS:
+        raise ClinicalError(409, "amendment_workflow_required")
+    stored = record(session, db.ReportDraft, report_id)
+    draft = drafts._wire(stored)
+    base, _ = issued_snapshot(session, report_id)
+    case, patient, rows = drafts._canonical(session, report)
+    if patient.id != draft.patient.id:
+        raise ClinicalError(409, "invalid_draft_ownership")
+    # Keep permanent identifiers and the historical specimen identity and order.
+    # The canonical corrections themselves are separate audited transactions.
+    live = {row.id: row for row in rows}
+    specimens = []
+    for specimen in draft.case.specimens:
+        row = live.get(specimen.id)
+        specimens.append(specimen.model_copy(update={
+            "collection_date": row.collection_date, "fixative_preservation": row.fixative_preservation,
+        }) if row is not None else specimen)
+    new = draft.model_copy(update={
+        "patient": patient.model_copy(update={"identifiers": draft.patient.identifiers}),
+        "case": draft.case.model_copy(update={
+            "requesting_physician": case.requesting_physician, "requesting_service": case.requesting_service,
+            "date_received": case.date_received, "specimens": tuple(specimens),
+        }),
+    })
+    old_meta = stored.payload.get("reviewed_metadata", {
+        "letterhead": base.letterhead_snapshot, "referring_organization_name": base.case_snapshot.get("referring_organization_name"),
+    })
+    new_meta = {"letterhead": _letterhead(record(session, db.Laboratory, OPERATING_LAB), timezone),
+                "referring_organization_name": case.referring_organization_name}
+    def display(value, metadata):
+        return {
+            "patient": value.patient.model_dump(mode="json", exclude={"identifiers", "id"}),
+            "case": value.case.model_dump(mode="json", exclude={"accession_number", "specimens", "id"}),
+            "specimens": [item.model_dump(mode="json", include={"identifier", "collection_date", "fixative_preservation"})
+                          for item in value.case.specimens],
+            **metadata,
+        }
+    before, after = display(draft, old_meta), display(new, new_meta)
+    changes = changes_between(before, after)
+    identity_differences = set(live) != {item.id for item in draft.case.specimens} or any(
+        drafts._identity_changed(item, drafts.specimen_projection(live[item.id]))
+        for item in draft.case.specimens if item.id in live
+    )
+    token = sha256(json.dumps({"revision": stored.revision, "after": after}, sort_keys=True).encode()).hexdigest()
+    return {"changes": changes, "identity_differences": identity_differences, "review_token": token}, new, new_meta
+
+
+def apply_canonical_revision_metadata(session, report_id, command, actor, timezone):
+    with session.begin():
+        report, stored = drafts._access(session, report_id, command, actor)
+        _revision_permissions(session, actor)
+        review, draft, metadata = canonical_revision_metadata(session, report_id, timezone)
+        if review["review_token"] != command.review_token or not review["changes"]:
+            raise ClinicalError(409, "canonical_review_changed")
+        # Set the approved metadata on the envelope as part of the same draft save.
+        result = drafts._write(session, report, stored, draft, actor, envelope_updates={"reviewed_metadata": metadata})
+        audit(session, actor, "draft.save", "report", report_id, report=report_id,
+              details={"operation": "reviewed_revision_metadata", "changes": review["changes"], "revision": stored.revision})
+        return result
+
+
+def _revision_events(session, report_id):
+    return list(session.scalars(select(db.AuditEvent).where(
+        db.AuditEvent.report_id == report_id,
+        db.AuditEvent.action.in_(("report.revision_start", "report.amend", "report.addendum",
+                                  "report.notification_attempt", "report.urgent_concern_resolved")),
+    ).order_by(db.AuditEvent.occurred_at, db.AuditEvent.id)))
+
+
+def revision_followup(session, report_id):
+    items = {}
+    for event in _revision_events(session, report_id):
+        context = event.details or {}
+        identity = context.get("revision_id")
+        if not identity:
+            continue
+        if event.action == "report.revision_start":
+            items[identity] = {**context, "actor_id": event.actor_id, "occurred_at": event.occurred_at,
+                               "urgent_pending": context["impact"] == "urgent", "issued_version_id": None,
+                               "notification_outstanding": False, "attempts": []}
+        elif identity in items:
+            item = items[identity]
+            if event.action == "report.urgent_concern_resolved":
+                item["urgent_pending"] = False
+            elif event.action in {"report.amend", "report.addendum"}:
+                item.update(issued_version_id=context["version_id"], notification_outstanding=True)
+            else:
+                item["attempts"].append({**context, "actor_id": event.actor_id, "recorded_at": event.occurred_at})
+                if context["notification_kind"] == "issued_revision" and context["outcome"] in {"successful", "acknowledged"}:
+                    item["notification_outstanding"] = False
+    return list(items.values())
+
+
+def urgent_warning(session, report_id, version_id):
+    if any(item["urgent_pending"] and item["base_version_id"] == str(version_id)
+           for item in revision_followup(session, report_id)):
+        return URGENT_WARNING
+    return None
+
+
+def record_followup(session, report_id, command, actor, *, resolve=False):
+    with session.begin():
+        record(session, db.Report, report_id, lock=True)
+        _revision_permissions(session, actor)
+        item = next((item for item in revision_followup(session, report_id)
+                     if item["revision_id"] == str(command.revision_id)), None)
+        if item is None:
+            raise ClinicalError(404, "record_not_found")
+        details = command.model_dump(mode="json")
+        if resolve:
+            if not item["urgent_pending"] or not command.reason.strip():
+                raise ClinicalError(422, "urgent_resolution_unavailable")
+            action = "report.urgent_concern_resolved"
+        else:
+            if not all(getattr(command, key).strip() for key in ("recipient", "organization", "method", "information")):
+                raise ClinicalError(422, "notification_details_required")
+            if command.communicated_at > drafts._now(session):
+                raise ClinicalError(422, "notification_date_in_future")
+            if command.notification_kind == "issued_revision" and item["issued_version_id"] is None:
+                raise ClinicalError(409, "revision_not_issued")
+            if command.notification_kind == "error_warning" and item["impact"] == "none":
+                raise ClinicalError(409, "preissuance_notification_unavailable")
+            action = "report.notification_attempt"
+        version_id = item["issued_version_id"] if details.get("notification_kind") == "issued_revision" else item["base_version_id"]
+        audit(session, actor, action, "report_version", UUID(version_id), report=report_id,
+              details={**details, "version_id": version_id})
+
+
+def start_revision(session, report_id, command, actor):
+    with session.begin():
+        session.info.setdefault("audit_correlation", uuid4())
+        report = record(session, db.Report, report_id, lock=True)
+        _revision_permissions(session, actor)
+        if report.status not in ISSUED_STATUSES:
+            raise ClinicalError(409, "revision_already_started_or_unavailable")
+        base, authorization = issued_snapshot(session, report_id)
+        if base.id != command.base_version_id:
+            raise ClinicalError(409, "stale_base_version")
+        reason = command.reason.strip()
+        if (command.kind == "amendment") != (command.category is not None):
+            raise ClinicalError(422, "invalid_revision_category")
+        check_validation(validate_amendment_prerequisites(
+            status=report.status, issued_at=authorization.issued_at, proposed_at=drafts._now(session),
+            reason=reason, actor_id=actor, matching_report=True,
+        ))
+        snapshot = base.template_contributions_snapshot
+        contributions = snapshot.get("contributions", [])
+        draft = version_document(session, base, authorization)["draft"]
+        draft = ReportDraft.model_validate(draft.model_dump(mode="json") | {"template_contributions": [
+            {key: value for key, value in item.items() if key != "archive_id"} for item in contributions
+        ]})
+        envelope = drafts._envelope(session, draft)
+        envelope["template_versions"] = {item["id"]: item["archive_id"] for item in contributions}
+        metadata = {"revision_id": str(uuid4()), "base_version_id": str(base.id), "revision_type": command.kind,
+                    "reason": reason, "category": command.category, "impact": command.impact}
+        envelope["revision_metadata"] = metadata
+        previous = session.scalar(select(func.max(db.DraftChange.revision_after)).where(db.DraftChange.report_id == report.id))
+        stored = session.get(db.ReportDraft, report.id)
+        prior_payload = stored.payload if stored else None
+        previous = max(previous or 0, stored.revision if stored else 0)
+        if stored is not None:
+            session.delete(stored)
+            session.flush()
+        stored = db.ReportDraft(report_id=report.id, format_version=drafts.FORMAT_VERSION)
+        session.add(stored)
+        stored.base_version_id = base.id
+        stored.revision = previous + 1
+        stored.payload = envelope
+        stored.created_by = stored.modified_by = actor
+        stored.created_at = stored.modified_at = drafts._now(session)
+        drafts._change(session, report.id, actor, "create", previous or None, prior_payload, stored.revision, envelope)
+        status = ReportStatus.AMENDMENT_IN_PROGRESS if command.kind == "amendment" else ReportStatus.ADDENDUM_IN_PROGRESS
+        drafts._set_status(session, report, status, actor, "revision_started", version_id=base.id)
+        audit(session, actor, "report.revision_start", "report_version", base.id, report=report.id, details=metadata)
+        lease = drafts._acquire_lease(session, report.id, actor)
+        session.flush()
+        return {"lease": lease, **drafts.draft_details(session, report, stored)}
+
+
+def discard_revision(session, report_id, command, actor):
+    with session.begin():
+        session.info.setdefault("audit_correlation", uuid4())
+        report, stored = drafts._access(session, report_id, command, actor)
+        _revision_permissions(session, actor)
+        if report.status not in REVISION_STATUSES or stored.base_version_id is None:
+            raise ClinicalError(409, "revision_unavailable")
+        base, _ = issued_snapshot(session, report.id)
+        if base.id != stored.base_version_id:
+            raise ClinicalError(409, "stale_base_version")
+        kind = base.review_state_snapshot.get("revision_metadata", {}).get("revision_type")
+        status = {"amendment": ReportStatus.AMENDED, "addendum": ReportStatus.APPENDED}.get(kind, ReportStatus.FINALIZED)
+        drafts._change(session, report.id, actor, "discard", stored.revision, stored.payload, stored.revision + 1, None)
+        drafts._set_status(session, report, status, actor, "revision_discarded", version_id=base.id)
+        session.delete(stored)
+        session.execute(delete(db.EditingLock).where(db.EditingLock.report_id == report.id))
 
 
 def _saved_templates(session, draft, stored):
@@ -48,11 +258,23 @@ def finalize(session, report_id, command, actor, timezone):
     with session.begin():
         session.info.setdefault("audit_correlation", uuid4())
         report, stored = drafts._access(session, report_id, command, actor)
-        if "report.authorize" not in live_permissions(session, actor):
-            raise ClinicalError(403, "permission_denied")
-        if report.status not in AUTHORIZATION_STATUSES or stored.base_version_id is not None:
+        _revision_permissions(session, actor)
+        if report.status not in AUTHORIZATION_STATUSES | REVISION_STATUSES:
             raise ClinicalError(409, "report_cannot_be_finalized")
-        if session.scalar(select(db.ReportVersion.id).where(db.ReportVersion.report_id == report.id).limit(1)):
+        metadata = stored.payload.get("revision_metadata")
+        revising = report.status in REVISION_STATUSES
+        base = base_authorization = None
+        if revising:
+            base, base_authorization = issued_snapshot(session, report_id)
+            if not metadata or stored.base_version_id != base.id:
+                raise ClinicalError(409, "stale_base_version")
+        else:
+            if stored.base_version_id is not None or session.scalar(select(db.ReportVersion.id).where(
+                db.ReportVersion.report_id == report.id).limit(1)):
+                raise ClinicalError(409, "report_version_already_exists")
+        addendum = report.status == ReportStatus.ADDENDUM_IN_PROGRESS
+        expected_kind = "addendum" if addendum else "amendment"
+        if revising and metadata["revision_type"] != expected_kind:
             raise ClinicalError(409, "report_version_already_exists")
         case = record(session, db.Case, report.case_id)
         patient = session.get(db.Patient, case.patient_id, with_for_update={"read": True})
@@ -62,28 +284,78 @@ def finalize(session, report_id, command, actor, timezone):
         drafts._validate_save(session, report, persisted, current)
         if persisted != current:
             raise ClinicalError(409, "finalization_content_changed")
-        if not current.case.specimens or len(current.case.specimens) != len(drafts.case_specimens(session, case.id)):
+        if not current.case.specimens or (not revising and len(current.case.specimens) != len(drafts.case_specimens(session, case.id))):
             raise ClinicalError(422, "finalization_registered_specimens_required")
+        if revising:
+            original = version_document(session, base, base_authorization)["draft"]
+            if addendum and not current.supplementary_findings.strip():
+                raise ClinicalError(422, "addendum_findings_required")
+            metadata_changes = stored.payload.get("reviewed_metadata") or {}
+            metadata_changed = bool(metadata_changes) and metadata_changes != {
+                "letterhead": base.letterhead_snapshot,
+                "referring_organization_name": base.case_snapshot.get("referring_organization_name"),
+            }
+            if not addendum and drafts._clinical_content(current) == drafts._clinical_content(original) and (
+                current.patient == original.patient and not metadata_changed
+            ):
+                raise ClinicalError(422, "amendment_content_unchanged")
+            if not addendum and base.review_state_snapshot.get("addenda") and not command.prior_addenda_reviewed:
+                raise ClinicalError(422, "prior_addenda_review_required")
         pathologist = f"{signer.first_name} {signer.last_name}".strip()
-        current = current.model_copy(update={"reporting_pathologist": pathologist, "pathologist_title": signer.professional_title})
-        templates = _saved_templates(session, current, stored)
+        if not addendum:
+            current = current.model_copy(update={"reporting_pathologist": pathologist, "pathologist_title": signer.professional_title})
+        templates = base.template_contributions_snapshot if addendum else _saved_templates(session, current, stored)
         laboratory = record(session, db.Laboratory, OPERATING_LAB)
         version_id = uuid4()
         completed_at = drafts._now(session)
+        previous_review = base.review_state_snapshot if base else {}
+        review = {"diagnosis_review_required": current.diagnosis_review_required,
+                  "assignment": {key: str(value) if value is not None else None
+                                 for key, value in assignment_details(session, report).items()},
+                  "draft_revision": stored.revision}
+        authorization_history = previous_review.get("original_authorization")
+        if base and not authorization_history:
+            authorization_history = {"name": base.reporting_pathologist_name, "title": base.pathologist_title,
+                                     "authorized_at": base_authorization.authorized_at.isoformat(),
+                                     "actor_id": str(base_authorization.authorized_by)}
+        if base:
+            review.update(revision_metadata=metadata, original_authorization=authorization_history,
+                          previous_version_number=base.version_number)
+        if addendum:
+            active_authorization = previous_review.get("clinical_authorization") or {
+                "name": base.reporting_pathologist_name, "title": base.pathologist_title,
+                "authorized_at": base_authorization.authorized_at.isoformat(),
+                "actor_id": str(base_authorization.authorized_by),
+            }
+            review["clinical_authorization"] = active_authorization
+        authorized_at = drafts._now(session)
+        issued_at = drafts._now(session)
+        if addendum:
+            number = previous_review.get("last_addendum_number", 0) + 1
+            review["last_addendum_number"] = number
+            review["addenda"] = [*previous_review.get("addenda", []), {
+                "number": number, "text": current.supplementary_findings, "reason": metadata["reason"],
+                "name": pathologist, "title": signer.professional_title, "actor_id": str(actor),
+                "authorized_at": authorized_at.isoformat(), "issued_at": issued_at.isoformat(),
+            }]
+        elif revising:
+            review["last_addendum_number"] = previous_review.get("last_addendum_number", 0)
         version = db.ReportVersion(
-            id=version_id, report_id=report.id, case_id=case.id, version_number=1,
+            id=version_id, report_id=report.id, case_id=case.id, version_number=base.version_number + 1 if base else 1,
+            previous_version_id=base.id if base else None,
+            amendment_reason=metadata["reason"] if revising else None,
             completed_at=completed_at, completed_by=actor, report_date=current.report_date,
-            reporting_pathologist_id=actor, reporting_pathologist_name=pathologist, pathologist_title=signer.professional_title,
-            patient_snapshot=current.patient.model_dump(mode="json"),
-            case_snapshot=current.case.model_dump(mode="json", exclude={"specimens"}) | {
+            reporting_pathologist_id=base.reporting_pathologist_id if addendum else actor,
+            reporting_pathologist_name=current.reporting_pathologist, pathologist_title=current.pathologist_title,
+            patient_snapshot=base.patient_snapshot if addendum else current.patient.model_dump(mode="json"),
+            case_snapshot=base.case_snapshot if addendum else current.case.model_dump(mode="json", exclude={"specimens"}) | {
                 "registered_at": case.created_at.isoformat(),
-                "referring_organization_name": case.referring_organization_name,
+                "referring_organization_name": stored.payload.get("reviewed_metadata", {}).get(
+                    "referring_organization_name", base.case_snapshot.get("referring_organization_name") if base else case.referring_organization_name),
             },
-            letterhead_snapshot=_letterhead(laboratory, timezone), template_contributions_snapshot=templates,
-            review_state_snapshot={"diagnosis_review_required": current.diagnosis_review_required,
-                                   "assignment": {key: str(value) if value is not None else None
-                                                  for key, value in assignment_details(session, report).items()},
-                                   "draft_revision": stored.revision},
+            letterhead_snapshot=stored.payload.get("reviewed_metadata", {}).get(
+                "letterhead", base.letterhead_snapshot if base else _letterhead(laboratory, timezone)),
+            template_contributions_snapshot=templates, review_state_snapshot=review,
             **current.sections.model_dump(),
         )
         session.add(version)
@@ -93,7 +365,7 @@ def finalize(session, report_id, command, actor, timezone):
             name = completed_specimen_name(specimen)
             if name is None:
                 raise ClinicalError(422, "finalization_specimen_name_required", specimen_id=specimen.id)
-            if specimen.collection_date and patient.birth_date and specimen.collection_date < patient.birth_date:
+            if specimen.collection_date and current.patient.birth_date and specimen.collection_date < current.patient.birth_date:
                 exceptions = specimen_chronology_exceptions(session, specimen.id, 1, 0)
                 if exceptions:
                     prenatal[specimen.id] = exceptions[0]["reason"]
@@ -105,41 +377,49 @@ def finalize(session, report_id, command, actor, timezone):
                 **specimen.sections.model_dump(),
             ))
         session.flush()
-        version.sealed_at = drafts._now(session)
+        version.sealed_at = authorized_at
         session.flush()
-        authorized_at = drafts._now(session)
         today = authorized_at.astimezone(timezone).date()
         identities = frozenset(item.id for item in current.case.specimens)
-        check_validation(validate_finalization(
-            current, today=today, finalized_on=today, accession_source="external",
-            examination=ExaminationContext(reportable_specimens=identities, diagnosis_covers=identities,
-                                           reviewed_diagnosis=True),
-            sealed_version=True, authorization_confirmed=True, exceptions=patient.demographic_exceptions,
-            prenatal_reasons=prenatal,
-        ))
+        if not addendum:
+            check_validation(validate_finalization(
+                current, today=today, finalized_on=today, accession_source="external",
+                examination=ExaminationContext(reportable_specimens=identities, diagnosis_covers=identities,
+                                               reviewed_diagnosis=True),
+                sealed_version=True, authorization_confirmed=True, exceptions=patient.demographic_exceptions,
+                prenatal_reasons=prenatal,
+            ))
         authorization = db.ReportVersionAuthorization(
             report_version_id=version_id, authorized_at=authorized_at, authorized_by=actor,
-            issued_at=drafts._now(session), issued_by=actor,
+            issued_at=issued_at, issued_by=actor,
         )
         session.add(authorization)
-        drafts._set_status(session, report, ReportStatus.FINALIZED, actor, "initial_authorization", version_id=version_id)
-        for action in ("report.finalize", "report.authorize", "report.issue"):
+        status = ReportStatus.APPENDED if addendum else ReportStatus.AMENDED if revising else ReportStatus.FINALIZED
+        action = "report.addendum" if addendum else "report.amend" if revising else "report.finalize"
+        drafts._set_status(session, report, status, actor, "clinical_authorization", version_id=version_id)
+        for action in (action, "report.authorize", "report.issue"):
             audit(session, actor, action, "report_version", version_id, patient=patient.id, report=report.id,
-                  details={"version_id": version_id})
+                  details={**(metadata or {}), "version_id": version_id})
+        if revising:
+            session.delete(stored)
         session.execute(delete(db.EditingLock).where(db.EditingLock.report_id == report.id))
         session.flush()
         result = version_document(session, version, authorization)
     return result
 
 
-def issued_snapshot(session, report_id, *, allow_missing=False):
-    result = session.execute(
+def issued_snapshot(session, report_id, *, allow_missing=False, version_id=None):
+    statement = (
         select(db.ReportVersion, db.ReportVersionAuthorization)
         .join(db.ReportVersionAuthorization)
         .where(db.ReportVersion.report_id == report_id, db.ReportVersion.sealed_at.is_not(None),
-               db.ReportVersionAuthorization.issued_at.is_not(None), db.ReportVersion.letterhead_snapshot["codec"].as_string() == "1")
-        .order_by(db.ReportVersion.version_number.desc()).limit(1)
-    ).one_or_none()
+               db.ReportVersionAuthorization.issued_at.is_not(None))
+    )
+    if version_id is not None:
+        statement = statement.where(db.ReportVersion.id == version_id)
+    result = session.execute(statement.order_by(db.ReportVersion.version_number.desc()).limit(1)).one_or_none()
+    if result is not None and result[0].letterhead_snapshot.get("codec") != 1:
+        result = None
     if result is None and not allow_missing:
         raise ClinicalError(404, "authorized_snapshot_unavailable")
     return result
@@ -163,5 +443,15 @@ def version_document(session, version, authorization):
         report_date=version.report_date, sections={key: getattr(version, key) or "" for key in
                                                    ("diagnosis", "clinical_information", "comments")},
     )
-    return {"draft": draft, "version_id": version.id, "authorized_at": authorization.authorized_at,
-            "issued_at": authorization.issued_at, "letterhead": version.letterhead_snapshot}
+    review = version.review_state_snapshot
+    latest = session.scalar(select(db.ReportVersion.version_number).join(db.ReportVersionAuthorization).where(
+        db.ReportVersion.report_id == version.report_id, db.ReportVersion.sealed_at.is_not(None),
+        db.ReportVersionAuthorization.issued_at.is_not(None),
+    ).order_by(db.ReportVersion.version_number.desc()).limit(1))
+    return {"draft": draft, "version_id": version.id, "version_number": version.version_number,
+            "authorized_at": authorization.authorized_at, "issued_at": authorization.issued_at,
+            "letterhead": version.letterhead_snapshot, "revision_metadata": review.get("revision_metadata"),
+            "previous_version_number": review.get("previous_version_number"), "addenda": review.get("addenda", []),
+            "original_authorization": review.get("original_authorization"),
+            "clinical_authorization": review.get("clinical_authorization"), "superseded": latest != version.version_number,
+            "urgent_warning": urgent_warning(session, version.report_id, version.id)}

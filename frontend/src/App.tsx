@@ -21,6 +21,8 @@ import { Logo } from "./Logo";
 import { ReportPreview } from "./ReportPreview";
 import { ReportStatusBadge } from "./ReportStatus";
 import { SensitiveActionError } from "./FreshAuthentication";
+import { ReportRevisionFollowup, StartReportRevision, revisionDocuments, type CanonicalRevisionReview, type RevisionFollowup } from "./ReportRevision";
+import type { RevisionKind, RevisionMetadata } from "./persistence";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
 import { displayPatientDate } from "./patientRegistration";
@@ -467,6 +469,16 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [reportAccess, setReportAccess] = useState<ReportAccess>();
   const [finalization, setFinalization] = useState<{ reportId: string; revision: number; leaseId: string }>();
   const [finalizationError, setFinalizationError] = useState<unknown>();
+  const [revisionMetadata, setRevisionMetadata] = useState<RevisionMetadata | null>(null);
+  const [startingRevision, setStartingRevision] = useState<RevisionKind>();
+  const [previewVersion, setPreviewVersion] = useState<string>();
+  const [issuedVersions, setIssuedVersions] = useState<{ id: string; version_number: number }[]>([]);
+  const [priorAddenda, setPriorAddenda] = useState<AuthorizedReportDocument["addenda"]>();
+  const [priorAddendaReviewed, setPriorAddendaReviewed] = useState(false);
+  const [followup, setFollowup] = useState<RevisionFollowup[]>([]);
+  const [showFollowup, setShowFollowup] = useState(false);
+  const [discardRevision, setDiscardRevision] = useState(false);
+  const [canonicalReview, setCanonicalReview] = useState<CanonicalRevisionReview>();
   const [choseReadOnly, setChoseReadOnly] = useState(false);
   const collaborativeChoices = useRef(new Map<string, string>());
   const [specimenAction, setSpecimenAction] = useState<{ id: string; action: SpecimenAction } | null>(null);
@@ -685,6 +697,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setSelectedId(id => frozen.specimens.find(item => item.id === id)?.id ?? frozen.specimens[0]?.id ?? "");
     setRemoval(null);
     setRevision(undefined);
+    setRevisionMetadata(null);
     setTemplateStates({});
     setDirty(false);
     setNeedsReload(false);
@@ -696,6 +709,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }
 
   function applyPersistentDraft(record: PersistentDraft, keepSelection = true) {
+    setRevisionMetadata(record.revision_metadata ?? null);
     applyReportStatus(record);
     const next = restoreDraft(record.draft);
     savedDraftRef.current = next;
@@ -753,7 +767,17 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                                       requestEdit = false) {
     const info = await api<PersistentCase>(persistentPath(`/cases/${caseId}`));
     const eligibility = knownAccess ?? await api<ReportAccess>(reportPath(id));
+    setPreviewVersion(undefined);
+    setPriorAddenda(undefined);
+    setRevisionMetadata(null);
+    setFollowup([]);
+    setIssuedVersions([]);
     if (eligibility.has_authorized_snapshot) {
+      const versions = await api<{ id: string; version_number: number }[]>(`${reportPath(id)}/issued-versions`);
+      setIssuedVersions(versions);
+      if (access.can("report.authorize")) setFollowup(await api<RevisionFollowup[]>(`${reportPath(id)}/revision-followup`));
+    }
+    if (eligibility.has_authorized_snapshot && (!eligibility.working_revision_active || !eligibility.can_edit)) {
       const document = await api<AuthorizedReportDocument>(`${reportPath(id)}/finalized`);
       letGo();
       setCanonicalCase(info);
@@ -765,6 +789,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       return;
     }
     let record = await readDraft(id);
+    if (eligibility.working_revision_active && eligibility.current_issued_version_id) {
+      const original = await revisionDocuments(id, eligibility.current_issued_version_id);
+      setPriorAddenda(original.addenda);
+    }
     let token: Lease | undefined;
     const mayEdit = access.can("draft.edit") && eligibility.can_edit !== false;
     const shouldEdit = mayEdit && await collaborativeEditing(id, info, eligibility, requestEdit);
@@ -1416,8 +1444,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const assignmentLabel = !assignee ? "Unassigned" :
     assignee === access.id ? `Assigned to you${assigneeName ? ` (${assigneeName})` : ""}` : `Assigned to ${assigneeName ?? "another pathologist"}`;
   const canClaim = persistent && !assignee && reportAccess?.can_claim && access.can("case.handover") && canonicalCase;
-  const outsideWorkflow = reportAccess?.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress"].includes(reportAccess.status);
-  const readOnlyReason = reportAccess?.has_authorized_snapshot ? "Finalized. This report is read-only."
+  const outsideWorkflow = reportAccess?.status && !["draft", "in_progress", "ready_for_review", "amendment_in_progress", "addendum_in_progress"].includes(reportAccess.status);
+  const readOnlyReason = reportAccess?.has_authorized_snapshot && !revisionMetadata ? "Authorized report. This report is read-only."
     : outsideWorkflow ? "Read-only. This report is outside its editable workflow."
     : !access.can("draft.edit") ? "Read-only. Your permissions do not allow editing this report."
       : choseReadOnly ? "Read-only. You chose to open this report without editing."
@@ -1489,11 +1517,34 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
               onClick={() => {
                 setFinalization({ reportId: draft.reportId, revision, leaseId: lease.lease_id });
                 setFinalizationError(undefined);
+                setPriorAddendaReviewed(false);
                 setModal("finalize");
-              }}>Finalize &amp; sign</button>}
+              }}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>}
           {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
             {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
-          <button className="button secondary" onClick={() => setModal("preview")}><Icon name="eye" size={17} /> Preview report</button>
+          <button className="button secondary" onClick={() => {
+            setPreviewVersion(!revisionMetadata ? reportAccess?.current_issued_version_id ?? undefined : undefined);
+            setModal("preview");
+          }}><Icon name="eye" size={17} /> {revisionMetadata ? "Preview working revision" : "Preview report"}</button>
+          {reportAccess?.current_issued_version_id && revisionMetadata && <button className="button secondary" onClick={() => {
+            setPreviewVersion(reportAccess.current_issued_version_id ?? undefined); setModal("preview");
+          }}>Current authorized report</button>}
+          {issuedVersions.length > 1 && <label>Issued version <select value="" onChange={event => {
+            if (event.target.value) { setPreviewVersion(event.target.value); setModal("preview"); }
+          }}><option value="">Select a version</option>{issuedVersions.map(item =>
+            <option key={item.id} value={item.id}>Version {item.version_number}</option>)}</select></label>}
+          {reportAccess?.can_start_revision && reportAccess.current_issued_version_id && <>
+            <button className="button secondary" onClick={() => setStartingRevision("amendment")}>Amend report</button>
+            <button className="button secondary" onClick={() => setStartingRevision("addendum")}>Add addendum</button>
+          </>}
+          {!!followup.length && <button className="button secondary" onClick={() => setShowFollowup(true)}>Revision follow-up
+            {followup.some(item => item.notification_outstanding) && " · Notification outstanding"}</button>}
+          {revisionMetadata && writable && <button className="button secondary" onClick={() => setDiscardRevision(true)}>
+            Discard {revisionMetadata.revision_type}</button>}
+          {revisionMetadata?.revision_type === "amendment" && writable && <button className="button secondary" disabled={dirty || busy}
+            onClick={() => void perform(async () => setCanonicalReview(
+              await api<CanonicalRevisionReview>(`${reportPath(draft.reportId)}/revisions/canonical-review`)
+            ))}>Review current record details</button>}
           {persistent && !reportAccess?.has_authorized_snapshot && <button className="button secondary" disabled={busy || !writable}
             onClick={() => setModal("discardDraft")}>Discard working draft</button>}
         </div>}
@@ -1566,13 +1617,25 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         <p role="status">Specimen removed. Undo is available until the next draft edit.</p>
         <button type="button" className="button secondary" onClick={undoRemoval} disabled={!writable || busy}>Undo removal</button>
       </div>}
+      {view === "report" && draft && (followup.some(item => item.urgent_pending) ||
+        (!access.can("report.authorize") && reportAccess?.urgent_warning)) && <p role="alert" className="error-text">
+        Urgent correction pending. Do not rely on the affected report without contacting the pathology laboratory.
+      </p>}
+      {view === "report" && draft && revisionMetadata?.revision_type === "amendment" && !!priorAddenda?.length &&
+        <section className="panel form-stack"><h2>Previous addenda for review</h2>{priorAddenda.map(item =>
+          <div key={item.number}><strong>Addendum {item.number} · {item.name}</strong><p>{item.text}</p></div>)}</section>}
+      {view === "report" && draft && revisionMetadata?.revision_type === "addendum" && <section className="panel form-stack">
+        <h2>Supplementary findings</h2>
+        <textarea aria-label="Supplementary findings" readOnly={!writable} value={draft.supplementaryFindings ?? ""}
+          onChange={event => { const value = event.target.value; update(current => ({ ...current, supplementaryFindings: value })); }} />
+      </section>}
       {view === "report" && draft && <div className="workspace-grid" inert={busy && !backgroundSave.current}>
-        <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable}
+        <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable || !!revisionMetadata}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
           openPatient={revision === undefined && !reportAccess?.has_authorized_snapshot ? undefined : () => openPatient(draft.patientId)} />
-        <ReportEditor readOnly={!writable} managedIdentity={persistent && access.managed} draft={draft} selected={selected} update={update}
+        <ReportEditor readOnly={!writable || revisionMetadata?.revision_type === "addendum"} managedIdentity={persistent && access.managed} draft={draft} selected={selected} update={update}
           specimenWorkspace={findings => <SpecimenWorkspace draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
-          persistent={persistent} registered={registered} readOnly={!writable}
+          persistent={persistent} registered={registered} readOnly={!writable || !!revisionMetadata}
           registerSpecimen={persistent && !registered && selected ? () => setModal("registerSpecimen") : undefined}
           correctSpecimen={registered ? () => { specimenFormBase.current = selected; setModal("correctSpecimen"); } : undefined}
           reorder={registered ? direction => {
@@ -1746,37 +1809,104 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             return put<PersistentDraft>(path, { ...correction, ...access, confirm_identity_change: true });
           }
         })} />}
-    {modal === "finalize" && draft && finalization && <Modal title="Finalize & sign" subtitle={draft.accession}
+    {draft && startingRevision && reportAccess?.current_issued_version_id && <StartReportRevision kind={startingRevision}
+      reportId={draft.reportId} base={reportAccess.current_issued_version_id} close={() => setStartingRevision(undefined)}
+      started={record => {
+        rememberLease(draft.reportId, record.lease);
+        setReportAccess(current => current ? { ...current, working_revision_active: true, can_finalize: true, can_edit: true,
+          can_start_revision: false } : current);
+        applyPersistentDraft(record);
+        setStartingRevision(undefined);
+        void api<RevisionFollowup[]>(`${reportPath(draft.reportId)}/revision-followup`).then(setFollowup).catch(() => undefined);
+        if (reportAccess.current_issued_version_id)
+          void revisionDocuments(draft.reportId, reportAccess.current_issued_version_id).then(document =>
+            setPriorAddenda(document.addenda)).catch(() => undefined);
+      }} />}
+    {draft && showFollowup && <ReportRevisionFollowup reportId={draft.reportId} items={followup}
+      refresh={async () => setFollowup(await api<RevisionFollowup[]>(`${reportPath(draft.reportId)}/revision-followup`))}
+      close={() => setShowFollowup(false)} />}
+    {draft && canonicalReview && lease && revision !== undefined && <Modal title="Review current record details"
+      subtitle={draft.accession} close={() => setCanonicalReview(undefined)}>
+      <div className="modal-scroll form-stack">
+        <p>Including these corrections updates the amendment only. The previous authorized report and the patient and case records retain their own history.</p>
+        {canonicalReview.identity_differences && <p role="alert">Specimen identity or membership differs from the issued report.
+          This review preserves the original specimen identities and membership.</p>}
+        {!canonicalReview.changes.length && <p>No eligible corrections are available.</p>}
+        {canonicalReview.changes.map(change => <section key={change.field}>
+          <strong>{change.field.replaceAll("_", " ")}</strong>
+          <p>Previous: {JSON.stringify(change.previous)}</p><p>Current: {JSON.stringify(change.new)}</p>
+        </section>)}
+      </div>
+      <footer className="modal-footer">
+        <button className="button secondary" onClick={() => setCanonicalReview(undefined)}>Close</button>
+        <button className="button primary" disabled={!canonicalReview.changes.length || busy || dirty}
+          onClick={() => void perform(async () => {
+            const updated = await post<PersistentDraft>(`${reportPath(draft.reportId)}/revisions/canonical-review`,
+              { lease_id: lease.lease_id, revision, review_token: canonicalReview.review_token });
+            applyPersistentDraft(updated);
+            setCanonicalReview(undefined);
+          })}>Include reviewed corrections</button>
+      </footer>
+    </Modal>}
+    {draft && discardRevision && revisionMetadata && lease && revision !== undefined && <Modal
+      title={`Discard ${revisionMetadata.revision_type}`} subtitle={draft.accession} close={() => setDiscardRevision(false)}>
+      <p>The authorized report and recorded follow-up will remain available.</p>
+      <footer className="modal-footer">
+        <button className="button secondary" onClick={() => setDiscardRevision(false)}>Cancel</button>
+        <button className="button primary" disabled={busy} onClick={() => void perform(async () => {
+          await api(`${reportPath(draft.reportId)}/revisions`, { method: "DELETE", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ revision, lease_id: lease.lease_id }) });
+          leaseRef.current = undefined; setLease(undefined); setDiscardRevision(false);
+          await loadPersistentReport(draft.reportId, draft.caseId, false);
+        })}>Discard {revisionMetadata.revision_type}</button>
+      </footer>
+    </Modal>}
+    {modal === "finalize" && draft && finalization && <Modal title={revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"} subtitle={draft.accession}
       close={() => { if (!busy) close(); }}>
       <div className="modal-scroll form-stack">
         <p>Assigned pathologist: {assignee ? assigneeName ?? "Assigned pathologist" : "Unassigned"}</p>
         <p>Authorizing pathologist: {reportAccess?.authorizer_name}</p>
-        <p>By finalizing this report, you confirm that you have reviewed its clinical content and approve it for release under your name.</p>
+        <p>{revisionMetadata?.revision_type === "amendment" ?
+          "You approve the complete revised report under your name. It will supersede the preceding report version." :
+          revisionMetadata?.revision_type === "addendum" ? "You authorize the supplementary findings under your name." :
+          "By finalizing this report, you confirm that you have reviewed its clinical content and approve it for release under your name."}</p>
+        {revisionMetadata?.revision_type === "amendment" && !!priorAddenda?.length && <label>
+          <input type="checkbox" checked={priorAddendaReviewed} onChange={event => setPriorAddendaReviewed(event.target.checked)} />
+          I reviewed the previous addenda and incorporated relevant findings into the complete amended report.
+        </label>}
         <p>The finalized report cannot be edited. Subsequent corrections require an amendment.</p>
         <SensitiveActionError cause={finalizationError} />
       </div>
       <footer className="modal-footer">
         <button className="button secondary" disabled={busy} onClick={close}>Cancel</button>
-        <button className="button primary" disabled={busy || !writable || dirty} onClick={() => void perform(async () => {
+        <button className="button primary" disabled={busy || !writable || dirty ||
+          (revisionMetadata?.revision_type === "amendment" && !!priorAddenda?.length && !priorAddendaReviewed)} onClick={() => void perform(async () => {
           setFinalizationError(undefined);
           try {
             const document = await post<AuthorizedReportDocument>(`${reportPath(finalization.reportId)}/finalize`, {
               lease_id: finalization.leaseId, revision: finalization.revision, confirmed: true,
+              ...(priorAddendaReviewed ? { prior_addenda_reviewed: true } : {}),
             });
             leaseRef.current = undefined;
             setLease(undefined);
-            setReportAccess(current => current ? { ...current, status: "finalized", can_edit: false, can_assign: false,
-              can_claim: false, can_manage_review: false, can_finalize: false, has_authorized_snapshot: true } : current);
-            setCanonicalCase(current => current ? { ...current, report_status: "finalized" } : current);
-            setReports(items => items.map(item => item.id === finalization.reportId ? { ...item, status: "finalized" } : item));
-            setRecent(items => items.map(item => item.id === finalization.reportId ? { ...item, status: "finalized" } : item));
+            const status = revisionMetadata?.revision_type === "amendment" ? "amended" :
+              revisionMetadata?.revision_type === "addendum" ? "appended" : "finalized";
+            setReportAccess(current => current ? { ...current, status, can_edit: false, can_assign: false,
+              can_claim: false, can_manage_review: false, can_finalize: false, has_authorized_snapshot: true,
+              can_start_revision: true, working_revision_active: false, current_issued_version_id: document.version_id } : current);
+            setCanonicalCase(current => current ? { ...current, report_status: status } : current);
+            setReports(items => items.map(item => item.id === finalization.reportId ? { ...item, status } : item));
+            setRecent(items => items.map(item => item.id === finalization.reportId ? { ...item, status } : item));
+            setIssuedVersions(items => [{ id: document.version_id, version_number: document.version_number ?? 1 }, ...items]);
             displayAuthorized(document);
+            void api<RevisionFollowup[]>(`${reportPath(finalization.reportId)}/revision-followup`).then(setFollowup).catch(() => undefined);
           } catch (cause) { setFinalizationError(cause); }
-        })}>Finalize &amp; sign</button>
+        })}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>
       </footer>
     </Modal>}
     {modal === "preview" && draft && <ReportPreview draft={draft} close={close} persistent={persistent}
-      finalized={reportAccess?.has_authorized_snapshot === true} />}
+      finalized={!!previewVersion || (reportAccess?.has_authorized_snapshot === true && !revisionMetadata)}
+      versionId={previewVersion} />}
     {modal === "savedPreview" && savedPreview && <ReportPreview draft={savedPreview} close={close} persistent />}
     {modal === "discardDraft" && draft && lease && revision !== undefined && <Modal title="Discard working draft" close={close} size="small-modal">
       <div className="modal-scroll"><p>Discard all saved and unsaved content in this working draft? The registered case and specimens will remain.</p>

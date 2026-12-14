@@ -18,6 +18,7 @@ specimen.register specimen.correct specimen.reorder report.create report.access 
 report.status_change lease.acquire lease.renew lease.release lease.force_release draft.create draft.save draft.discard
 draft.reset_specimen draft.acknowledge_diagnosis_review draft.restore report.finalize report.sign report.amend
 report.authorize report.issue report.addendum deletion.request deletion.approve deletion.execute
+report.revision_start report.notification_attempt report.urgent_concern_resolved
 """.split())
 ADMINISTRATIVE_ACTIONS = frozenset("""
 account.provider_failure account.invited account.edited account.reactivated account.deactivated account.mfa_reset
@@ -28,7 +29,8 @@ referral.create referral.correct referral.deactivate referral.reactivate synthet
 CONTEXT_FIELDS = frozenset("""
 changes fields previous status reason previous_demographic_exceptions demographic_exceptions previous_holder
 from to operation lease_released chronology_exception previous_roles roles counts template_key enabled seed patients
-cases templates result resource revision version_id
+cases templates result resource revision version_id base_version_id revision_type category impact
+revision_id concern_id recipient organization method communicated_at information notification_kind outcome
 """.split())
 
 

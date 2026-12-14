@@ -311,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0013_report_authorization")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0014_report_revisions")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -323,7 +323,7 @@ class PostgreSQLSchemaTests(TestCase):
         triggers = trigger_definitions()
         self.assertGreater(len(triggers), 40)
         expected_functions = functions()
-        self.assertEqual(len(expected_functions), 6)
+        self.assertEqual(len(expected_functions), 7)
         self.assertTrue(all(
             config == [f'search_path="{self.schema}", pg_catalog, pg_temp']
             for _, config in expected_functions
@@ -1591,6 +1591,90 @@ class PostgreSQLSchemaTests(TestCase):
                                           ["report.finalize", "report.authorize", "report.issue", "report.status_change"])
                 for intent in ("preview", "export"):
                     self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
+                revisions_path = final_path + "/revisions"
+                version_path = final_path + "/versions/" + signed["version_id"]
+                start = {"base_version_id": signed["version_id"], "kind": "addendum",
+                         "reason": "Synthetic pending urgent clarification", "impact": "urgent"}
+                call("admin", "POST", revisions_path, 403, json=start)
+                call("first", "POST", f"/reports/{other_report}/revisions", 404, json=start)
+                working = call("first", "POST", revisions_path, 201, json=start)
+                self.assertEqual(working["report_status"], "addendum_in_progress")
+                call("second", "POST", revisions_path, 409, json=start)
+                self.assertEqual(call("second", "GET", final_path + "/finalized", 200)["version_id"], signed["version_id"])
+                self.assertIn("Urgent correction pending", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
+                revision_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
+                verify_fresh("first")
+                call("first", "POST", final_path + "/finalize", 422, json={**revision_access, "confirmed": True})
+                altered = {**working["draft"], "sections": {"diagnosis": "Must remain protected"}}
+                call("first", "PUT", final_path + "/draft", 409, json={**revision_access, "draft": altered})
+                call("first", "DELETE", revisions_path, 204, json=revision_access)
+                self.assertIn("Urgent correction pending", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
+                followup_path = final_path + "/revision-followup"
+                concern = working["revision_metadata"]["revision_id"]
+                call("first", "POST", final_path + "/revision-notifications", 204, json={
+                    "revision_id": concern, "recipient": "Synthetic clinician", "organization": "Synthetic ward",
+                    "method": "Telephone", "communicated_at": datetime.now(timezone.utc).isoformat(),
+                    "information": "Synthetic safety warning", "outcome": "failed_contact", "notification_kind": "error_warning",
+                })
+                self.assertEqual(len(call("first", "GET", followup_path, 200)[0]["attempts"]), 1)
+                call("first", "POST", final_path + "/resolve-urgent-concern", 204,
+                     json={"revision_id": concern, "reason": "Synthetic resolution"})
+                working = call("first", "POST", revisions_path, 201, json={**start, "impact": "potential"})
+                self.assertGreater(working["revision"], revision_access["revision"])
+                current_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
+                additional = {**working["draft"], "supplementary_findings": "Synthetic supplementary findings"}
+                saved_addendum = call("first", "PUT", final_path + "/draft", 200, json={**current_access, "draft": additional})
+                call("first", "POST", final_path + "/finalize", 409, json={**current_access, "confirmed": True})
+                appended = call("first", "POST", final_path + "/finalize", 200,
+                                json={**current_access, "revision": saved_addendum["revision"], "confirmed": True})
+                self.assertEqual(appended["version_number"], 2)
+                self.assertEqual(appended["addenda"][0]["number"], 1)
+                self.assertEqual(appended["addenda"][0]["name"], "Synthetic first")
+                self.assertEqual(appended["clinical_authorization"]["name"], "Synthetic second")
+                self.assertEqual(appended["letterhead"], signed["letterhead"])
+                self.assertIsNone(appended["urgent_warning"])
+                call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=false", 409)
+                historical_doc = call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=true", 200)
+                self.assertTrue(historical_doc["superseded"])
+                self.assertEqual(historical_doc["authorized_at"], signed["authorized_at"])
+                amendment = {**start, "kind": "amendment", "category": "diagnostic", "impact": "none"}
+                call("first", "POST", revisions_path, 409, json=amendment)
+                amendment["base_version_id"] = appended["version_id"]
+                working = call("first", "POST", revisions_path, 201, json=amendment)
+                revision_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
+                call("first", "POST", final_path + "/finalize", 422, json={**revision_access, "confirmed": True})
+                canonical_path = revisions_path + "/canonical-review"
+                review = call("first", "GET", canonical_path, 200)
+                self.assertIn("patient", {item["field"] for item in review["changes"]})
+                self.assertEqual(working["draft"]["patient"], signed["draft"]["patient"])
+                call("first", "POST", canonical_path, 409, json={**revision_access, "review_token": "stale"})
+                working = call("first", "POST", canonical_path, 200, json={
+                    **revision_access, "review_token": review["review_token"],
+                })
+                self.assertEqual(working["draft"]["patient"]["given_names"], "Changed synthetic demographic")
+                revision_access["revision"] = working["revision"]
+                working["draft"]["sections"]["diagnosis"] = "Synthetic corrected diagnosis with supplementary findings"
+                corrected = call("first", "PUT", final_path + "/draft", 200, json={**revision_access, "draft": working["draft"]})
+                amendment_command = {**revision_access, "revision": corrected["revision"], "confirmed": True}
+                call("first", "POST", final_path + "/finalize", 422, json=amendment_command)
+                amended = call("first", "POST", final_path + "/finalize", 200,
+                               json={**amendment_command, "prior_addenda_reviewed": True})
+                self.assertEqual(amended["version_number"], 3)
+                self.assertEqual(amended["original_authorization"]["name"], "Synthetic second")
+                self.assertEqual(amended["draft"]["sections"]["diagnosis"], working["draft"]["sections"]["diagnosis"])
+                self.assertEqual(call("first", "GET", final_path, 200)["status"], "amended")
+                self.assertNotEqual(amended["letterhead"], signed["letterhead"])
+                next_addendum = call("second", "POST", revisions_path, 201, json={
+                    **start, "base_version_id": amended["version_id"], "impact": "none",
+                })
+                next_access = {"lease_id": next_addendum["lease"]["lease_id"], "revision": next_addendum["revision"]}
+                next_addendum["draft"]["supplementary_findings"] = "Second synthetic supplementary finding"
+                new_saved = call("second", "PUT", final_path + "/draft", 200, json={**next_access, "draft": next_addendum["draft"]})
+                verify_fresh("second")
+                later = call("second", "POST", final_path + "/finalize", 200,
+                             json={**next_access, "revision": new_saved["revision"], "confirmed": True})
+                self.assertEqual(later["version_number"], 4)
+                self.assertEqual(later["addenda"][0]["number"], 2)
                 with owner() as connection:
                     # Removing a role grant applies to the already-issued cookie.
                     code = connection.scalar(select(tables["permissions"].c.id).where(tables["permissions"].c.code == "draft.edit"))
@@ -1644,6 +1728,19 @@ class PostgreSQLSchemaTests(TestCase):
                     signed_override = call("developer", "POST", extra_report + "/finalize", 200,
                                            json={**transition, "revision": override_draft["revision"], "confirmed": True})
                     self.assertEqual(signed_override["draft"]["reporting_pathologist"], "Synthetic developer")
+                    override_revision = call("developer", "POST", extra_report + "/revisions", 201, json={
+                        "base_version_id": signed_override["version_id"], "kind": "addendum",
+                        "reason": "Synthetic override supplement", "impact": "none",
+                    })
+                    override_access = {"lease_id": override_revision["lease"]["lease_id"], "revision": override_revision["revision"]}
+                    override_revision["draft"]["supplementary_findings"] = "Synthetic override addendum"
+                    override_saved = call("developer", "PUT", extra_report + "/draft", 200, json={
+                        **override_access, "draft": override_revision["draft"],
+                    })
+                    override_addendum = call("developer", "POST", extra_report + "/finalize", 200, json={
+                        **override_access, "revision": override_saved["revision"], "confirmed": True,
+                    })
+                    self.assertEqual(override_addendum["addenda"][0]["actor_id"], str(identities["developer"]))
                     self.assertEqual(client.get(f"/api/audit/clinical?report_id={extra['report_id']}",
                                                 headers=actor_headers["developer"]).status_code, 200)
                     self.assertEqual(client.get(admin_history, headers=actor_headers["developer"]).status_code, 200)

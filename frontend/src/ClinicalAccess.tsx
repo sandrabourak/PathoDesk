@@ -55,7 +55,8 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
 }
 
 type Issued = { id: string; report_id: string; report_date: string | null; issued_at: string };
-type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string; document_status?: string | null };
+type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string; document_status?: string | null;
+  urgent_warning?: string | null; addenda?: { number: number; text: string; reason: string; name: string; title?: string; authorized_at: string }[] };
 
 export function RestrictedWorkspace() {
   const { can } = useAccess();
@@ -181,6 +182,10 @@ export function RestrictedWorkspace() {
     {can("issued.read") && selected && report && <Modal title="Issued report" close={() => { setSelected(undefined); setReport(undefined); }}>
       <div className="modal-scroll form-stack">
         {report.document_status && <p>{report.document_status}</p>}
+        {report.urgent_warning && <p role="alert">{report.urgent_warning}</p>}
+        {report.addenda?.map(item => <section key={item.number}><h3>Addendum {item.number}</h3>
+          <p>{item.text}</p><p>{item.reason}</p><p>{item.name} {item.title} · {new Date(item.authorized_at).toLocaleString()}</p>
+        </section>)}
         {Object.entries(report.report).map(([field, value]) => value != null && <section key={field}>
           <h3>{field.replaceAll("_", " ")}</h3>
           <p>{typeof value === "object" ? JSON.stringify(value) : String(value)}</p>

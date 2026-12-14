@@ -15,7 +15,7 @@ from .clinical_repository import (
     record, report_for_case, specimen_projection,
 )
 from .drafts import DraftReportSections, DraftSpecimenSections, ReportDraft
-from .report_lifecycle import PREPARATION_STATUSES, REVIEW_TRANSITIONS, WORKING_STATUSES, ReportStatus
+from .report_lifecycle import PREPARATION_STATUSES, REVIEW_TRANSITIONS, REVISION_STATUSES, WORKING_STATUSES, ReportStatus
 from .templates import Template
 
 FORMAT_VERSION = 1
@@ -45,19 +45,23 @@ def _lease(session, report_id, actor, lease_id):
 def acquire_lease(session, report_id, actor):
     with session.begin():
         _lock_report(session, report_id, actor)
-        now = _now(session)
-        lease = session.get(db.EditingLock, report_id)
-        if lease is not None and lease.expires_at > now:
-            raise ClinicalError(409, "editing_lease_held")
-        if lease is None:
-            lease = db.EditingLock(report_id=report_id)
-            session.add(lease)
-        lease.user_id, lease.lease_id = actor, uuid4()
-        lease.acquired_at = lease.renewed_at = now
-        lease.expires_at = now + LEASE_DURATION
-        audit(session, actor, "lease.acquire", "report", report_id, report=report_id)
-        result = fields(lease)
+        result = _acquire_lease(session, report_id, actor)
     return result
+
+
+def _acquire_lease(session, report_id, actor):
+    now = _now(session)
+    lease = session.get(db.EditingLock, report_id)
+    if lease is not None and lease.expires_at > now:
+        raise ClinicalError(409, "editing_lease_held")
+    if lease is None:
+        lease = db.EditingLock(report_id=report_id)
+        session.add(lease)
+    lease.user_id, lease.lease_id = actor, uuid4()
+    lease.acquired_at = lease.renewed_at = now
+    lease.expires_at = now + LEASE_DURATION
+    audit(session, actor, "lease.acquire", "report", report_id, report=report_id)
+    return fields(lease)
 
 
 def renew_lease(session, report_id, actor, lease_id):
@@ -99,6 +103,8 @@ def _merge_registered(specimen, row):
 
 
 def _reconstruct(session, report, draft):
+    if report.status in REVISION_STATUSES:
+        return draft
     case, patient, rows = _canonical(session, report)
     canonical = {row.id: row for row in rows}
     old = {item.id: item for item in draft.case.specimens}
@@ -139,8 +145,19 @@ def _validate_save(session, report, submitted, current):
         current.signature, current.finalized_at, current.is_example,
     ):
         raise ClinicalError(409, "protected_report_metadata")
-    _, patient, rows = _canonical(session, report)
-    canonical = {row.id: specimen_projection(row) for row in rows}
+    if report.status in REVISION_STATUSES:
+        canonical = {item.id: item for item in current.case.specimens}
+        if tuple(item.id for item in submitted.case.specimens) != tuple(canonical):
+            raise ClinicalError(409, "registered_specimens_changed")
+    else:
+        _, _, rows = _canonical(session, report)
+        canonical = {row.id: specimen_projection(row) for row in rows}
+    if report.status == ReportStatus.ADDENDUM_IN_PROGRESS and submitted.model_dump(
+        exclude={"supplementary_findings"}
+    ) != current.model_dump(exclude={"supplementary_findings"}):
+        raise ClinicalError(409, "addendum_original_protected")
+    if report.status != ReportStatus.ADDENDUM_IN_PROGRESS and submitted.supplementary_findings:
+        raise ClinicalError(409, "supplementary_findings_require_addendum")
     submitted_registered = tuple(item.id for item in submitted.case.specimens if item.id in canonical)
     if submitted_registered != tuple(canonical):
         raise ClinicalError(409, "registered_specimens_changed")
@@ -158,7 +175,7 @@ def _validate_save(session, report, submitted, current):
     preserved_contexts = {item.context.specimen_id for item in submitted.template_contributions
                           if existing_contexts.get(item.id) == item.context}
     references = (provisional | {item.context.specimen_id for item in submitted.template_contributions}) - set(canonical)
-    if references & {submitted.id, patient.id, report.case_id}:
+    if references & {submitted.id, current.patient.id, report.case_id}:
         raise ClinicalError(409, "invalid_specimen_ownership")
     if references:
         if any(session.scalar(select(model.id).where(model.id.in_(references)).limit(1)) is not None
@@ -213,7 +230,12 @@ def _envelope(session, draft, previous=None):
             references[str(item.id)] = original
         elif expected is not None and expected.section == item.section:
             references[str(item.id)] = str(expected.id)
-    return {"draft": draft.model_dump(mode="json"), "template_versions": references}
+    envelope = {"draft": draft.model_dump(mode="json"), "template_versions": references}
+    if previous is not None and "revision_metadata" in previous.payload:
+        envelope["revision_metadata"] = previous.payload["revision_metadata"]
+        if "reviewed_metadata" in previous.payload:
+            envelope["reviewed_metadata"] = previous.payload["reviewed_metadata"]
+    return envelope
 
 
 def _template_states(session, draft, stored):
@@ -265,6 +287,7 @@ def draft_details(session, report, stored):
         "draft": draft, "revision": stored.revision, "format_version": stored.format_version,
         "created_at": stored.created_at, "modified_at": stored.modified_at,
         "base_version_id": stored.base_version_id, "templates": _template_states(session, draft, stored),
+        "revision_metadata": stored.payload.get("revision_metadata"),
         "last_save_id": last_save_id,
         "report_status": report.status,
     }
@@ -312,7 +335,7 @@ def create_draft(session, report_id, actor, lease_id):
     with session.begin():
         report = _lock_report(session, report_id, actor)
         _lease(session, report_id, actor, lease_id)
-        if report.status == "amendment_in_progress":
+        if report.status in REVISION_STATUSES:
             raise ClinicalError(409, "amendment_workflow_required")
         result = draft_details(session, report, initialize_draft(session, report, actor))
     return result
@@ -331,6 +354,8 @@ def _conditional_access(session, report, command, actor):
     """Check optional editor context while holding the same report lock as draft writes."""
     if report.status not in WORKING_STATUSES:
         raise ClinicalError(409, "report_not_editable")
+    if report.status in REVISION_STATUSES:
+        raise ClinicalError(409, "revision_identity_protected")
     stored = session.get(db.ReportDraft, report.id)
     lease = session.get(db.EditingLock, report.id)
     principal = session.info.get("principal")
@@ -386,17 +411,26 @@ def _clinical_content(draft):
     return draft.sections, draft.report_date, case, specimens
 
 
-def _write(session, report, stored, draft, actor, *, operation="save", save_id=None, audit_content=True):
+def _write(session, report, stored, draft, actor, *, operation="save", save_id=None, audit_content=True, envelope_updates=None):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
     previous = _wire(stored)
+    if report.status == ReportStatus.ADDENDUM_IN_PROGRESS and draft.model_dump(
+        exclude={"supplementary_findings"}
+    ) != previous.model_dump(exclude={"supplementary_findings"}):
+        raise ClinicalError(409, "addendum_original_protected")
     session.info.setdefault("audit_correlation", save_id or uuid4())
     if report.status == ReportStatus.READY_FOR_REVIEW and _clinical_content(previous) != _clinical_content(draft):
         _set_status(session, report, ReportStatus.DRAFT, actor, "clinical_content_changed")
     changes = draft_changes(previous, draft) if audit_content else []
+    if previous.supplementary_findings != draft.supplementary_findings:
+        changes.append({"field": "supplementary_findings", "previous": previous.supplementary_findings,
+                        "new": draft.supplementary_findings})
     if changes:
         audit(session, actor, "draft." + operation, "report", report.id, report=report.id,
               details={"changes": changes, "revision": stored.revision + 1})
     payload = _envelope(session, draft, stored)
+    if envelope_updates:
+        payload.update(envelope_updates)
     _change(session, report.id, actor, operation, stored.revision, stored.payload, stored.revision + 1, payload,
             save_id=save_id)
     stored.payload = payload
@@ -461,6 +495,8 @@ def save_draft(session, report_id, command, actor):
         report, stored = _access(session, report_id, command, actor)
         current = _reconstruct(session, report, _wire(stored))
         _validate_save(session, report, command.draft, current)
+        if report.status == ReportStatus.ADDENDUM_IN_PROGRESS:
+            return _write(session, report, stored, command.draft, actor, save_id=command.save_id)
         principal = session.info.get("principal")
         name = (principal.name if principal and principal.has_role("Pathologist")
                 else current.reporting_pathologist)
@@ -489,7 +525,7 @@ def discard_draft(session, report_id, command, actor):
     with session.begin():
         session.info.setdefault("audit_correlation", uuid4())
         report, stored = _access(session, report_id, command, actor)
-        if report.status == "amendment_in_progress" or stored.base_version_id is not None:
+        if report.status in REVISION_STATUSES or stored.base_version_id is not None:
             raise ClinicalError(409, "amendment_workflow_required")
         if report.status == ReportStatus.READY_FOR_REVIEW:
             _set_status(session, report, ReportStatus.DRAFT, actor, "draft_discarded")
@@ -540,6 +576,8 @@ def acknowledge_diagnosis_review(session, report_id, command, actor):
 def promote_specimen(session, report_id, command, actor, timezone):
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
+        if report.status in REVISION_STATUSES:
+            raise ClinicalError(409, "revision_identity_protected")
         draft = _reconstruct(session, report, _wire(stored))
         provisional = next((item for item in draft.case.specimens if item.id == command.provisional_id), None)
         if provisional is None or session.get(db.Specimen, command.provisional_id) is not None:

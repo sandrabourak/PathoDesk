@@ -130,6 +130,65 @@ class IntegrityTrigger:
         )
 
 
+REVISION_GUARD = """
+CREATE FUNCTION pathodesk_guard_report_revision() RETURNS trigger
+LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+DECLARE
+    predecessor report_versions%ROWTYPE;
+    revision_kind text;
+BEGIN
+    IF NEW.letterhead_snapshot ->> 'codec' IS DISTINCT FROM '1'
+        OR NEW.previous_version_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    revision_kind := NEW.review_state_snapshot #>> '{revision_metadata,revision_type}';
+    IF TG_OP = 'INSERT' THEN
+        PERFORM 1 FROM reports WHERE id = NEW.report_id FOR UPDATE;
+        SELECT v.* INTO predecessor
+        FROM report_versions v JOIN report_version_authorizations a ON a.report_version_id = v.id
+        WHERE v.report_id = NEW.report_id AND v.sealed_at IS NOT NULL AND a.issued_at IS NOT NULL
+        ORDER BY v.version_number DESC LIMIT 1;
+        IF NOT FOUND OR predecessor.id <> NEW.previous_version_id
+            OR NEW.version_number <> predecessor.version_number + 1
+            OR revision_kind IS NULL OR revision_kind NOT IN ('amendment', 'addendum')
+            OR nullif(btrim(NEW.amendment_reason), '') IS NULL THEN
+            RAISE EXCEPTION 'A clinical revision requires the latest issued base, the next version number, a type and reason'
+                USING ERRCODE = '23514';
+        END IF;
+        IF revision_kind = 'addendum' AND ROW(
+            NEW.diagnosis, NEW.clinical_information, NEW.comments, NEW.report_date,
+            NEW.patient_snapshot, NEW.case_snapshot, NEW.letterhead_snapshot, NEW.template_contributions_snapshot,
+            NEW.reporting_pathologist_id, NEW.reporting_pathologist_name, NEW.pathologist_title
+        ) IS DISTINCT FROM ROW(
+            predecessor.diagnosis, predecessor.clinical_information, predecessor.comments, predecessor.report_date,
+            predecessor.patient_snapshot, predecessor.case_snapshot, predecessor.letterhead_snapshot,
+            predecessor.template_contributions_snapshot, predecessor.reporting_pathologist_id,
+            predecessor.reporting_pathologist_name, predecessor.pathologist_title
+        ) THEN
+            RAISE EXCEPTION 'An addendum must preserve the previously authorized clinical content'
+                USING ERRCODE = '23514';
+        END IF;
+    ELSIF revision_kind = 'addendum' AND EXISTS (
+        (SELECT to_jsonb(f) - 'report_version_id' - 'id' FROM specimen_findings f WHERE f.report_version_id = NEW.id
+         EXCEPT
+         SELECT to_jsonb(f) - 'report_version_id' - 'id' FROM specimen_findings f WHERE f.report_version_id = NEW.previous_version_id)
+        UNION ALL
+        (SELECT to_jsonb(f) - 'report_version_id' - 'id' FROM specimen_findings f WHERE f.report_version_id = NEW.previous_version_id
+         EXCEPT
+         SELECT to_jsonb(f) - 'report_version_id' - 'id' FROM specimen_findings f WHERE f.report_version_id = NEW.id)
+    ) THEN
+        RAISE EXCEPTION 'An addendum must preserve the previously authorized specimen findings'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+"""
+
+REVISION_TRIGGER = IntegrityTrigger("report_versions", "pathodesk_revision_version", "INSERT OR UPDATE",
+                                    "pathodesk_guard_report_revision")
+
+
 def integrity_triggers():
     """Expected protection definitions, shared by installation and readiness."""
     for table in Base.metadata.sorted_tables:
@@ -152,6 +211,7 @@ def integrity_triggers():
     yield IntegrityTrigger("specimen_findings", "pathodesk_add_findings", "INSERT", "pathodesk_guard_findings")
     yield IntegrityTrigger("report_version_authorizations", "pathodesk_authorize_version", "INSERT OR UPDATE", "pathodesk_guard_authorization")
     yield IntegrityTrigger("report_versions", "pathodesk_version_requires_seal", "INSERT", "pathodesk_require_seal", deferred=True)
+    yield REVISION_TRIGGER
 
 
 def install_integrity_protections(connection: Connection) -> None:
@@ -162,6 +222,7 @@ def install_integrity_protections(connection: Connection) -> None:
     quoted = connection.dialect.identifier_preparer.quote_identifier(schema)
     connection.execute(select(func.set_config("search_path", f"{quoted}, pg_catalog, pg_temp", True)))
     connection.exec_driver_sql(_FUNCTIONS, execution_options={"no_parameters": True})
+    connection.exec_driver_sql(REVISION_GUARD, execution_options={"no_parameters": True})
     for spec in integrity_triggers():
         header = "CONSTRAINT TRIGGER" if spec.deferred else "TRIGGER"
         timing = "AFTER" if spec.deferred else "BEFORE"

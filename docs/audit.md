@@ -4,7 +4,7 @@ Phase 11.2 separates the responsible pathologist, editing authorization and the 
 
 ## Event vocabulary and details
 
-The [audit writer](../pathodesk/audit.py) uses the existing append-only `audit_events` table. It registers namespaced clinical, administrative, and security actions, including `draft.save`, `case.assign`, `patient.correct`, `report.status_change`, `report.preview` and `report.export`. Future signing, authorization workflow, amendments and deletion remain outside this phase. Existing event rows retain their historical shape.
+The [audit writer](../pathodesk/audit.py) uses the existing append-only `audit_events` table. It registers namespaced clinical, administrative, and security actions, including `draft.save`, `case.assign`, `patient.correct`, `report.status_change`, `report.preview` and `report.export`. [Revision events](report-revisions.md) correlate initiation, amendment or addendum authorization, issuance and status changes. Follow-up appends notification attempts and explicit urgent-concern resolutions. Historical exports identify the exact issued version UUID. Existing event rows retain their historical shape.
 
 A clinical change has `field`, `previous` and `new` in the `details.changes` array. Specimen entries identify the permanent `specimen_id`, while template entries carry the contribution UUID and clinical selections. A correlated status reset shares the save's correlation UUID. The separate draft revision history continues to preserve the canonical versioned payload. Visual expansion changes, unchanged saves, heartbeat requests and routine token renewal produce no clinical modification events.
 

@@ -43,6 +43,7 @@ export type SerializedReportDraft = {
   reporting_pathologist: string;
   pathologist_title: string | null;
   report_date: string | null;
+  supplementary_findings?: string;
   signature: string | null;
   finalized_at: string | null;
   sections: Record<ReportSection, string>;
@@ -71,6 +72,7 @@ export function serializeDraft(draft: Draft): SerializedReportDraft {
     },
     reporting_pathologist: draft.pathologist, pathologist_title: draft.pathologistTitle ?? null,
     report_date: draft.reportDate || null, signature: draft.signature ?? null, finalized_at: draft.finalizedAt ?? null,
+    ...(draft.supplementaryFindings ? { supplementary_findings: draft.supplementaryFindings } : {}),
     sections: { ...draft.sections },
     diagnosis_review_required: draft.diagnosisReviewRequired ?? false,
     template_contributions: draft.templateContributions.map(({ reportId, templateId, templateVersion, owner, context, generatedText, insertedText, ...form }) => ({
@@ -113,6 +115,7 @@ export function restoreDraft(saved: SerializedReportDraft): Draft {
     })),
     pathologist: saved.reporting_pathologist, pathologistTitle: saved.pathologist_title,
     reportDate: saved.report_date, signature: saved.signature, finalizedAt: saved.finalized_at,
+    supplementaryFindings: saved.supplementary_findings,
     sections: { ...saved.sections },
     diagnosisReviewRequired: saved.diagnosis_review_required,
     templateContributions: saved.template_contributions.map(({ report_id, template_id, template_version, owner, context, generated_text, inserted_text, ...form }) => ({

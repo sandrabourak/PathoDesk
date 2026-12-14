@@ -4,7 +4,7 @@ An eligible pathologist can finalize directly from Draft or Ready for review. Th
 
 The backend validates the authoritative draft, registered specimens, report diagnosis, review requirements, and archived template responses. One transaction creates the initial immutable version, seals it, records authorization and issuance, writes correlated audit events, and releases the active lease. A failed operation rolls back the transaction.
 
-Authorized previews and print exports use frozen patient, case, specimen, laboratory and signer data. Authorization and issuance dates come from the version records and use the recorded laboratory timezone. Browser export auditing records the request to print or save a PDF. Clinical authorization is an application workflow. Qualified electronic signatures, external delivery and amendments are outside this phase.
+Authorized previews and print exports use frozen patient, case, specimen, laboratory and signer data. Authorization and issuance dates come from the version records and use the recorded laboratory timezone. Browser export auditing records the request to print or save a PDF. Clinical authorization is an application workflow. See [amendments and addenda](report-revisions.md) for subsequent versions. Qualified electronic signatures and external delivery remain deferred.
 
 ## Local update and verification
 

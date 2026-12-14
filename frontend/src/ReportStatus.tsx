@@ -6,6 +6,8 @@ const labels: Record<string, string> = {
   finalized: "Finalized",
   amendment_in_progress: "Amendment in progress",
   amended: "Amended",
+  addendum_in_progress: "Addendum in progress",
+  appended: "Appended",
   cancelled: "Cancelled",
 };
 

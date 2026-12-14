@@ -6,6 +6,70 @@ const caseId = "12000000-0000-4000-8000-000000000003";
 const reportId = "12000000-0000-4000-8000-000000000004";
 const pathologist = "12000000-0000-4000-8000-000000000005";
 
+test("the authorized preview pins its version and asks for review when it becomes superseded", async ({ page }) => {
+  const version = "12000000-0000-4000-8000-000000000006";
+  const replacement = "12000000-0000-4000-8000-000000000007";
+  const document = {
+    draft: { id: reportId, patient: { id: patient, identifiers: [], given_names: "Synthetic", family_name: "Patient",
+      birth_date: null, administrative_gender: null },
+      case: { id: caseId, accession_number: "SYN-REVISED", specimens: [] },
+      sections: { diagnosis: "Synthetic original diagnosis", clinical_information: "", comments: "" },
+      reporting_pathologist: "Synthetic Original signer",
+      template_contributions: [] },
+    version_id: version, version_number: 1, authorized_at: "2026-01-03T08:30:00Z",
+    issued_at: "2026-01-03T08:30:01Z", letterhead: { name: "Synthetic Laboratory", address: [], timezone: "Europe/Berlin" },
+  };
+  let superseded = false;
+  const requests: string[] = [];
+  await page.addInitScript(() => { window.print = () => document.body.setAttribute("data-printed", "yes"); });
+  await page.route("**/api/auth/session", route => route.fulfill({ json: {
+    id: account, name: "Synthetic Pathologist", roles: ["Pathologist"], csrf: "fixture",
+    permissions: ["patient.read", "case.read", "report.read", "draft.edit", "report.authorize"],
+  } }));
+  await page.route("**/api/health/ready", route => route.fulfill({
+    json: { database: "ready", persistent_api_storage: "postgresql" },
+  }));
+  await page.route("**/api/workspace/recent/**", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/persistent/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/cases/" + caseId)) return route.fulfill({ json: {
+      id: caseId, report_id: reportId, accession_number: "SYN-REVISED", specimens: [],
+    } });
+    if (url.pathname.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
+      case_id: caseId, status: "finalized", can_edit: false, has_authorized_snapshot: true, can_start_revision: true,
+      current_issued_version_id: superseded ? replacement : version,
+    } });
+    if (url.pathname.endsWith("/issued-versions")) return route.fulfill({ json: [{ id: version, version_number: 1 }] });
+    if (url.pathname.endsWith("/revision-followup")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith("/finalized")) return route.fulfill({ json: document });
+    if (url.pathname.endsWith("/versions/" + version)) {
+      if (url.searchParams.get("intent") === "export") {
+        requests.push(url.pathname);
+        if (url.searchParams.get("expected_superseded") !== String(superseded))
+          return route.fulfill({ status: 409, json: { detail: { code: "report_superseded_review_required" } } });
+      }
+      return route.fulfill({ json: { ...document, superseded } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto("/reports/" + reportId);
+  await expect(page.getByRole("button", { name: "Amend report" })).toBeVisible();
+  await page.getByRole("button", { name: "Add addendum" }).click();
+  await expect(page.getByLabel("Reason for addendum")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Preview report" }).click();
+  const preview = page.getByRole("dialog", { name: "Report preview" });
+  await expect(preview).toContainText("Synthetic Original signer");
+  await expect(preview).not.toContainText("NON-FINAL");
+  superseded = true;
+  await preview.getByRole("button", { name: "Print / Save PDF" }).click();
+  await expect(preview).toContainText("SUPERSEDED VERSION");
+  await expect(page.locator("body")).not.toHaveAttribute("data-printed", "yes");
+  await preview.getByRole("button", { name: "Print / Save PDF" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-printed", "yes");
+  expect(requests).toEqual(Array(2).fill("/api/persistent/reports/" + reportId + "/versions/" + version));
+});
+
 test("the account directory is reachable without clinical access and denies an unprivileged user", async ({ page }) => {
   let allowed = true;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {

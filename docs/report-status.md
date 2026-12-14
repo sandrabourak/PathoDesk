@@ -4,11 +4,11 @@ New persistent reports start as Draft. A pathologist with editing access can mar
 
 The persistent `PUT /api/persistent/reports/{id}/status` endpoint takes the target `status`, the current draft `revision` and `lease_id`. It returns the existing draft response envelope with `report_status` outside the serialized draft. Draft save and retrieval use the same outer field.
 
-The editor and case and report lists display the persisted workflow status. Historical status codes retain their meanings. Finalized, amended, completed and cancelled reports cannot enter this editing workflow. An existing amendment in preparation remains a working copy under the existing restrictions. Finalization, signing, review assignment, cancellation, entered-in-error and amendment actions remain deferred.
+The editor and case and report lists display the persisted workflow status. The Ready for review transition applies to ordinary drafts. [Finalization](report-finalization.md) issues the original report. [Amendments and addenda](report-revisions.md) have separate working and issued statuses. Review assignment and controlled invalidation remain deferred.
 
 ## Document labels and access
 
-Draft preview, print-to-PDF and plain-text export display **NON-FINAL**, including when the report is Ready for review. The version API derives the document label from the historical version and its authorization record. A sealed and authorized original has no label. A sealed and authorized amendment, identified by its previous version and amendment reason, has **AMENDED**. An unauthorized version has **NON-FINAL**. The issued viewer and existing JSON export use this value. The authorized snapshot PDF workflow remains part of finalization and signing.
+Draft preview, print-to-PDF and plain-text export display **NON-FINAL**, including when the report is Ready for review or a revision is in preparation. The authorized snapshot preview displays **AMENDED REPORT** for amendments and **REPORT WITH ADDENDUM** for addenda. The original remains independently available during preparation. Historical previews identify superseded versions and preserve their original authorization.
 
 External clinicians can only retrieve an explicitly granted sealed, authorized and issued version. Internal status gives no external access. Ready for review is an internal workflow code. In particular it establishes no verification of early results, which is part of the [FHIR DiagnosticReport preliminary status](https://hl7.org/fhir/R5/codesystem-diagnostic-report-status.html). Future interoperability mapping must use the clinical verification and issuance facts.
 

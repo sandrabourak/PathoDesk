@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, BeforeValidator, Field, StrictBool, StrictStr, StringConstraints, TypeAdapter
-from pydantic import field_validator, model_validator
+from pydantic import field_validator, model_serializer, model_validator
 
 from .diagnosis import append_specimen_diagnosis, specimen_key
 from .models import REPORT_TEXT, AdministrativeSex, PatientIdentifier, RecordModel
@@ -135,6 +135,14 @@ class DraftTemplateContribution(RecordModel):
 
 
 class ReportDraft(RecordModel):
+    supplementary_findings: StrictStr = ""
+
+    @model_serializer(mode="wrap")
+    def serialize_working_copy(self, serialize):
+        body = serialize(self)
+        if not self.supplementary_findings:
+            body.pop("supplementary_findings", None)
+        return body
     id: UUID
     patient: DraftPatient
     case: DraftCase

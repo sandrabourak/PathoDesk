@@ -62,7 +62,9 @@ def live_permissions(session, user_id):
 
 
 def can_edit(report, actor, codes):
-    return "draft.edit" in codes
+    from .report_lifecycle import REVISION_STATUSES
+
+    return "draft.edit" in codes and (report.status not in REVISION_STATUSES or "report.authorize" in codes)
 
 
 def report_editor(session, report, actor):

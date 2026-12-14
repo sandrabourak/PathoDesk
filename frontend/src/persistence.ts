@@ -8,15 +8,28 @@ export type Lease = { lease_id: string; expires_at: string };
 export type PersistentDraft = StoredReport & {
   report_status?: string;
   last_save_id?: string | null;
+  revision_metadata?: RevisionMetadata | null;
   templates: Record<string, { state: "available" | "unavailable" | "incompatible"; archive_id: string | null }>;
 };
 export type ReportAccess = {
   case_id: string; status?: string; assigned_pathologist_id?: string | null; can_edit?: boolean; can_claim?: boolean;
   assigned_pathologist_name?: string | null; can_assign?: boolean; can_manage_review?: boolean;
   has_authorized_snapshot?: boolean; can_finalize?: boolean; authorizer_name?: string | null;
+  can_start_revision?: boolean; working_revision_active?: boolean; current_issued_version_id?: string | null;
+  urgent_warning?: string | null;
 };
+export type RevisionKind = "amendment" | "addendum";
+export type RevisionMetadata = {
+  revision_id: string; base_version_id: string; revision_type: RevisionKind;
+  reason: string; category?: string | null; impact: "none" | "potential" | "urgent";
+};
+export type ClinicalAuthorization = { name: string; title?: string | null; authorized_at: string };
 export type AuthorizedReportDocument = {
   draft: StoredReport["draft"]; version_id: string; authorized_at: string; issued_at: string;
+  version_number?: number; previous_version_number?: number | null; superseded?: boolean;
+  revision_metadata?: RevisionMetadata | null; urgent_warning?: string | null;
+  original_authorization?: ClinicalAuthorization | null; clinical_authorization?: ClinicalAuthorization | null;
+  addenda?: (ClinicalAuthorization & { number: number; text: string; reason: string })[];
   letterhead: { name: string; institute?: string | null; address: string[]; telephone?: string | null;
     fax?: string | null; email?: string | null; timezone: string };
 };

@@ -338,6 +338,7 @@ class DraftPreviewReport(PathologyReport):
 class ValidatedDraftPreview(RecordModel):
     valid: Literal[True] = True
     report: DraftPreviewReport
+    supplementary_findings: StrictStr = ""
 
 
 @persistent_router.post("/reports/{report_id}/preview", dependencies=[guard("report.read", "report_id")])
@@ -346,7 +347,9 @@ def validate_persistent_preview(
     principal: Annotated[Principal, Depends(authenticated)],
 ) -> ValidatedDraftPreview:
     registration = record(database, db.Report, report_id)
-    if registration.status == "finalized":
+    from .report_lifecycle import ISSUED_STATUSES, REVISION_STATUSES
+
+    if registration.status in ISSUED_STATUSES:
         from .clinical_finalization import issued_snapshot
 
         if issued_snapshot(database, report_id, allow_missing=True):
@@ -355,7 +358,10 @@ def validate_persistent_preview(
     current = clinical_drafts.draft_details(database, registration, stored)["draft"]
     if (report.id, report.patient.id, report.case_id) != (report_id, current.patient.id, current.case.id):
         raise ClinicalError(409, "invalid_draft_ownership")
-    registered_case, _, registered_specimens = clinical_drafts._canonical(database, registration)
+    if registration.status in REVISION_STATUSES:
+        registered_case, registered_specimens = current.case, current.case.specimens
+    else:
+        registered_case, _, registered_specimens = clinical_drafts._canonical(database, registration)
     registered_ids = {item.id for item in registered_specimens}
     if tuple(item.id for item in report.case.specimens if item.id in registered_ids) != tuple(
         item.id for item in registered_specimens
@@ -374,7 +380,7 @@ def validate_persistent_preview(
         case[key] = getattr(registered_case, key)
     values = report.model_dump()
     lease = database.get(db.EditingLock, report_id)
-    if (registration.status not in clinical_drafts.WORKING_STATUSES
+    if (registration.status in REVISION_STATUSES or registration.status not in clinical_drafts.WORKING_STATUSES
             or not can_edit(registration, principal.id, principal.permissions)
             or lease is None or lease.user_id != principal.id or lease.expires_at <= clinical_drafts._now(database)):
         # Read-only users can preview the saved draft, even with a custom client.
@@ -385,7 +391,7 @@ def validate_persistent_preview(
             {"specimen_id": item.id, **item.sections.model_dump()} for item in current.case.specimens
         ])
     patient = {**current.patient.model_dump(), "cases": [case]}
-    result = ValidatedDraftPreview(report=DraftPreviewReport.model_validate({
+    result = ValidatedDraftPreview(supplementary_findings=current.supplementary_findings, report=DraftPreviewReport.model_validate({
         **values, "patient": patient, "signature": None, "finalized_at": None,
         "reporting_pathologist": current.reporting_pathologist, "pathologist_title": current.pathologist_title,
     }))
