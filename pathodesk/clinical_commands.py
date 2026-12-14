@@ -117,6 +117,7 @@ class StartRevision(RecordModel):
     category: Literal["diagnostic", "prognostic_predictive", "identification", "documentation", "other"] | None = None
     reason: StrictStr = Field(min_length=1, max_length=4000)
     impact: Literal["none", "potential", "urgent"]
+    concern_id: UUID | None = None
 
 
 class RevisionNotification(RecordModel):

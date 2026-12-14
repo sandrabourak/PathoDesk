@@ -136,6 +136,7 @@ export type Draft = {
   pathologistTitle?: string | null;
   reportDate?: string | null;
   supplementaryFindings?: string;
+  carriedFindings?: { number: number; text: string; removal_reason?: string | null }[];
   signature?: string | null;
   finalizedAt?: string | null;
   example: boolean;

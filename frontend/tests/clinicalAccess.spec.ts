@@ -20,6 +20,7 @@ test("the authorized preview pins its version and asks for review when it become
     issued_at: "2026-01-03T08:30:01Z", letterhead: { name: "Synthetic Laboratory", address: [], timezone: "Europe/Berlin" },
   };
   let superseded = false;
+  const communications: Record<string, unknown>[] = [];
   const requests: string[] = [];
   await page.addInitScript(() => { window.print = () => document.body.setAttribute("data-printed", "yes"); });
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
@@ -40,7 +41,16 @@ test("the authorized preview pins its version and asks for review when it become
       current_issued_version_id: superseded ? replacement : version,
     } });
     if (url.pathname.endsWith("/issued-versions")) return route.fulfill({ json: [{ id: version, version_number: 1 }] });
-    if (url.pathname.endsWith("/revision-followup")) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith("/revision-followup")) return route.fulfill({ json: [{
+      revision_id: version, base_version_id: version, revision_type: "amendment", reason: "Synthetic correction",
+      impact: "potential", issued_version_id: version, urgent_pending: false, notification_outstanding: !communications.length,
+      version_number: 1, physician: "Dr Synthetic Referrer", organization: "Synthetic Hospital", timezone: "Europe/Berlin",
+      attempts: communications.map(entry => ({ ...entry, recorded_by: "Synthetic Pathologist" })),
+    }] });
+    if (url.pathname.endsWith("/revision-notifications")) {
+      communications.push(route.request().postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
     if (url.pathname.endsWith("/finalized")) return route.fulfill({ json: document });
     if (url.pathname.endsWith("/versions/" + version)) {
       if (url.searchParams.get("intent") === "export") {
@@ -56,7 +66,40 @@ test("the authorized preview pins its version and asks for review when it become
   await expect(page.getByRole("button", { name: "Amend report" })).toBeVisible();
   await page.getByRole("button", { name: "Add addendum" }).click();
   await expect(page.getByLabel("Reason for addendum")).toBeVisible();
+  await page.getByLabel("Suggested reason").selectOption("Additional immunohistochemical findings.");
+  await expect(page.getByLabel("Reason for addendum")).toHaveValue("Additional immunohistochemical findings.");
+  await expect(page.getByRole("button", { name: "Start addendum" })).toBeDisabled();
+  await page.getByLabel("Reason for addendum").fill("Synthetic custom reason");
+  await page.getByLabel("Suggested reason").selectOption("Additional special stain results.");
+  await expect(page.getByLabel("Reason for addendum")).toHaveValue("Synthetic custom reason");
+  await page.getByLabel("Clinical impact").selectOption("potential");
+  await expect(page.getByRole("button", { name: "Start addendum" })).toBeEnabled();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Revision follow-up", exact: true }).click();
+  const followup = page.getByRole("dialog", { name: "Revision follow-up" });
+  await expect(followup.getByLabel("Recipient")).toHaveValue("Dr Synthetic Referrer");
+  await expect(followup.getByLabel("Service or organization")).toHaveValue("Synthetic Hospital");
+  await followup.getByLabel("Communication method").selectOption("Other");
+  await followup.getByLabel("Method details").fill("Synthetic direct handoff");
+  await followup.getByRole("button", { name: "Use suggested wording" }).click();
+  await expect(followup.getByRole("button", { name: "Record communication" })).toBeDisabled();
+  await followup.getByLabel("Outcome").selectOption("successful");
+  await followup.getByRole("button", { name: "Record communication" }).click();
+  await expect(followup).toContainText("Recorded by Synthetic Pathologist");
+  await expect(followup).not.toContainText("Notification of the issued revision is outstanding.");
+  expect(communications[0].method).toBe("Synthetic direct handoff");
+  await followup.getByRole("button", { name: "Close", exact: true }).last().click();
+  await page.getByRole("button", { name: "Amend report" }).click();
+  await page.getByLabel("Reason category").selectOption("documentation");
+  await page.getByLabel("Suggested reason").selectOption("Transcription error corrected.");
+  await expect(page.getByLabel("Reason for amendment")).toHaveValue("Transcription error corrected.");
+  await page.getByLabel("Reason category").selectOption("diagnostic");
+  await expect(page.getByLabel("Reason for amendment")).toHaveValue("Transcription error corrected.");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.setViewportSize({ width: 410, height: 900 });
+  const heading = page.getByRole("heading", { name: "Report editor", exact: true });
+  const previewButton = page.getByRole("button", { name: "Preview report" });
+  expect((await previewButton.boundingBox())!.y).toBeGreaterThan((await heading.boundingBox())!.y);
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview).toContainText("Synthetic Original signer");

@@ -22,12 +22,15 @@ export type RevisionKind = "amendment" | "addendum";
 export type RevisionMetadata = {
   revision_id: string; base_version_id: string; revision_type: RevisionKind;
   reason: string; category?: string | null; impact: "none" | "potential" | "urgent";
+  concern_id?: string;
 };
 export type ClinicalAuthorization = { name: string; title?: string | null; authorized_at: string };
 export type AuthorizedReportDocument = {
   draft: StoredReport["draft"]; version_id: string; authorized_at: string; issued_at: string;
   version_number?: number; previous_version_number?: number | null; superseded?: boolean;
   revision_metadata?: RevisionMetadata | null; urgent_warning?: string | null;
+  correction_issued?: boolean;
+  carried_findings?: (ClinicalAuthorization & { number: number; text: string; reason: string })[];
   original_authorization?: ClinicalAuthorization | null; clinical_authorization?: ClinicalAuthorization | null;
   addenda?: (ClinicalAuthorization & { number: number; text: string; reason: string })[];
   letterhead: { name: string; institute?: string | null; address: string[]; telephone?: string | null;

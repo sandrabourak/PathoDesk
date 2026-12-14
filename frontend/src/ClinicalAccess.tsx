@@ -56,7 +56,8 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
 
 type Issued = { id: string; report_id: string; report_date: string | null; issued_at: string };
 type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string; document_status?: string | null;
-  urgent_warning?: string | null; addenda?: { number: number; text: string; reason: string; name: string; title?: string; authorized_at: string }[] };
+  urgent_warning?: string | null; correction_issued?: boolean; carried_findings?: { number: number; text: string }[];
+  addenda?: { number: number; text: string; reason: string; name: string; title?: string; authorized_at: string }[] };
 
 export function RestrictedWorkspace() {
   const { can } = useAccess();
@@ -183,6 +184,10 @@ export function RestrictedWorkspace() {
       <div className="modal-scroll form-stack">
         {report.document_status && <p>{report.document_status}</p>}
         {report.urgent_warning && <p role="alert">{report.urgent_warning}</p>}
+        {report.correction_issued && <p>Superseded. A corrected report has been issued.</p>}
+        {report.carried_findings?.map(item => <section key={item.number}>
+          <h3>Supplementary findings (from Addendum {item.number})</h3><p>{item.text}</p>
+        </section>)}
         {report.addenda?.map(item => <section key={item.number}><h3>Addendum {item.number}</h3>
           <p>{item.text}</p><p>{item.reason}</p><p>{item.name} {item.title} · {new Date(item.authorized_at).toLocaleString()}</p>
         </section>)}

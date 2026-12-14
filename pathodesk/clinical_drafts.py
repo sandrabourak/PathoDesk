@@ -94,6 +94,21 @@ def _wire(stored):
     return ReportDraft.model_validate(stored.payload.get("draft", stored.payload))
 
 
+def _carried_source(version):
+    review = version.review_state_snapshot
+    return sorted([*review.get("carried_findings", []), *review.get("addenda", [])], key=lambda item: item["number"])
+
+
+def _working_wire(session, report, stored):
+    draft = _wire(stored)
+    if report.status == ReportStatus.AMENDMENT_IN_PROGRESS and stored.base_version_id and not draft.carried_findings:
+        base = record(session, db.ReportVersion, stored.base_version_id)
+        return ReportDraft.model_validate(draft.model_dump() | {"carried_findings": [
+            {"number": item["number"], "text": item["text"]} for item in _carried_source(base)
+        ]})
+    return draft
+
+
 def _specimen_metadata(specimen):
     return specimen.model_dump(exclude={"sections", "expanded_findings", "findings_review_required"})
 
@@ -158,6 +173,11 @@ def _validate_save(session, report, submitted, current):
         raise ClinicalError(409, "addendum_original_protected")
     if report.status != ReportStatus.ADDENDUM_IN_PROGRESS and submitted.supplementary_findings:
         raise ClinicalError(409, "supplementary_findings_require_addendum")
+    if tuple(item.number for item in submitted.carried_findings) != tuple(item.number for item in current.carried_findings):
+        raise ClinicalError(409, "carried_findings_provenance_protected")
+    if any((item.removal_reason is None and not item.text.strip()) or
+           (item.removal_reason is not None and not item.removal_reason.strip()) for item in submitted.carried_findings):
+        raise ClinicalError(422, "carried_findings_text_or_removal_reason_required")
     submitted_registered = tuple(item.id for item in submitted.case.specimens if item.id in canonical)
     if submitted_registered != tuple(canonical):
         raise ClinicalError(409, "registered_specimens_changed")
@@ -278,7 +298,7 @@ def _template_states(session, draft, stored):
 
 
 def draft_details(session, report, stored):
-    draft = _reconstruct(session, report, _wire(stored))
+    draft = _reconstruct(session, report, _working_wire(session, report, stored))
     last_save_id = session.scalar(select(db.DraftChange.change_group_id).where(
         db.DraftChange.report_id == report.id, db.DraftChange.revision_after == stored.revision,
         db.DraftChange.operation == "save",
@@ -413,7 +433,7 @@ def _clinical_content(draft):
 
 def _write(session, report, stored, draft, actor, *, operation="save", save_id=None, audit_content=True, envelope_updates=None):
     draft = ReportDraft.model_validate(draft.model_dump(mode="json"))
-    previous = _wire(stored)
+    previous = _working_wire(session, report, stored)
     if report.status == ReportStatus.ADDENDUM_IN_PROGRESS and draft.model_dump(
         exclude={"supplementary_findings"}
     ) != previous.model_dump(exclude={"supplementary_findings"}):
@@ -425,6 +445,11 @@ def _write(session, report, stored, draft, actor, *, operation="save", save_id=N
     if previous.supplementary_findings != draft.supplementary_findings:
         changes.append({"field": "supplementary_findings", "previous": previous.supplementary_findings,
                         "new": draft.supplementary_findings})
+    if previous.carried_findings != draft.carried_findings:
+        changes.extend(changes_between(
+            {f"carried_finding_{item.number}": item.model_dump() for item in previous.carried_findings},
+            {f"carried_finding_{item.number}": item.model_dump() for item in draft.carried_findings},
+        ))
     if changes:
         audit(session, actor, "draft." + operation, "report", report.id, report=report.id,
               details={"changes": changes, "revision": stored.revision + 1})
@@ -493,7 +518,7 @@ def _support_removed(current, submitted):
 def save_draft(session, report_id, command, actor):
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
-        current = _reconstruct(session, report, _wire(stored))
+        current = _reconstruct(session, report, _working_wire(session, report, stored))
         _validate_save(session, report, command.draft, current)
         if report.status == ReportStatus.ADDENDUM_IN_PROGRESS:
             return _write(session, report, stored, command.draft, actor, save_id=command.save_id)
@@ -546,7 +571,7 @@ def _replace_specimen(draft, replacement, *, diagnosis_review):
 def reset_specimen(session, report_id, specimen_id, command, actor):
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
-        draft = _reconstruct(session, report, _wire(stored))
+        draft = _reconstruct(session, report, _working_wire(session, report, stored))
         specimen = next((item for item in draft.case.specimens if item.id == specimen_id), None)
         if specimen is None:
             raise ClinicalError(404, "record_not_found")
@@ -567,7 +592,7 @@ def reset_specimen(session, report_id, specimen_id, command, actor):
 def acknowledge_diagnosis_review(session, report_id, command, actor):
     with session.begin():
         report, stored = _access(session, report_id, command, actor)
-        draft = _reconstruct(session, report, _wire(stored))
+        draft = _reconstruct(session, report, _working_wire(session, report, stored))
         draft = draft.model_copy(update={"diagnosis_review_required": False})
         result = _write(session, report, stored, draft, actor, operation="acknowledge_diagnosis_review")
     return result

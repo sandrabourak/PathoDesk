@@ -134,14 +134,23 @@ class DraftTemplateContribution(RecordModel):
     location: Annotated[DraftIntactLocation | DraftUnavailableLocation, Field(discriminator="kind")]
 
 
+class CarriedFinding(RecordModel):
+    number: int = Field(strict=True, ge=1)
+    text: StrictStr
+    removal_reason: StrictStr | None = Field(default=None, max_length=4000)
+
+
 class ReportDraft(RecordModel):
     supplementary_findings: StrictStr = ""
+    carried_findings: tuple[CarriedFinding, ...] = ()
 
     @model_serializer(mode="wrap")
     def serialize_working_copy(self, serialize):
         body = serialize(self)
         if not self.supplementary_findings:
             body.pop("supplementary_findings", None)
+        if not self.carried_findings:
+            body.pop("carried_findings", None)
         return body
     id: UUID
     patient: DraftPatient

@@ -347,6 +347,9 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
         result = {"report": {key: getattr(row, key) for key in report_fields},
                   "specimens": [{key: getattr(item, key) for key in specimen_fields} for item in findings],
                   "issued_at": authorization.issued_at, "document_status": label, "urgent_warning": warning,
+                  "correction_issued": finalization.correction_issued(session, report_id, version_id),
+                  "carried_findings": [{"number": item["number"], "text": item["text"]}
+                                       for item in row.review_state_snapshot.get("carried_findings", [])],
                   "addenda": [{key: value for key, value in item.items() if key != "actor_id"}
                               for item in row.review_state_snapshot.get("addenda", [])]}
     else:
@@ -362,6 +365,8 @@ def historical_version(report_id: UUID, version_id: UUID, session: Database,
         if external:
             result["revision_metadata"] = {key: revision[key] for key in ("revision_type", "reason")} if revision else None
             result["addenda"] = [{key: value for key, value in item.items() if key != "actor_id"} for item in result["addenda"]]
+            result["carried_findings"] = [{key: value for key, value in item.items() if key != "actor_id"}
+                                          for item in result["carried_findings"]]
             for key in ("clinical_authorization", "original_authorization"):
                 if result[key]:
                     result[key] = {field: value for field, value in result[key].items() if field != "actor_id"}

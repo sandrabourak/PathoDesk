@@ -339,6 +339,7 @@ class ValidatedDraftPreview(RecordModel):
     valid: Literal[True] = True
     report: DraftPreviewReport
     supplementary_findings: StrictStr = ""
+    carried_findings: list[dict] = Field(default_factory=list)
 
 
 @persistent_router.post("/reports/{report_id}/preview", dependencies=[guard("report.read", "report_id")])
@@ -391,7 +392,9 @@ def validate_persistent_preview(
             {"specimen_id": item.id, **item.sections.model_dump()} for item in current.case.specimens
         ])
     patient = {**current.patient.model_dump(), "cases": [case]}
-    result = ValidatedDraftPreview(supplementary_findings=current.supplementary_findings, report=DraftPreviewReport.model_validate({
+    result = ValidatedDraftPreview(supplementary_findings=current.supplementary_findings,
+        carried_findings=[item.model_dump() for item in current.carried_findings if item.removal_reason is None],
+        report=DraftPreviewReport.model_validate({
         **values, "patient": patient, "signature": None, "finalized_at": None,
         "reporting_pathologist": current.reporting_pathologist, "pathologist_title": current.pathologist_title,
     }))

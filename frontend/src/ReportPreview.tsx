@@ -36,8 +36,9 @@ function ClinicalSection({ title, text, caseWide = false }: { title: string; tex
   </section>;
 }
 
-function ReportDocument({ report, generated, authorized, supplementary, children }: {
+function ReportDocument({ report, generated, authorized, supplementary, carried, children }: {
   report: ReportSnapshot; generated: string; authorized?: AuthorizedReportDocument; supplementary?: string; children?: ReactNode;
+  carried?: { number: number; text: string }[];
 }) {
   const { patient } = report;
   const selectedCase = patient.cases.find(item => item.id === report.case_id)!;
@@ -68,6 +69,7 @@ function ReportDocument({ report, generated, authorized, supplementary, children
     {!authorized && <p className="document-draft">NON-FINAL</p>}
     {revision && <p className="document-draft">{revision.revision_type === "amendment" ? "AMENDED REPORT" : "REPORT WITH ADDENDUM"}</p>}
     {authorized?.superseded && <p className="document-draft">SUPERSEDED VERSION</p>}
+    {authorized?.correction_issued && <p>A corrected report has been issued.</p>}
     {authorized?.urgent_warning && <p className="document-draft" role="alert">{authorized.urgent_warning}</p>}
     <div className="document-information">
       <dl>
@@ -106,6 +108,11 @@ function ReportDocument({ report, generated, authorized, supplementary, children
     })}
     <ClinicalSection title="Comment" text={report.comments} caseWide />
     {supplementary && <ClinicalSection title="Supplementary findings" text={supplementary} />}
+    {authorized?.carried_findings ? authorized.carried_findings.map(item => <section key={item.number} className="document-section">
+      <ClinicalSection title={`Supplementary findings (from Addendum ${item.number})`} text={item.text} />
+      <p>Historical attribution: {item.name} · {authorizationDate(item.authorized_at)}</p>
+    </section>) : carried?.map(item =>
+      <ClinicalSection key={item.number} title={`Supplementary findings (from Addendum ${item.number})`} text={item.text} />)}
     {revision?.revision_type === "amendment" && <>
       <ClinicalSection title="Reason for amendment" text={revision.reason} />
       {authorized?.original_authorization && <section className="document-section">
@@ -143,7 +150,8 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
   draft: Draft; close: () => void; persistent?: boolean; finalized?: boolean; versionId?: string;
 }) {
   const { available } = useAccess();
-  const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot; authorized?: AuthorizedReportDocument; supplementary?: string } |
+  const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot; authorized?: AuthorizedReportDocument; supplementary?: string;
+    carried?: { number: number; text: string }[] } |
     { source: Draft; error: string } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
@@ -152,6 +160,7 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
   const report = current && "report" in current ? current.report : null;
   const authorized = current && "report" in current ? current.authorized : undefined;
   const supplementary = current && "report" in current ? current.supplementary : undefined;
+  const carried = current && "report" in current ? current.carried : undefined;
   const error = current && "error" in current ? current.error : "";
   const institution = authorized?.letterhead.name ?? `${hospital.name} — ${hospital.department}`;
   const identifier = `Patient identifier: ${report ? primaryPatientIdentifier(report.patient)?.value ?? "" : ""}`;
@@ -168,11 +177,11 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
       return () => controller.abort();
     }
     const path = persistent ? `/persistent/reports/${draft.reportId}/preview` : "/reports/validate";
-    post<{ valid: true; report: ReportSnapshot; supplementary_findings?: string }>(path, reportSnapshot(draft), controller.signal)
-      .then(({ valid, report, supplementary_findings }) => {
+    post<{ valid: true; report: ReportSnapshot; supplementary_findings?: string; carried_findings?: { number: number; text: string }[] }>(path, reportSnapshot(draft), controller.signal)
+      .then(({ valid, report, supplementary_findings, carried_findings }) => {
         if (controller.signal.aborted) return;
         if (valid !== true || !report) throw new Error("The local API did not return a validated report.");
-        setResult({ source: draft, report, supplementary: supplementary_findings });
+        setResult({ source: draft, report, supplementary: supplementary_findings, carried: carried_findings });
       })
       .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, error: errorMessage(cause) }); });
     return () => controller.abort();
@@ -186,7 +195,7 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
   const accession = report?.patient.cases.find(item => item.id === report.case_id)?.accession_number ?? draft.accession;
   return <Modal title="Report preview" subtitle={accession} close={close} size="report-preview-modal">
     <div className="modal-scroll document-viewport">
-      {report ? <ReportDocument report={report} generated={generated} authorized={authorized} supplementary={supplementary}>
+      {report ? <ReportDocument report={report} generated={generated} authorized={authorized} supplementary={supplementary} carried={carried}>
         <footer className="document-footer"><span>{institution}</span><span>{identifier}</span></footer>
       </ReportDocument> : error ? <ErrorText message={error} /> : <p role="status">Validating draft and preparing preview…</p>}
     </div>
@@ -227,7 +236,7 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
       <style>{`@media print { @page pathology {
         @bottom-left { content: ${printString(`${institution}\n${identifier}`)}; white-space: pre; }
       } }`}</style>
-      <ReportDocument report={report} generated={generated} authorized={authorized} supplementary={supplementary} />
+      <ReportDocument report={report} generated={generated} authorized={authorized} supplementary={supplementary} carried={carried} />
     </div>, document.body)}
   </Modal>;
 }

@@ -1601,14 +1601,14 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(working["report_status"], "addendum_in_progress")
                 call("second", "POST", revisions_path, 409, json=start)
                 self.assertEqual(call("second", "GET", final_path + "/finalized", 200)["version_id"], signed["version_id"])
-                self.assertIn("Urgent correction pending", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
+                self.assertIn("subject to an urgent correction", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
                 revision_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
                 verify_fresh("first")
                 call("first", "POST", final_path + "/finalize", 422, json={**revision_access, "confirmed": True})
                 altered = {**working["draft"], "sections": {"diagnosis": "Must remain protected"}}
                 call("first", "PUT", final_path + "/draft", 409, json={**revision_access, "draft": altered})
                 call("first", "DELETE", revisions_path, 204, json=revision_access)
-                self.assertIn("Urgent correction pending", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
+                self.assertIn("subject to an urgent correction", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
                 followup_path = final_path + "/revision-followup"
                 concern = working["revision_metadata"]["revision_id"]
                 call("first", "POST", final_path + "/revision-notifications", 204, json={
@@ -1641,6 +1641,9 @@ class PostgreSQLSchemaTests(TestCase):
                 call("first", "POST", revisions_path, 409, json=amendment)
                 amendment["base_version_id"] = appended["version_id"]
                 working = call("first", "POST", revisions_path, 201, json=amendment)
+                self.assertEqual(working["draft"]["carried_findings"], [
+                    {"number": 1, "text": "Synthetic supplementary findings", "removal_reason": None},
+                ])
                 revision_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
                 call("first", "POST", final_path + "/finalize", 422, json={**revision_access, "confirmed": True})
                 canonical_path = revisions_path + "/canonical-review"
@@ -1654,12 +1657,18 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(working["draft"]["patient"]["given_names"], "Changed synthetic demographic")
                 revision_access["revision"] = working["revision"]
                 working["draft"]["sections"]["diagnosis"] = "Synthetic corrected diagnosis with supplementary findings"
+                working["draft"]["carried_findings"][0]["text"] = "Synthetic corrected supplementary finding"
                 corrected = call("first", "PUT", final_path + "/draft", 200, json={**revision_access, "draft": working["draft"]})
+                self.assertEqual(call("first", "GET", final_path + "/draft", 200)["draft"]["carried_findings"],
+                                 working["draft"]["carried_findings"])
                 amendment_command = {**revision_access, "revision": corrected["revision"], "confirmed": True}
                 call("first", "POST", final_path + "/finalize", 422, json=amendment_command)
                 amended = call("first", "POST", final_path + "/finalize", 200,
                                json={**amendment_command, "prior_addenda_reviewed": True})
                 self.assertEqual(amended["version_number"], 3)
+                self.assertEqual(amended["carried_findings"][0]["name"], "Synthetic first")
+                self.assertEqual(amended["carried_findings"][0]["text"], "Synthetic corrected supplementary finding")
+                self.assertEqual(amended["addenda"], [])
                 self.assertEqual(amended["original_authorization"]["name"], "Synthetic second")
                 self.assertEqual(amended["draft"]["sections"]["diagnosis"], working["draft"]["sections"]["diagnosis"])
                 self.assertEqual(call("first", "GET", final_path, 200)["status"], "amended")
@@ -1675,6 +1684,41 @@ class PostgreSQLSchemaTests(TestCase):
                              json={**next_access, "revision": new_saved["revision"], "confirmed": True})
                 self.assertEqual(later["version_number"], 4)
                 self.assertEqual(later["addenda"][0]["number"], 2)
+                self.assertEqual(later["carried_findings"], amended["carried_findings"])
+                urgent = {**amendment, "base_version_id": later["version_id"], "impact": "urgent"}
+                pending = call("first", "POST", revisions_path, 201, json=urgent)
+                concern_id = pending["revision_metadata"]["revision_id"]
+                call("first", "DELETE", revisions_path, 204, json={"lease_id": pending["lease"]["lease_id"], "revision": pending["revision"]})
+                pending = call("first", "POST", revisions_path, 201, json={**urgent, "concern_id": concern_id})
+                access_pending = {"lease_id": pending["lease"]["lease_id"], "revision": pending["revision"]}
+                self.assertEqual([item["number"] for item in pending["draft"]["carried_findings"]], [1, 2])
+                self.assertEqual(sum(row["urgent_pending"] for row in call("first", "GET", followup_path, 200)), 1)
+                pending["draft"]["carried_findings"][0]["removal_reason"] = " "
+                call("first", "PUT", final_path + "/draft", 422, json={**access_pending, "draft": pending["draft"]})
+                pending["draft"]["carried_findings"][0]["removal_reason"] = "Synthetic superseded conclusion"
+                pending = call("first", "PUT", final_path + "/draft", 200, json={**access_pending, "draft": pending["draft"]})
+                replacement = call("first", "POST", final_path + "/finalize", 200, json={
+                    **access_pending, "revision": pending["revision"], "confirmed": True, "prior_addenda_reviewed": True,
+                })
+                self.assertEqual([item["number"] for item in replacement["carried_findings"]], [2])
+                affected = call("first", "GET", final_path + "/versions/" + later["version_id"] + "?rendering=document", 200)
+                self.assertTrue(affected["correction_issued"])
+                self.assertIsNone(affected["urgent_warning"])
+                rows = call("first", "GET", followup_path, 200)
+                notification = next(row for row in rows if row["issued_version_id"] == replacement["version_id"])
+                self.assertTrue(notification["notification_outstanding"])
+                for outcome in ("failed_contact", "acknowledgment_pending", "successful"):
+                    call("first", "POST", final_path + "/revision-notifications", 204, json={
+                        "revision_id": notification["revision_id"], "recipient": "Synthetic referring physician",
+                        "organization": "Synthetic service", "method": "Telephone",
+                        "communicated_at": datetime.now(timezone.utc).isoformat(),
+                        "information": "Synthetic communication record", "outcome": outcome, "notification_kind": "issued_revision",
+                    })
+                    notification = next(row for row in call("first", "GET", followup_path, 200)
+                                        if row["revision_id"] == notification["revision_id"])
+                    self.assertEqual(notification["notification_outstanding"], outcome != "successful")
+                self.assertEqual(len(notification["attempts"]), 3)
+                self.assertEqual(notification["attempts"][0]["recorded_by"], "Synthetic first")
                 with owner() as connection:
                     # Removing a role grant applies to the already-issued cookie.
                     code = connection.scalar(select(tables["permissions"].c.id).where(tables["permissions"].c.code == "draft.edit"))

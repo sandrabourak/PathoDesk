@@ -24,7 +24,7 @@ def _revision_permissions(session, actor):
         raise ClinicalError(403, "permission_denied")
 
 
-URGENT_WARNING = "Urgent correction pending. Do not rely on the affected report without contacting the pathology laboratory."
+URGENT_WARNING = "This report is subject to an urgent correction. Contact the pathology laboratory before relying on its findings."
 
 
 def canonical_revision_metadata(session, report_id, timezone):
@@ -32,7 +32,7 @@ def canonical_revision_metadata(session, report_id, timezone):
     if report.status != ReportStatus.AMENDMENT_IN_PROGRESS:
         raise ClinicalError(409, "amendment_workflow_required")
     stored = record(session, db.ReportDraft, report_id)
-    draft = drafts._wire(stored)
+    draft = drafts._working_wire(session, report, stored)
     base, _ = issued_snapshot(session, report_id)
     case, patient, rows = drafts._canonical(session, report)
     if patient.id != draft.patient.id:
@@ -100,6 +100,10 @@ def _revision_events(session, report_id):
 
 def revision_followup(session, report_id):
     items = {}
+    report = record(session, db.Report, report_id)
+    working = session.get(db.ReportDraft, report_id) if report.status in REVISION_STATUSES else None
+    active = working.payload.get("revision_metadata", {}) if working else {}
+    actor_ids = set()
     for event in _revision_events(session, report_id):
         context = event.details or {}
         identity = context.get("revision_id")
@@ -107,18 +111,44 @@ def revision_followup(session, report_id):
             continue
         if event.action == "report.revision_start":
             items[identity] = {**context, "actor_id": event.actor_id, "occurred_at": event.occurred_at,
-                               "urgent_pending": context["impact"] == "urgent", "issued_version_id": None,
+                               "urgent_pending": context["impact"] == "urgent" and not context.get("concern_id"),
+                               "warning_outstanding": context["impact"] != "none", "issued_version_id": None,
                                "notification_outstanding": False, "attempts": []}
         elif identity in items:
             item = items[identity]
             if event.action == "report.urgent_concern_resolved":
                 item["urgent_pending"] = False
+                item["resolution_reason"] = context.get("reason")
+                item["resolved_at"] = event.occurred_at
             elif event.action in {"report.amend", "report.addendum"}:
                 item.update(issued_version_id=context["version_id"], notification_outstanding=True)
+                concern = items.get(context.get("concern_id") or item.get("concern_id") or identity)
+                if event.action == "report.amend" and concern and concern["urgent_pending"]:
+                    concern.update(urgent_pending=False, correction_version_id=context["version_id"])
             else:
                 item["attempts"].append({**context, "actor_id": event.actor_id, "recorded_at": event.occurred_at})
+                actor_ids.add(event.actor_id)
                 if context["notification_kind"] == "issued_revision" and context["outcome"] in {"successful", "acknowledged"}:
                     item["notification_outstanding"] = False
+                if context["notification_kind"] == "error_warning" and context["outcome"] in {"successful", "acknowledged"}:
+                    item["warning_outstanding"] = False
+    versions = {str(row.id): row for row in session.scalars(select(db.ReportVersion).where(db.ReportVersion.report_id == report_id))}
+    staff = {row.id: f"{row.first_name} {row.last_name}".strip() for row in session.scalars(
+        select(db.User).where(db.User.id.in_(actor_ids)))}
+    for identity, item in items.items():
+        item["correction_in_progress"] = item["urgent_pending"] and active.get("revision_type") == "amendment" and (
+            active.get("concern_id") or active.get("revision_id")) == identity
+        selected = versions.get(item["issued_version_id"] or item["base_version_id"])
+        if selected:
+            snapshot = selected.case_snapshot
+            item.update(version_number=selected.version_number if item["issued_version_id"] else None,
+                        physician=snapshot.get("requesting_physician"), service=snapshot.get("requesting_service"),
+                        organization=snapshot.get("referring_organization_name"), timezone=selected.letterhead_snapshot.get("timezone"),
+                        supplementary_text=next((entry["text"] for entry in reversed(selected.review_state_snapshot.get("addenda", []))
+                                                 if item["issued_version_id"]), None)
+                        if item["revision_type"] == "addendum" else None)
+        for attempt in item["attempts"]:
+            attempt["recorded_by"] = staff.get(attempt["actor_id"])
     return list(items.values())
 
 
@@ -127,6 +157,11 @@ def urgent_warning(session, report_id, version_id):
            for item in revision_followup(session, report_id)):
         return URGENT_WARNING
     return None
+
+
+def correction_issued(session, report_id, version_id):
+    return any(item.get("correction_version_id") and item["base_version_id"] == str(version_id)
+               for item in revision_followup(session, report_id))
 
 
 def record_followup(session, report_id, command, actor, *, resolve=False):
@@ -179,11 +214,20 @@ def start_revision(session, report_id, command, actor):
         draft = version_document(session, base, authorization)["draft"]
         draft = ReportDraft.model_validate(draft.model_dump(mode="json") | {"template_contributions": [
             {key: value for key, value in item.items() if key != "archive_id"} for item in contributions
-        ]})
+        ], "carried_findings": [{"number": item["number"], "text": item["text"]}
+                               for item in drafts._carried_source(base)] if command.kind == "amendment" else []})
         envelope = drafts._envelope(session, draft)
         envelope["template_versions"] = {item["id"]: item["archive_id"] for item in contributions}
         metadata = {"revision_id": str(uuid4()), "base_version_id": str(base.id), "revision_type": command.kind,
                     "reason": reason, "category": command.category, "impact": command.impact}
+        if command.concern_id is not None or (command.kind == "amendment" and command.impact == "urgent"):
+            pending = [item for item in revision_followup(session, report_id) if item["urgent_pending"]]
+            concern = next((item for item in pending if item["revision_id"] == str(command.concern_id)), None) if command.concern_id else next(
+                (item for item in pending if item["base_version_id"] == str(base.id)), None)
+            if command.concern_id and (concern is None or command.kind != "amendment" or command.impact != "urgent"):
+                raise ClinicalError(409, "urgent_correction_unavailable")
+            if concern:
+                metadata["concern_id"] = concern["revision_id"]
         envelope["revision_metadata"] = metadata
         previous = session.scalar(select(func.max(db.DraftChange.revision_after)).where(db.DraftChange.report_id == report.id))
         stored = session.get(db.ReportDraft, report.id)
@@ -279,7 +323,7 @@ def finalize(session, report_id, command, actor, timezone):
         case = record(session, db.Case, report.case_id)
         patient = session.get(db.Patient, case.patient_id, with_for_update={"read": True})
         signer = session.get(db.User, actor, with_for_update={"read": True}, populate_existing=True)
-        persisted = drafts._wire(stored)
+        persisted = drafts._working_wire(session, report, stored)
         current = drafts._reconstruct(session, report, persisted)
         drafts._validate_save(session, report, persisted, current)
         if persisted != current:
@@ -295,11 +339,14 @@ def finalize(session, report_id, command, actor, timezone):
                 "letterhead": base.letterhead_snapshot,
                 "referring_organization_name": base.case_snapshot.get("referring_organization_name"),
             }
+            source = drafts._carried_source(base)
+            findings_changed = [(item.number, item.text, item.removal_reason) for item in current.carried_findings] != [
+                (item["number"], item["text"], None) for item in source]
             if not addendum and drafts._clinical_content(current) == drafts._clinical_content(original) and (
-                current.patient == original.patient and not metadata_changed
+                current.patient == original.patient and not metadata_changed and not findings_changed
             ):
                 raise ClinicalError(422, "amendment_content_unchanged")
-            if not addendum and base.review_state_snapshot.get("addenda") and not command.prior_addenda_reviewed:
+            if not addendum and source and not command.prior_addenda_reviewed:
                 raise ClinicalError(422, "prior_addenda_review_required")
         pathologist = f"{signer.first_name} {signer.last_name}".strip()
         if not addendum:
@@ -333,6 +380,7 @@ def finalize(session, report_id, command, actor, timezone):
         if addendum:
             number = previous_review.get("last_addendum_number", 0) + 1
             review["last_addendum_number"] = number
+            review["carried_findings"] = previous_review.get("carried_findings", [])
             review["addenda"] = [*previous_review.get("addenda", []), {
                 "number": number, "text": current.supplementary_findings, "reason": metadata["reason"],
                 "name": pathologist, "title": signer.professional_title, "actor_id": str(actor),
@@ -340,6 +388,10 @@ def finalize(session, report_id, command, actor, timezone):
             }]
         elif revising:
             review["last_addendum_number"] = previous_review.get("last_addendum_number", 0)
+            provenance = {item["number"]: item for item in drafts._carried_source(base)}
+            review["carried_findings"] = [
+                {**provenance[item.number], "text": item.text} for item in current.carried_findings if item.removal_reason is None
+            ]
         version = db.ReportVersion(
             id=version_id, report_id=report.id, case_id=case.id, version_number=base.version_number + 1 if base else 1,
             previous_version_id=base.id if base else None,
@@ -452,6 +504,8 @@ def version_document(session, version, authorization):
             "authorized_at": authorization.authorized_at, "issued_at": authorization.issued_at,
             "letterhead": version.letterhead_snapshot, "revision_metadata": review.get("revision_metadata"),
             "previous_version_number": review.get("previous_version_number"), "addenda": review.get("addenda", []),
+            "carried_findings": review.get("carried_findings", []),
             "original_authorization": review.get("original_authorization"),
             "clinical_authorization": review.get("clinical_authorization"), "superseded": latest != version.version_number,
-            "urgent_warning": urgent_warning(session, version.report_id, version.id)}
+            "urgent_warning": urgent_warning(session, version.report_id, version.id),
+            "correction_issued": correction_issued(session, version.report_id, version.id)}
