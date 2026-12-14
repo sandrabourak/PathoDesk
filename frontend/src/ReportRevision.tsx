@@ -132,27 +132,32 @@ function revisionLabel(item: RevisionFollowup) {
     item.version_number ? `Version ${item.version_number}` : null, item.occurred_at?.slice(0, 10), item.reason].filter(Boolean).join(" · ");
 }
 
-export function ReportRevisionFollowup({ reportId, items, preferred, refresh, close }: {
-  reportId: string; items: RevisionFollowup[]; preferred?: string; refresh: () => Promise<void>; close: () => void;
+export type FollowupMode = "history" | keyof typeof communicationKinds;
+
+export function ReportRevisionFollowup({ reportId, items, preferred, mode = "history", refresh, close }: {
+  reportId: string; items: RevisionFollowup[]; preferred?: string; mode?: FollowupMode;
+  refresh: () => Promise<void>; close: () => void;
 }) {
   const [selected, setSelected] = useState(preferred ?? [...items].reverse().find(item => item.urgent_pending)?.revision_id ??
     [...items].reverse().find(item => item.notification_outstanding)?.revision_id ?? items.at(-1)?.revision_id);
-  const item = items.find(row => row.revision_id === selected) ?? items.at(-1);
-  return <Modal title="Revision follow-up" close={close}>
+  const item = items.find(row => row.revision_id === selected) ?? (mode === "history" ? items.at(-1) : undefined);
+  const title = mode === "issued_revision" ? "Document notification" :
+    mode === "error_warning" ? "Record urgent safety communication" : "Revision follow-up";
+  return <Modal title={title} close={close}>
     <div className="modal-scroll form-stack">
-      {items.length > 1 && <Field label="Revision"><select value={item?.revision_id} onChange={event => setSelected(event.target.value)}>
+      {mode === "history" && items.length > 1 && <Field label="Revision"><select value={item?.revision_id} onChange={event => setSelected(event.target.value)}>
         {[...items].reverse().map(row => <option key={row.revision_id} value={row.revision_id}>{revisionLabel(row)}</option>)}
       </select></Field>}
-      {item && <FollowupForm key={item.revision_id} item={item} items={items} reportId={reportId} refresh={refresh} />}
+      {item ? <FollowupForm key={item.revision_id} item={item} items={items} reportId={reportId} refresh={refresh} kind={mode} /> :
+        <p>Communication details are unavailable. Close this dialog and reopen the report to retry.</p>}
     </div>
     <footer className="modal-footer"><button className="button secondary" onClick={close}>Close</button></footer>
   </Modal>;
 }
 
-function FollowupForm({ item, items, reportId, refresh }: {
-  item: RevisionFollowup; items: RevisionFollowup[]; reportId: string; refresh: () => Promise<void>;
+function FollowupForm({ item, items, reportId, refresh, kind }: {
+  item: RevisionFollowup; items: RevisionFollowup[]; reportId: string; refresh: () => Promise<void>; kind: FollowupMode;
 }) {
-  const [kind, setKind] = useState(item.issued_version_id ? "issued_revision" : "error_warning");
   const [outcome, setOutcome] = useState("");
   const [method, setMethod] = useState("");
   const [information, setInformation] = useState("");
@@ -192,12 +197,12 @@ function FollowupForm({ item, items, reportId, refresh }: {
   }
   return <div className="form-stack">
     <strong>{revisionLabel(item)}</strong>
-    {item.urgent_pending && <p role="status">{item.correction_in_progress ? "Urgent correction in progress." : "Urgent correction outstanding."}
-      {item.warning_outstanding ? " Clinician warning outstanding." : " Clinician warning documented."}</p>}
+    {item.urgent_pending && <p role="status">Urgent correction outstanding.
+      {item.warning_outstanding === false && " Urgent safety communication documented."}</p>}
     {item.correction_version_id && <p>A corrected report was issued for this concern.</p>}
     {item.resolution_reason && <p>Correction no longer required · {item.resolution_reason}</p>}
     {item.notification_outstanding && <p role="status">Notification of the issued revision is outstanding.</p>}
-    {item.urgent_pending && (resolving ? <form className="form-stack" onSubmit={event => {
+    {kind === "history" && item.urgent_pending && (resolving ? <form className="form-stack" onSubmit={event => {
       event.preventDefault(); void submit(new FormData(event.currentTarget), true);
     }}>
       <p>Confirm that clinical review established that this correction is no longer required.</p>
@@ -205,13 +210,9 @@ function FollowupForm({ item, items, reportId, refresh }: {
       <div className="workspace-actions"><button type="button" className="button secondary" onClick={() => setResolving(false)}>Cancel</button>
         <button className="button secondary" disabled={busy}>Confirm no correction required</button></div>
     </form> : <div><button className="button secondary compact" onClick={() => setResolving(true)}>Correction no longer required</button></div>)}
-    {(item.issued_version_id || item.impact !== "none") && <form className="form-stack" onSubmit={event => {
+    {((kind === "issued_revision" && item.issued_version_id) || (kind === "error_warning" && item.urgent_pending)) && <form className="form-stack" onSubmit={event => {
       event.preventDefault(); void submit(new FormData(event.currentTarget));
     }}>
-      <Field label="Notification type"><select value={kind} onChange={event => setKind(event.target.value)}>
-        {item.issued_version_id && <option value="issued_revision">Issued revision</option>}
-        {item.impact !== "none" && <option value="error_warning">Warning about affected report</option>}
-      </select></Field>
       <div className="field-pair">
         <Field label="Recipient" required><input list="revision-contacts" value={recipient} required maxLength={400}
           onChange={event => {

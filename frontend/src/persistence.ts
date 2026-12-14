@@ -26,6 +26,7 @@ export type RevisionMetadata = {
 };
 export type ClinicalAuthorization = { name: string; title?: string | null; authorized_at: string };
 export type AuthorizedReportDocument = {
+  referring_organization_name?: string | null;
   draft: StoredReport["draft"]; version_id: string; authorized_at: string; issued_at: string;
   version_number?: number; previous_version_number?: number | null; superseded?: boolean;
   revision_metadata?: RevisionMetadata | null; urgent_warning?: string | null;

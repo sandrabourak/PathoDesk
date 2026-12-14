@@ -126,6 +126,10 @@ def revision_followup(session, report_id):
                 if event.action == "report.amend" and concern and concern["urgent_pending"]:
                     concern.update(urgent_pending=False, correction_version_id=context["version_id"])
             else:
+                # Older clients could record the warning against a resumed draft.
+                # Project those attempts onto the original concern without rewriting audit events.
+                if context["notification_kind"] == "error_warning" and item.get("concern_id"):
+                    item = items.get(item["concern_id"], item)
                 item["attempts"].append({**context, "actor_id": event.actor_id, "recorded_at": event.occurred_at})
                 actor_ids.add(event.actor_id)
                 if context["notification_kind"] == "issued_revision" and context["outcome"] in {"successful", "acknowledged"}:
@@ -136,6 +140,8 @@ def revision_followup(session, report_id):
     staff = {row.id: f"{row.first_name} {row.last_name}".strip() for row in session.scalars(
         select(db.User).where(db.User.id.in_(actor_ids)))}
     for identity, item in items.items():
+        if item.get("concern_id") in items:
+            item["warning_outstanding"] = items[item["concern_id"]]["warning_outstanding"]
         item["correction_in_progress"] = item["urgent_pending"] and active.get("revision_type") == "amendment" and (
             active.get("concern_id") or active.get("revision_id")) == identity
         selected = versions.get(item["issued_version_id"] or item["base_version_id"])
@@ -168,11 +174,14 @@ def record_followup(session, report_id, command, actor, *, resolve=False):
     with session.begin():
         record(session, db.Report, report_id, lock=True)
         _revision_permissions(session, actor)
-        item = next((item for item in revision_followup(session, report_id)
-                     if item["revision_id"] == str(command.revision_id)), None)
+        items = {item["revision_id"]: item for item in revision_followup(session, report_id)}
+        item = items.get(str(command.revision_id))
         if item is None:
             raise ClinicalError(404, "record_not_found")
         details = command.model_dump(mode="json")
+        if resolve or details.get("notification_kind") == "error_warning":
+            item = items.get(item.get("concern_id"), item)
+            details["revision_id"] = item["revision_id"]
         if resolve:
             if not item["urgent_pending"] or not command.reason.strip():
                 raise ClinicalError(422, "urgent_resolution_unavailable")
@@ -184,7 +193,7 @@ def record_followup(session, report_id, command, actor, *, resolve=False):
                 raise ClinicalError(422, "notification_date_in_future")
             if command.notification_kind == "issued_revision" and item["issued_version_id"] is None:
                 raise ClinicalError(409, "revision_not_issued")
-            if command.notification_kind == "error_warning" and item["impact"] == "none":
+            if command.notification_kind == "error_warning" and not item["urgent_pending"]:
                 raise ClinicalError(409, "preissuance_notification_unavailable")
             action = "report.notification_attempt"
         version_id = item["issued_version_id"] if details.get("notification_kind") == "issued_revision" else item["base_version_id"]
@@ -501,6 +510,7 @@ def version_document(session, version, authorization):
         db.ReportVersionAuthorization.issued_at.is_not(None),
     ).order_by(db.ReportVersion.version_number.desc()).limit(1))
     return {"draft": draft, "version_id": version.id, "version_number": version.version_number,
+            "referring_organization_name": version.case_snapshot.get("referring_organization_name"),
             "authorized_at": authorization.authorized_at, "issued_at": authorization.issued_at,
             "letterhead": version.letterhead_snapshot, "revision_metadata": review.get("revision_metadata"),
             "previous_version_number": review.get("previous_version_number"), "addenda": review.get("addenda", []),

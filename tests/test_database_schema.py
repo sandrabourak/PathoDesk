@@ -1690,6 +1690,29 @@ class PostgreSQLSchemaTests(TestCase):
                 concern_id = pending["revision_metadata"]["revision_id"]
                 call("first", "DELETE", revisions_path, 204, json={"lease_id": pending["lease"]["lease_id"], "revision": pending["revision"]})
                 pending = call("first", "POST", revisions_path, 201, json={**urgent, "concern_id": concern_id})
+                resumed_id = pending["revision_metadata"]["revision_id"]
+                notification_attempt = {"revision_id": resumed_id, "recipient": "Synthetic referrer", "organization": "Synthetic organization",
+                                        "method": "Telephone", "communicated_at": datetime.now(timezone.utc).isoformat(),
+                                        "information": "Synthetic safety warning", "outcome": "successful"}
+                call("first", "POST", final_path + "/revision-notifications", 409,
+                     json={**notification_attempt, "notification_kind": "issued_revision"})
+                with owner() as connection:
+                    # Previously recorded warning attempts may reference the resumed draft UUID.
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="user", actor_id=identities["second"], action="report.notification_attempt",
+                        resource_type="report_version", resource_id=UUID(later["version_id"]),
+                        report_id=UUID(final_case["report_id"]), patient_id=UUID(patient["id"]), outcome="success",
+                        details={**notification_attempt, "notification_kind": "error_warning", "outcome": "failed_contact"},
+                    ))
+                call("first", "POST", final_path + "/revision-notifications", 204,
+                     json={**notification_attempt, "notification_kind": "error_warning"})
+                related = {row["revision_id"]: row for row in call("first", "GET", followup_path, 200)}
+                self.assertFalse(related[concern_id]["warning_outstanding"])
+                self.assertFalse(related[resumed_id]["warning_outstanding"])
+                self.assertEqual([attempt["revision_id"] for attempt in related[concern_id]["attempts"]], [resumed_id, concern_id])
+                self.assertEqual([attempt["actor_id"] for attempt in related[concern_id]["attempts"]],
+                                 [str(identities["second"]), str(identities["first"])])
+                self.assertEqual(related[resumed_id]["attempts"], [])
                 access_pending = {"lease_id": pending["lease"]["lease_id"], "revision": pending["revision"]}
                 self.assertEqual([item["number"] for item in pending["draft"]["carried_findings"]], [1, 2])
                 self.assertEqual(sum(row["urgent_pending"] for row in call("first", "GET", followup_path, 200)), 1)
@@ -1697,6 +1720,8 @@ class PostgreSQLSchemaTests(TestCase):
                 call("first", "PUT", final_path + "/draft", 422, json={**access_pending, "draft": pending["draft"]})
                 pending["draft"]["carried_findings"][0]["removal_reason"] = "Synthetic superseded conclusion"
                 pending = call("first", "PUT", final_path + "/draft", 200, json={**access_pending, "draft": pending["draft"]})
+                self.assertFalse(next(row for row in call("first", "GET", followup_path, 200)
+                                      if row["revision_id"] == resumed_id)["notification_outstanding"])
                 replacement = call("first", "POST", final_path + "/finalize", 200, json={
                     **access_pending, "revision": pending["revision"], "confirmed": True, "prior_addenda_reviewed": True,
                 })

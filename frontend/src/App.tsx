@@ -21,7 +21,7 @@ import { Logo } from "./Logo";
 import { ReportPreview } from "./ReportPreview";
 import { ReportStatusBadge } from "./ReportStatus";
 import { SensitiveActionError } from "./FreshAuthentication";
-import { ReportRevisionFollowup, StartReportRevision, revisionDocuments, type CanonicalRevisionReview, type RevisionFollowup } from "./ReportRevision";
+import { ReportRevisionFollowup, StartReportRevision, revisionDocuments, type CanonicalRevisionReview, type FollowupMode, type RevisionFollowup } from "./ReportRevision";
 import type { RevisionKind, RevisionMetadata } from "./persistence";
 import { restoreDraft, serializeDraft } from "./draftSerialization";
 import { PatientForm, PatientRecordView, PatientSearch, patientName, type PatientRecord, type ReportSummary, type StoredReport } from "./Patients";
@@ -478,6 +478,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [followup, setFollowup] = useState<RevisionFollowup[]>([]);
   const [showFollowup, setShowFollowup] = useState(false);
   const [followupTarget, setFollowupTarget] = useState<string>();
+  const [followupMode, setFollowupMode] = useState<FollowupMode>("history");
+  const [notificationPrompt, setNotificationPrompt] = useState<AuthorizedReportDocument>();
   const [resumeConcern, setResumeConcern] = useState<RevisionFollowup>();
   const [removeFinding, setRemoveFinding] = useState<number>();
   const [removalReason, setRemovalReason] = useState("");
@@ -1543,9 +1545,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             <button className="button secondary" onClick={() => setStartingRevision("addendum")}>Add addendum</button>
           </>}
           {!!followup.length && <button className="button secondary" onClick={() => {
-            setFollowupTarget(undefined); setShowFollowup(true);
+            setFollowupTarget(undefined); setFollowupMode("history"); setShowFollowup(true);
           }}>Revision follow-up</button>}
-          {followup.some(item => item.notification_outstanding) && <span className="draft-label">Notification outstanding</span>}
           {revisionMetadata && writable && <button className="button secondary" onClick={() => setDiscardRevision(true)}>
             Discard {revisionMetadata.revision_type}</button>}
           {revisionMetadata?.revision_type === "amendment" && writable && <button className="button secondary" disabled={dirty || busy}
@@ -1624,21 +1625,27 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         <p role="status">Specimen removed. Undo is available until the next draft edit.</p>
         <button type="button" className="button secondary" onClick={undoRemoval} disabled={!writable || busy}>Undo removal</button>
       </div>}
-      {view === "report" && draft && followup.filter(item => item.urgent_pending || (item.correction_version_id &&
-        followup.some(row => row.issued_version_id === item.correction_version_id && row.notification_outstanding))).map(item => {
-        const issued = followup.find(row => row.issued_version_id === item.correction_version_id);
+      {view === "report" && draft && followup.filter(item => item.urgent_pending).map(item => {
         return <div key={item.revision_id} className="session-notice revision-warning" role="status">
-          <p>{issued ? "Corrected report issued — clinician notification outstanding." :
-            item.correction_in_progress ? item.warning_outstanding ? "Urgent amendment in progress — clinician notification required." :
-              "Urgent amendment in progress — clinician warning documented." :
-              "Urgent correction outstanding — start or resume an amendment."}</p>
-          {!issued && !item.correction_in_progress && reportAccess?.can_start_revision && <button className="button secondary compact"
+          <p>Urgent correction outstanding.{item.warning_outstanding === false && " Urgent safety communication documented."}</p>
+          {!item.correction_in_progress && reportAccess?.can_start_revision && <button className="button secondary compact"
             onClick={() => { setResumeConcern(item); setStartingRevision("amendment"); }}>Resume amendment</button>}
           <button className="button secondary compact" onClick={() => {
-            setFollowupTarget(issued?.revision_id ?? item.revision_id); setShowFollowup(true);
-          }}>Document communication</button>
+            setFollowupTarget(item.revision_id); setFollowupMode("error_warning"); setShowFollowup(true);
+          }}>Record urgent safety communication</button>
         </div>;
       })}
+      {view === "report" && draft && !revisionMetadata && !reportAccess?.working_revision_active &&
+        followup.filter(item => item.issued_version_id && item.notification_outstanding).map(item =>
+          <div key={item.revision_id} className={item.impact === "urgent" ? "session-notice revision-warning" : "workspace-actions editor-actions"}
+            role="status">
+            <p>{followup.some(concern => concern.correction_version_id === item.issued_version_id) &&
+              <>Corrected report issued — clinician notification outstanding.<br /></>}
+              Clinician notification outstanding — Version {item.version_number}.</p>
+            <button className="button secondary compact" onClick={() => {
+              setFollowupTarget(item.revision_id); setFollowupMode("issued_revision"); setShowFollowup(true);
+            }}>Document notification</button>
+          </div>)}
       {view === "report" && draft && !access.can("report.authorize") && reportAccess?.urgent_warning &&
         <p role="status" className="session-notice revision-warning">Urgent correction outstanding.</p>}
       {view === "report" && draft && revisionMetadata?.revision_type === "amendment" && !!draft.carriedFindings?.length &&
@@ -1859,9 +1866,33 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           void revisionDocuments(draft.reportId, reportAccess.current_issued_version_id).then(document =>
             setPriorAddenda([...(document.carried_findings ?? []), ...(document.addenda ?? [])])).catch(() => undefined);
       }} />}
-    {draft && showFollowup && <ReportRevisionFollowup reportId={draft.reportId} items={followup} preferred={followupTarget}
+    {draft && showFollowup && <ReportRevisionFollowup reportId={draft.reportId} items={followup} preferred={followupTarget} mode={followupMode}
       refresh={async () => setFollowup(await api<RevisionFollowup[]>(`${reportPath(draft.reportId)}/revision-followup`))}
       close={() => setShowFollowup(false)} />}
+    {draft && notificationPrompt && <Modal
+      title={notificationPrompt.revision_metadata?.revision_type === "amendment" ? "Amendment successfully authorized" : "Addendum successfully authorized"}
+      close={() => setNotificationPrompt(undefined)}>
+      <div className="modal-scroll form-stack">
+        <p>Version {notificationPrompt.version_number}</p>
+        {notificationPrompt.draft.case.requesting_physician && <p>Requesting physician: {notificationPrompt.draft.case.requesting_physician}</p>}
+        {(notificationPrompt.draft.case.requesting_service || notificationPrompt.referring_organization_name) &&
+          <p>{[notificationPrompt.draft.case.requesting_service, notificationPrompt.referring_organization_name].filter(Boolean).join(" · ")}</p>}
+        <p>This revision has been classified as an urgent patient safety concern. Please notify the requesting clinician and document the communication.</p>
+      </div>
+      <footer className="modal-footer">
+        <button className="button secondary" disabled={busy} onClick={() => setNotificationPrompt(undefined)}>Document later</button>
+        <button className="button primary" disabled={busy} onClick={() => void perform(async () => {
+          const items = await api<RevisionFollowup[]>(`${reportPath(draft.reportId)}/revision-followup`);
+          const issued = items.find(item => item.issued_version_id === notificationPrompt.version_id);
+          if (!issued) throw new Error("The issued revision's notification details are unavailable.");
+          setFollowup(items);
+          setFollowupTarget(issued.revision_id);
+          setFollowupMode("issued_revision");
+          setShowFollowup(true);
+          setNotificationPrompt(undefined);
+        })}>Document notification</button>
+      </footer>
+    </Modal>}
     {removeFinding !== undefined && <Modal title="Remove supplementary finding" close={() => setRemoveFinding(undefined)}>
       <div className="modal-scroll form-stack"><p>The previous issued addendum remains in the historical record.</p>
         <Field label="Reason for removal" required><textarea maxLength={4000} value={removalReason}
@@ -1949,6 +1980,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
             setRecent(items => items.map(item => item.id === finalization.reportId ? { ...item, status } : item));
             setIssuedVersions(items => [{ id: document.version_id, version_number: document.version_number ?? 1 }, ...items]);
             displayAuthorized(document);
+            if (document.revision_metadata?.impact === "urgent" && document.issued_at) setNotificationPrompt(document);
             void api<RevisionFollowup[]>(`${reportPath(finalization.reportId)}/revision-followup`).then(setFollowup).catch(() => undefined);
           } catch (cause) { setFinalizationError(cause); }
         })}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>
