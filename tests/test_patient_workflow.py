@@ -204,7 +204,7 @@ class PatientWorkflowTests(IsolatedAsyncioTestCase):
                                                  "gross_description": "Synthetic gross finding"}]}
         text = (await self.client.post("/api/reports/preview", json=clinical)).json()["text"]
         for visible in ("Élodie-Anne Marie Claire", patient["laboratory_identifier"], "00009",
-                        "Synthetic gross finding", "Draft (unsigned)"):
+                        "Synthetic gross finding", "NON-FINAL"):
             self.assertIn(visible, text)
         for hidden in ("Stale synthetic name", "Private synthetic", "private@example.org"):
             self.assertNotIn(hidden, text)

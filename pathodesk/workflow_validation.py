@@ -280,7 +280,8 @@ def validate_amendment_prerequisites(
     reason: str | None, actor_id: UUID | None, matching_report: bool,
 ) -> ValidationResult:
     issues = []
-    if status not in (ReportStatus.FINALIZED, ReportStatus.AMENDED, ReportStatus.AMENDMENT_IN_PROGRESS):
+    if status not in (ReportStatus.FINALIZED, ReportStatus.AMENDED, ReportStatus.APPENDED,
+                      ReportStatus.AMENDMENT_IN_PROGRESS, ReportStatus.ADDENDUM_IN_PROGRESS):
         issues.append(_error("amendment_status", ("status",), "An issued report is required for amendment"))
     if not matching_report or issued_at is None:
         issues.append(_error("amendment_base", ("base_version",), "Use an issued version belonging to this report"))

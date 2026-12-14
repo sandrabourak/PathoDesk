@@ -1,11 +1,14 @@
 """Strict request contracts for the persistent clinical API."""
 
 from uuid import UUID
+from typing import Literal
 
 from pydantic import AwareDatetime, Field, StrictStr, field_validator
 
 from .drafts import CalendarDate, DraftPatientIdentifier, ReportDraft
 from .models import AdministrativeSex, PatientName, RecordModel
+from .referrals import NewReferral
+from .report_lifecycle import ReportStatus
 
 
 class PatientDemographics(RecordModel):
@@ -49,6 +52,9 @@ class CaseMetadata(RecordModel):
     requesting_physician: StrictStr | None = None
     requesting_service: StrictStr | None = None
     organization_id: UUID | None = None
+    requesting_physician_id: UUID | None = None
+    new_referring_organization: NewReferral | None = None
+    new_requesting_physician: NewReferral | None = None
 
 
 class RegisterCase(CaseMetadata):
@@ -63,6 +69,14 @@ class EditingContext(RecordModel):
 
 class CorrectCase(CaseMetadata, EditingContext):
     expected_modified_at: AwareDatetime
+    referring_organization_name: StrictStr | None = Field(default=None, max_length=240)
+
+    @field_validator("referring_organization_name")
+    @classmethod
+    def recorded_organization_name(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("Provide the recorded organization name")
+        return value.strip() if value is not None else None
 
 
 class SpecimenMetadata(RecordModel):
@@ -86,6 +100,44 @@ class DirectRegisterSpecimen(RegisterSpecimen, EditingContext):
 class DraftAccess(RecordModel):
     lease_id: UUID
     revision: int = Field(strict=True, ge=1)
+
+
+class ChangeReportStatus(DraftAccess):
+    status: ReportStatus
+
+
+class FinalizeReport(DraftAccess):
+    confirmed: Literal[True]
+    prior_addenda_reviewed: bool = False
+
+
+class StartRevision(RecordModel):
+    base_version_id: UUID
+    kind: Literal["amendment", "addendum"]
+    category: Literal["diagnostic", "prognostic_predictive", "identification", "documentation", "other"] | None = None
+    reason: StrictStr = Field(min_length=1, max_length=4000)
+    impact: Literal["none", "potential", "urgent"]
+    concern_id: UUID | None = None
+
+
+class RevisionNotification(RecordModel):
+    revision_id: UUID
+    recipient: StrictStr = Field(min_length=1, max_length=400)
+    organization: StrictStr = Field(min_length=1, max_length=400)
+    method: StrictStr = Field(min_length=1, max_length=200)
+    communicated_at: AwareDatetime
+    information: StrictStr = Field(min_length=1, max_length=4000)
+    outcome: Literal["successful", "failed_contact", "acknowledgment_pending", "acknowledged"]
+    notification_kind: Literal["error_warning", "issued_revision"]
+
+
+class ResolveUrgentConcern(RecordModel):
+    revision_id: UUID
+    reason: StrictStr = Field(min_length=1, max_length=4000)
+
+
+class ApplyRevisionMetadata(DraftAccess):
+    review_token: StrictStr
 
 
 class SavePersistentDraft(DraftAccess):

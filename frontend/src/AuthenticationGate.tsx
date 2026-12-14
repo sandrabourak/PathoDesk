@@ -194,7 +194,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
                 window.dispatchEvent(new Event("pathodesk:personal-settings"));
               }}>Personal settings</button>}
           {account.security_url && <a href={account.security_url} target="_blank" rel="noopener noreferrer">Account security</a>}
-          {account.permissions?.includes("account.directory") &&
+          {account.permissions?.some(code => ["account.directory", "laboratory.read", "referral.manage", "audit.administrative"].includes(code)) &&
             <a href="/administration" target="_blank" rel="noopener noreferrer">Administration</a>}
           <button type="button" className="button secondary compact" disabled={leaving} onClick={() => setSigningOut(true)}>Sign out</button>
         </div>

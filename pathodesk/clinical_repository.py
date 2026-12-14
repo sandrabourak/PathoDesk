@@ -5,6 +5,7 @@ from sqlalchemy import select
 from . import db_models as db
 from .drafts import DraftCase, DraftPatient, DraftPatientIdentifier, DraftSpecimen
 from .patients import LAB_SYSTEM
+from .audit import audit
 
 
 class ClinicalError(ValueError):
@@ -25,12 +26,18 @@ def fields(row):
     return {column.name: getattr(row, column.name) for column in row.__table__.columns}
 
 
+def assignment_details(session, report):
+    identity = report.assigned_pathologist_id
+    user = session.get(db.User, identity) if identity else None
+    return {"assigned_pathologist_id": identity,
+            "assigned_pathologist_name": f"{user.first_name} {user.last_name}" if user else None}
+
+
 def identifiers(session, patient_id):
     return list(session.scalars(
         select(db.PatientIdentifier).where(db.PatientIdentifier.patient_id == patient_id)
         .order_by((db.PatientIdentifier.system == LAB_SYSTEM).desc(), db.PatientIdentifier.system, db.PatientIdentifier.value)
     ))
-
 
 def identifier_owner(session, system, value):
     return session.scalar(select(db.PatientIdentifier.patient_id).where(
@@ -76,11 +83,3 @@ def report_for_case(session, case_id):
     if result is None:
         raise ClinicalError(404, "record_not_found")
     return result
-
-
-def audit(session, actor, action, resource_type, resource_id, *, patient=None, report=None, details=None, outcome="success"):
-    session.add(db.AuditEvent(
-        actor_type="user" if actor is not None else "system", actor_id=actor,
-        action=action, resource_type=resource_type, resource_id=resource_id, patient_id=patient,
-        report_id=report, outcome=outcome, details={"development_only": True, **(details or {})},
-    ))

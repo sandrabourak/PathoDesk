@@ -1,5 +1,11 @@
 # Phase 7 database acceptance
 
+## Phase 10.2 laboratory administration
+
+The disposable PostgreSQL backend suite passed all 144 tests. It ran the live editor browser workflow with the restricted application login and verified that creating a case made its new synthetic physician and institution searchable. Restricted-role integration tests covered migration from the previous head, stable case identity, historical referral text, concurrent directory creation, explicit distinct entries, duplicate submission, rollback, profile conflicts, role permissions, audit events and denial of direct protected writes. Alembic reported no pending model differences and the test harness found zero leftover disposable schemas.
+
+The standalone Playwright run passed 131 tests, with the live PostgreSQL workflow separately executed in the backend run. TypeScript checking, Vite production packaging and Git whitespace checks passed. The ordinary local database and Keycloak realm were outside this verification run.
+
 Step 14 verifies the local synthetic deployment. The project owner accepted the verification and closed Phase 7 on 2026-12-07. PostgreSQL 19.0 ran on Windows over IPv4 loopback. The ordinary editor used `pathodesk_app` in database and schema `pathodesk` with laboratory timezone `Europe/Berlin`. Destructive tests used UUID-named disposable schemas in `pathodesk_test` and the separate restricted `pathodesk_test_app` login. Browser checks used the installed Microsoft Edge through Playwright.
 
 ## Requirement verification matrix

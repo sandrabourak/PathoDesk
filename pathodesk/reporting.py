@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from .models import PathologyReport, SpecimenFindings
+from .report_lifecycle import document_label
 
 
 def _append_section(lines: list[str], title: str, content: str | None) -> None:
@@ -69,7 +70,7 @@ def render_report(report: PathologyReport) -> str:
     lines.extend(("", f"Reporting pathologist: {report.reporting_pathologist}"))
     if report.pathologist_title is not None:
         lines.append(f"Professional title: {report.pathologist_title}")
-    lines.append("Status: Draft (unsigned)")
+    lines.append(f"Status: {document_label()}")
     if report.finalized_at is not None:
         lines.extend((
             f"Recorded signature (unverified): {report.signature}",

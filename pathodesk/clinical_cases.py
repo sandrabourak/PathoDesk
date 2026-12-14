@@ -7,13 +7,14 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from . import db_models as db
-from .clinical_commands import CaseMetadata
+from .audit import changes_between
 from .clinical_patients import check_validation
 from .clinical_repository import (
-    ClinicalError, audit, case_specimens, fields, identifiers, patient_projection, record, report_for_case,
+    ClinicalError, assignment_details, audit, case_specimens, fields, identifiers, patient_projection, record, report_for_case,
 )
 from .db_numbering import insert_numbered_case, insert_numbered_specimen
 from .drafts import DraftCase, DraftSpecimen
+from .referrals import case_referrals
 from .workflow_validation import validate_case_registration, validate_specimen_registration
 
 
@@ -26,7 +27,8 @@ def case_details(session, case):
     return {
         **fields(case),
         "report_id": report.id,
-        "assigned_pathologist_id": report.assigned_pathologist_id,
+        "report_status": report.status,
+        **assignment_details(session, report),
         "specimens": [fields(row) for row in case_specimens(session, case.id)],
     }
 
@@ -47,8 +49,6 @@ def specimen_chronology_exceptions(session, specimen_id, limit, offset):
 def register_case(session, patient_id, command, actor, timezone):
     with session.begin():
         patient = record(session, db.Patient, patient_id)
-        if command.organization_id is not None:
-            record(session, db.Organization, command.organization_id)
         now = session.scalar(select(func.clock_timestamp()))
         case_id = uuid4()
         projected = DraftCase(id=case_id, accession_number=command.external_accession or "", date_received=command.date_received)
@@ -57,7 +57,7 @@ def register_case(session, patient_id, command, actor, timezone):
             today=now.astimezone(timezone).date(), exceptions=patient.demographic_exceptions,
             accession_source="allocate" if command.external_accession is None else "external",
         ))
-        values = command.model_dump(include=set(CaseMetadata.model_fields))
+        values = case_values(session, command, actor)
         values.update(id=case_id, patient_id=patient_id, created_by=actor, modified_by=actor)
         if command.external_accession is None:
             try:
@@ -72,12 +72,13 @@ def register_case(session, patient_id, command, actor, timezone):
             if created is None:
                 raise ClinicalError(409, "accession_already_registered")
         principal = session.info.get("principal")
-        assigned = actor if principal and "Pathologist" in principal.roles and "draft.edit" in principal.permissions else None
+        assigned = actor if principal and principal.has_role("Pathologist") and "draft.edit" in principal.permissions else None
         report = db.Report(id=uuid4(), case_id=case_id, status="draft", created_by=actor, modified_by=actor,
                            assigned_pathologist_id=assigned)
         session.add(report)
         session.flush()
         audit(session, actor, "case.register", "case", case_id, patient=patient_id, report=report.id)
+        audit(session, actor, "report.create", "report", report.id, patient=patient_id, report=report.id)
         if command.clinical_information:
             from .clinical_drafts import initialize_draft
 
@@ -86,22 +87,29 @@ def register_case(session, patient_id, command, actor, timezone):
     return result
 
 
+def case_values(session, command, actor, current=None):
+    values = command.model_dump(include={"date_received", "requesting_service"})
+    return {**values, **case_referrals(session, command, actor, current)}
+
+
 def apply_case_correction(session, case, report, command, actor, timezone):
     """Apply a correction to the case row locked by the calling service."""
     if case.modified_at != command.expected_modified_at:
         raise ClinicalError(409, "stale_case_metadata", modified_at=case.modified_at)
-    if command.organization_id is not None:
-        record(session, db.Organization, command.organization_id)
     if command.date_received > local_date(session, timezone):
         raise ClinicalError(422, "future_receipt")
     if any(row.collection_date and row.collection_date > command.date_received
            for row in case_specimens(session, case.id)):
         raise ClinicalError(422, "receipt_before_collection")
-    for name, value in command.model_dump(include=set(CaseMetadata.model_fields)).items():
+    values = case_values(session, command, actor, case)
+    changes = changes_between({name: getattr(case, name) for name in values}, values)
+    for name, value in values.items():
         setattr(case, name, value)
     case.modified_at = func.greatest(func.clock_timestamp(), case.modified_at + timedelta(microseconds=1))
     case.modified_by = actor
-    audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id)
+    if changes:
+        audit(session, actor, "case.correct", "case", case.id, patient=case.patient_id, report=report.id,
+              details={"fields": [change["field"] for change in changes], "changes": changes})
     session.flush()
     session.refresh(case)
 

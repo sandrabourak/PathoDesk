@@ -32,6 +32,14 @@ Reuse established components and patterns. Modify only the layers that genuinely
 
 ## Persistent data integrity
 
+The designated Development Superadmin can exercise permission- and role-based workflows through the centralized development override. It requires explicit enablement, an active mapped synthetic account and loopback deployment. Keep it disabled by default, reject it in production, and retain the actual actor UUID, resource ownership, leases, fresh authentication, clinical validation and immutable history. Future features must use the shared authorization checks and permission catalogue.
+
+## Windows development tooling
+
+- Use `scripts/Update-PathoDesk.ps1` for standard local updates. Keep the everyday launcher read-only with respect to schema changes.
+- Keep future migrations compatible with verified backups, fast-forward updates and the existing restricted-role grant provisioning mechanism. Document any unavoidable owner-only provisioning action.
+- Integrate new local settings and credentials with the shared configuration helper. Automate recurring steps where they can be handled safely, and keep local development tooling separate from production deployment.
+
 - Assess the impact on existing records, identifiers, relationships, and constraints before changing persistent data.
 - Use the established migration mechanism for schema changes. Preserve existing records and identifiers through migrations and ordinary operations.
 - Protect clinical and patient information from silent removal, overwrite, or corruption. Verify that new or changed data survives save, retrieval, editing, and application restart.

@@ -4,6 +4,9 @@ import { Logo } from "./Logo";
 import { ErrorText, Field } from "./ui";
 import { AccountAction, AccountForm, type Account } from "./AccountAdministration";
 import { DemoMaintenance } from "./DemoMaintenance";
+import { useAccess } from "./access";
+import { LaboratoryAdministration, type LaboratorySection } from "./LaboratoryAdministration";
+import { ReportHistory } from "./ReportHistory";
 type DevelopmentCounts = { patients: number; cases: number; specimens: number; reports: number; maintenance: boolean };
 
 export function DevelopmentOverview({ allowed }: { allowed: boolean }) {
@@ -39,6 +42,17 @@ export function DevelopmentOverview({ allowed }: { allowed: boolean }) {
 export function Administration({ allowed, development, manage, administratorRoles, currentUser }: {
   allowed: boolean; development: boolean; manage: boolean; administratorRoles: boolean; currentUser: string;
 }) {
+  const { can, managed } = useAccess();
+  const canReadAudit = managed && can("audit.administrative");
+  const requestedSection = new URLSearchParams(location.search).get("section");
+  const section = requestedSection === "profile" || requestedSection === "directory" || requestedSection === "preferences"
+    ? requestedSection : allowed ? "accounts" : "profile";
+  const links: { key: LaboratorySection | "accounts"; label: string; visible: boolean }[] = [
+    { key: "accounts", label: "User accounts", visible: allowed },
+    { key: "profile", label: "Laboratory profile", visible: can("laboratory.read") },
+    { key: "directory", label: "Referral directory", visible: can("referral.manage") },
+    { key: "preferences", label: "Laboratory preferences", visible: can("laboratory.read") },
+  ];
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -47,9 +61,10 @@ export function Administration({ allowed, development, manage, administratorRole
   const [dialog, setDialog] = useState<{ kind: "invite" } |
     { kind: "edit" | "status" | "recovery"; account: Account }>();
   const [refresh, setRefresh] = useState(0);
+  const [auditOpen, setAuditOpen] = useState(false);
   function finish() { setDialog(undefined); setRefresh(value => value + 1); }
   useEffect(() => {
-    if (!allowed) return;
+    if (!allowed || section !== "accounts") return;
     const controller = new AbortController();
     const params = new URLSearchParams(query);
     params.set("offset", String(offset));
@@ -61,14 +76,24 @@ export function Administration({ allowed, development, manage, administratorRole
       cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); },
     ).finally(() => { if (!controller.signal.aborted) setPending(false); });
     return () => controller.abort();
-  }, [allowed, query, offset, refresh]);
+  }, [allowed, query, offset, refresh, section]);
   return <main className="workspace">
     <header className="workspace-heading"><div><Logo /><h1>Administration</h1></div>
       <div className="workspace-actions">{allowed && development &&
         <a className="button secondary" href="/administration/development">Synthetic development</a>}
+        {canReadAudit && <button className="button secondary" onClick={() => setAuditOpen(true)}>Audit log</button>}
         <a className="button secondary" href="/reports">Back to workspace</a></div>
     </header>
-    {!allowed ? <p>You do not have permission to access Administration.</p> :
+    {links.some(link => link.visible) && <nav aria-label="Administration sections" className="workspace-actions">
+      {links.filter(link => link.visible).map(link => <a key={link.key}
+        className={link.key === section ? "button primary" : "button secondary"}
+        aria-current={link.key === section ? "page" : undefined}
+        href={link.key === "accounts" ? "/administration" : "/administration?section=" + link.key}>{link.label}</a>)}
+    </nav>}
+    {!links.some(link => link.visible) ? <p>{canReadAudit ? "Open the audit log to view administrative activity." :
+      "You do not have permission to access Administration."}</p> :
+      section !== "accounts" ? <LaboratoryAdministration key={section} section={section} /> : !allowed ?
+        <p>You do not have permission to access Administration.</p> :
       <section className="panel patient-panel" aria-labelledby="accounts-heading">
         <h2 id="accounts-heading">User accounts</h2>
         {manage && <div className="workspace-actions">
@@ -132,5 +157,6 @@ export function Administration({ allowed, development, manage, administratorRole
         done={finish} close={() => setDialog(undefined)} /> :
       <AccountAction account={dialog.account} recovery={dialog.kind === "recovery"}
         done={finish} close={() => setDialog(undefined)} />)}
+    {auditOpen && canReadAudit && <ReportHistory close={() => setAuditOpen(false)} />}
   </main>;
 }

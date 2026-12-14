@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 test.skip(!process.env.PATHODESK_PLAYWRIGHT_DISPOSABLE_API, "Requires a migrated disposable PostgreSQL browser fixture");
 
-test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page, browser, context }) => {
+test("register, save, reopen, preview, and discard using the restricted PostgreSQL login", async ({ page, browser }) => {
   test.setTimeout(60_000);
   const suffix = Date.now();
   await page.goto("/?storage=persistent");
@@ -43,11 +43,18 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   const form = page.getByRole("dialog", { name: "New report" });
   await form.getByLabel("Date received").fill("2025-04-04");
   await form.getByLabel("Requesting service").fill("Synthetic service");
+  await form.getByLabel("Referring organization").fill("Synthetic Referral Clinic");
+  await form.getByLabel("Requesting physician").fill("Dr. Synthetic Referrer");
   await form.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
   await expect(editorMetadataValue(page, "Patient identifier")).toHaveText(laboratoryNumber);
   const accession = await editorMetadataValue(page, "Accession number").innerText();
   expect(accession).toBeTruthy();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Dr. Synthetic Referrer");
+  const physicians = await (await page.request.get("/api/persistent/referrals/physicians?q=synthetic%20referrer")).json();
+  expect(physicians).toEqual([expect.objectContaining({
+    name: "Dr. Synthetic Referrer", organization_name: "Synthetic Referral Clinic",
+  })]);
   await page.getByRole("button", { name: "Add specimen", exact: true }).click();
   await page.getByRole("button", { name: "Add provisional specimen" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastric antrum biopsy");
@@ -69,15 +76,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic report details.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
-  const transferTab = context.waitForEvent("page");
-  await page.getByRole("button", { name: "Save and continue in another tab" }).click();
-  const editorTab = await transferTab;
-  await expect(editorTab.getByLabel("Comments", { exact: true })).toBeEditable();
-  await expect(editorTab.getByLabel("Comments", { exact: true })).toHaveValue("Synthetic report details.");
-  await expect(page.getByLabel("Comments", { exact: true })).not.toBeEditable();
-  await editorTab.close();
-  await page.getByRole("button", { name: "Retry editing" }).click();
-  await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
+  await expect(page.getByRole("button", { name: "Save and continue in another tab" })).toHaveCount(0);
   const autosaveComments = page.getByLabel("Comments", { exact: true });
   let releaseResponse = () => {};
   const waitForEdit = new Promise<void>(resolve => { releaseResponse = resolve; });
@@ -138,12 +137,56 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   } finally {
     await secondSession.close();
   }
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  const referralCorrection = page.getByRole("dialog", { name: "Correct case details" });
+  await expect(referralCorrection.getByRole("button", { name: /Change .* association/ })).toHaveCount(0);
+  await referralCorrection.getByLabel("Requesting physician").fill("Prof. Synthetic Referrer");
+  await referralCorrection.getByLabel("Referring organization").fill("Synthetic Clinic on the case");
+  await referralCorrection.getByRole("button", { name: "Save correction" }).click();
+  await expect(referralCorrection).toBeHidden();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Prof. Synthetic Referrer");
+  expect(await (await page.request.get("/api/persistent/referrals/physicians?q=prof.%20synthetic")).json()).toEqual([]);
+  await page.reload();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Prof. Synthetic Referrer");
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  await expect(referralCorrection.getByLabel("Referring organization")).toHaveValue("Synthetic Clinic on the case");
+  await referralCorrection.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Mark ready for review" }).click();
+  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
+  await page.setViewportSize({ width: 390, height: 900 });
+  const statusGroup = page.locator(".editor-status-actions");
+  await expect(statusGroup.getByText("Ready for review", { exact: true })).toBeVisible();
+  await expect(statusGroup.getByRole("button", { name: "Return to Draft" })).toBeVisible();
+  expect(await statusGroup.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview.getByText(laboratoryNumber, { exact: true })).toBeVisible();
   await expect(preview.getByText("Synthetic fragment 🧪.")).toBeVisible();
   await expect(preview.getByText("Synthetic service")).toBeVisible();
+  await expect(preview.getByText("Prof. Synthetic Referrer", { exact: true })).toBeVisible();
+  await expect(preview.getByText("NON-FINAL", { exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "Back to report" }).click();
+  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  await referralCorrection.getByLabel("Referring organization").fill("Synthetic Referral Clinic");
+  await referralCorrection.getByRole("button", { name: "Synthetic Referral Clinic", exact: true }).click();
+  await referralCorrection.getByLabel("Requesting physician").fill("Dr. New Synthetic Physician");
+  await referralCorrection.getByRole("button", { name: "Create new physician: Dr. New Synthetic Physician" }).click();
+  await expect(referralCorrection.getByText("A new directory entry will be created on save.")).toBeVisible();
+  await referralCorrection.getByRole("button", { name: "Save correction" }).click();
+  await expect(referralCorrection).toBeHidden();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Dr. New Synthetic Physician");
+  await expect(page.locator(".draft-label")).toHaveText("Draft");
+  await page.getByRole("button", { name: "Correct case details" }).click();
+  await referralCorrection.getByLabel("Requesting physician").fill("Dr. Synthetic Referrer");
+  await referralCorrection.getByRole("button", { name: /^(Dr\. Synthetic Referrer) · Synthetic Referral Clinic$/ }).click();
+  await expect(referralCorrection.getByText("The selected directory entry will be used on save.", { exact: true })).toBeVisible();
+  await referralCorrection.getByRole("button", { name: "Save correction" }).click();
+  await expect(referralCorrection).toBeHidden();
+  await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Dr. Synthetic Referrer");
   const openReport = page.getByRole("button", { name: `Open report ${accession}` });
   const comments = page.getByLabel("Comments", { exact: true });
   async function correctPatientName(lastName: string) {

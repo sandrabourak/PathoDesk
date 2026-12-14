@@ -19,7 +19,7 @@ export function DecisionDialog({ decision, choose }: { decision: Decision; choos
 }
 
 type IconName = "plus" | "minus" | "close" | "file" | "user" | "specimen" | "template" | "eye" |
-  "chevron" | "check" | "info" | "arrow" | "more" | "calendar";
+  "chevron" | "check" | "info" | "arrow" | "more" | "calendar" | "history";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -37,6 +37,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
     more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,
     calendar: <><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16"/></>,
+    history: <><path d="M3 11a9 9 0 1 1 2.7 7.4M3 5v6h6m3-4v5l3 2"/></>,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;

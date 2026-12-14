@@ -1,5 +1,7 @@
 # Phase 9.3 account administration and demo maintenance
 
+See [laboratory administration](laboratory-administration.md) for the operating profile, clinical referral directory and effective laboratory preferences.
+
 The account directory uses the existing laboratory ownership and permission model. The profile menu shows the signed-in user and role memberships, links to the Keycloak account console, and retains confirmed sign-out. Administrators can open their workspace without clinical access. Administration opens in a separate tab to preserve an in-progress clinical working copy.
 
 Reporting users can save screen reading size from Personal settings. PostgreSQL keeps each user's preference and the last 20 persistent reports they opened. History returns references and timestamps only after checking current report permission and laboratory ownership. Clinical details remain subject to the existing resource endpoints. Users can clear their own history. Temporary history remains in the active workspace. Print and export formatting are independent of screen reading size.

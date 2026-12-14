@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from alembic import command
 from alembic.config import Config
+from fastapi import Request
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, func, insert, inspect, select, text, update
 from sqlalchemy.dialects import postgresql
@@ -44,7 +45,7 @@ from pathodesk.templates import Template
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 30)
+        self.assertEqual(len(Base.registry.mappers), 31)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -149,6 +150,142 @@ class PostgreSQLSchemaTests(TestCase):
             ("suspended", False, True, "recovery", str(identities["suspended"])),
         ])
 
+    def test_referral_migration_preserves_legacy_case(self):
+        command.downgrade(self.migration, "0009_account_credential_state")
+        connection = self.connection
+        tables = Base.metadata.tables
+        actor, patient, organization, case = (uuid4() for _ in range(4))
+        connection.execute(insert(tables["users"]).values(
+            id=actor, username="legacy", first_name="Synthetic", last_name="Actor", is_active=True,
+        ))
+        connection.execute(insert(tables["patients"]).values(
+            id=patient, first_name="Synthetic", last_name="Legacy", birth_date=date(2000, 1, 1),
+            administrative_gender="unknown", revision=1, created_by=actor, modified_by=actor,
+        ))
+        connection.execute(text("INSERT INTO organizations (id, name, is_active) VALUES (:id, 'Synthetic referral', true)"),
+                           {"id": organization})
+        connection.execute(text("""
+            INSERT INTO cases (id, patient_id, organization_id, accession_number, requesting_physician,
+                               date_received, created_by, modified_by)
+            VALUES (:case, :patient, :organization, 'LEGACY', 'Dr. Synthetic', '2025-01-02', :actor, :actor)
+        """), {"case": case, "patient": patient, "organization": organization, "actor": actor})
+        existing_lab = connection.execute(text("SELECT id, name FROM laboratories")).one()
+        command.upgrade(self.migration, "head")
+        self.assertEqual(connection.execute(text("SELECT id, name FROM laboratories")).one(), existing_lab)
+        self.assertEqual(connection.execute(text("""
+            SELECT id, patient_id, organization_id, requesting_physician, requesting_physician_id, referring_organization_name
+            FROM cases
+        """)).one(), (case, patient, organization, "Dr. Synthetic", None, "Synthetic referral"))
+        self.assertTrue(connection.scalar(text("SELECT referral_eligible FROM organizations")))
+
+    def test_laboratory_and_referrals_under_restricted_login(self):
+        from pathodesk.authentication import Principal, authenticated
+        from pathodesk.permissions import PERMISSIONS, ROLE_DEFAULTS
+        from time import time
+
+        with self.persistent_environment() as (owner, actor), TestClient(app) as client:
+            with owner() as connection:
+                tables = Base.metadata.tables
+                connection.execute(update(tables["users"]).where(tables["users"].c.id == actor).values(synthetic_access=True))
+                role = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.name == "Development Superadmin"))
+                connection.execute(insert(tables["user_roles"]).values(user_id=actor, role_id=role))
+
+            def principal(request: Request):
+                request.state.csrf = "fixture"
+                request.state.auth_time = time()
+                return Principal(actor, "Synthetic fixture", ("Development Superadmin",), PERMISSIONS)
+
+            profile = "/api/administration/laboratory"
+            original = client.get(profile).json()
+            payload = {"name": "  Synthetisches Labor München  ", "postal_code": "01234",
+                       "website": "https://example.invalid", "expected_modified_at": original["modified_at"]}
+            self.assertEqual(client.put(profile, json=payload).status_code, 403)
+            with patch.dict(app.dependency_overrides, {authenticated: principal}):
+                self.assertEqual(client.put(profile, json={**payload, "website": "file:///test"}).status_code, 422)
+                response = client.put(profile, json=payload)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["id"], original["id"])
+                self.assertEqual(response.json()["postal_code"], "01234")
+                self.assertEqual(client.put(profile, json=payload).status_code, 409)
+
+            patient = client.post("/api/persistent/patients", json={
+                "first_name": "Synthetic", "last_name": "Referral", "birth_date": "1980-01-01",
+            }).json()
+            registration = f"/api/persistent/patients/{patient['id']}/cases"
+            org, doc = str(uuid4()), str(uuid4())
+            created = client.post(registration, json={"date_received": "2025-01-02", "external_accession": "REF-1",
+                "new_referring_organization": {"id": org, "name": "Klinik  München"},
+                "new_requesting_physician": {"id": doc, "name": "Dr. Léa Test"}})
+            self.assertEqual(created.status_code, 201, created.text)
+            self.assertEqual(created.json()["requesting_physician_id"], doc)
+            self.assertEqual(created.json()["organization_id"], org)
+            matched = client.get("/api/persistent/organizations", params={"directory": True, "q": "klinik münchen"})
+            self.assertEqual([item["id"] for item in matched.json()], [org])
+            self.assertEqual(client.get("/api/persistent/referrals/physicians", params={"q": "léa"}).json()[0]["id"], doc)
+            retry = client.post(registration, json={"date_received": "2025-01-02", "external_accession": "REF-1",
+                "new_referring_organization": {"id": org, "name": "Klinik  München"},
+                "new_requesting_physician": {"id": doc, "name": "Dr. Léa Test"}})
+            self.assertEqual(retry.json()["detail"]["code"], "accession_already_registered")
+
+            failed = client.post(registration, json={"date_received": "2025-01-02", "external_accession": "REF-1",
+                "new_referring_organization": {"id": str(uuid4()), "name": "Rolled back clinic"}})
+            self.assertEqual(failed.status_code, 409, failed.text)
+            self.assertEqual(client.get("/api/persistent/organizations", params={"directory": True, "q": "Rolled back"}).json(), [])
+            correction_failed = client.put(f"/api/persistent/cases/{created.json()['id']}", json={
+                "date_received": "2025-01-02", "expected_modified_at": created.json()["modified_at"],
+                "new_referring_organization": {"id": str(uuid4()), "name": "Rolled back correction"},
+                "requesting_physician_id": str(uuid4()),
+            })
+            self.assertEqual(correction_failed.status_code, 422, correction_failed.text)
+            self.assertEqual(client.get("/api/persistent/organizations", params={"directory": True, "q": "Rolled back"}).json(), [])
+            reused = client.post(registration, json={"date_received": "2025-01-02",
+                                                   "organization_id": org, "requesting_physician_id": doc})
+            self.assertEqual(reused.status_code, 201, reused.text)
+            entries = client.get("/api/administration/referrals/physicians").json()
+            self.assertEqual(len(entries), 1)
+            item = entries[0]
+            edited = client.put(f"/api/administration/referrals/physicians/{doc}", json={
+                "name": "Corrected directory name", "organization_id": org, "is_active": False,
+                "expected_modified_at": item["modified_at"],
+            })
+            self.assertEqual(edited.status_code, 200, edited.text)
+            self.assertEqual(client.get("/api/persistent/referrals/physicians").json(), [])
+            self.assertEqual(client.get(f"/api/persistent/cases/{created.json()['id']}").json()["requesting_physician"],
+                             "Dr. Léa Test")
+            with owner() as connection:
+                actions = set(connection.scalars(select(tables["audit_events"].c.action)))
+                self.assertTrue({"laboratory.profile_update", "referral.create", "referral.correct",
+                                 "referral.deactivate"} <= actions)
+                connection.execute(text("SET LOCAL ROLE pathodesk_test_app"))
+                self.check_rejected_sql(connection, [
+                    ("42501", "DELETE FROM referring_physicians"),
+                    ("42501", "UPDATE organizations SET id = id"),
+                    ("42501", "UPDATE laboratories SET id = id"),
+                ])
+            barrier = Barrier(2, timeout=15)
+
+            def register_concurrently(name):
+                barrier.wait()
+                return client.post(registration, json={"date_received": "2025-01-02",
+                    "new_referring_organization": {"id": str(uuid4()), "name": name}})
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                concurrent = list(pool.map(register_concurrently, ("Parallel Clinic", "parallel  clinic")))
+            self.assertCountEqual([result.status_code for result in concurrent], [201, 409])
+            distinct = client.post(registration, json={"date_received": "2025-01-02",
+                "new_referring_organization": {"id": str(uuid4()), "name": "Parallel Clinic", "distinct": True},
+                "new_requesting_physician": {"id": str(uuid4()), "name": "Dr. Léa Test"}})
+            self.assertEqual(distinct.status_code, 201, distinct.text)
+            self.assertEqual(len(client.get("/api/persistent/organizations", params={"directory": True, "q": "parallel clinic"}).json()), 2)
+            for role, grants in ROLE_DEFAULTS.items():
+                def role_principal():
+                    return Principal(actor, "Synthetic role", (role,), frozenset(grants))
+
+                with self.subTest(role=role), patch.dict(app.dependency_overrides, {authenticated: role_principal}):
+                    self.assertEqual(client.get(profile).status_code, 200 if "laboratory.read" in grants else 403)
+                    self.assertEqual(client.get("/api/persistent/referrals/physicians").status_code,
+                                     200 if "referral.read" in grants else 403)
+
     def test_migration_round_trip_and_schema_consistency(self):
         connection = self.connection
         version_table = f'"{self.schema}".alembic_version'
@@ -174,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0009_account_credential_state")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0014_report_revisions")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -186,7 +323,7 @@ class PostgreSQLSchemaTests(TestCase):
         triggers = trigger_definitions()
         self.assertGreater(len(triggers), 40)
         expected_functions = functions()
-        self.assertEqual(len(expected_functions), 6)
+        self.assertEqual(len(expected_functions), 7)
         self.assertTrue(all(
             config == [f'search_path="{self.schema}", pg_catalog, pg_temp']
             for _, config in expected_functions
@@ -540,7 +677,7 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(connection.execute(select(patients)).all(), before)
 
     @contextmanager
-    def persistent_environment(self):
+    def persistent_environment(self, roles=("Development Superadmin",)):
         password = os.environ.get("PATHODESK_TEST_RUNTIME_PASSWORD")
         if not password:
             self.skipTest("Disposable runtime login password not supplied")
@@ -564,7 +701,7 @@ class PostgreSQLSchemaTests(TestCase):
                     {"system": "urn:race", "name": "Synthetic Concurrent System"},
                     {"system": "urn:synthetic:browser", "name": "Synthetic Browser Hospital"},
                 ]),
-            }), authenticated_fixture(actor), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
+            }), authenticated_fixture(actor, roles=roles), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
     def test_workspace_preferences_and_account_directory_are_user_scoped(self):
@@ -956,7 +1093,7 @@ class PostgreSQLSchemaTests(TestCase):
         npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
         self.assertIsNotNone(npm, "Node.js and frontend dependencies are required")
         root = Path(__file__).resolve().parents[1]
-        with self.persistent_environment() as (owner, _), socket.socket() as listener:
+        with self.persistent_environment(roles=("Development Superadmin", "Pathologist")) as (owner, _), socket.socket() as listener:
             from pathodesk.api import library
 
             with owner() as connection:
@@ -1164,6 +1301,7 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(client.get("/api/auth/session", headers=headers).status_code, 401)
 
     def test_live_clinical_access_and_handover(self):
+        from pathodesk.permissions import OPERATING_LAB
         from secrets import token_urlsafe
         from time import time
         from pathodesk.api_persistent import clinical_session
@@ -1198,6 +1336,10 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(tables["patients"]).values(
                     id=other_patient, laboratory_id=distant, first_name="Excluded", last_name="Synthetic",
                     birth_date=date(2000, 1, 1), revision=1))
+                other_case, other_report = uuid4(), uuid4()
+                connection.execute(insert(tables["cases"]).values(
+                    id=other_case, patient_id=other_patient, accession_number="EXCLUDED-SYNTHETIC"))
+                connection.execute(insert(tables["reports"]).values(id=other_report, case_id=other_case, status="draft"))
             for name, actor in identities.items():
                 key = token_urlsafe(32)
                 auth.store.put("session", key, {"user_id": str(actor), "subject": name,
@@ -1219,6 +1361,7 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(call("multiple", "GET", "/patients", 200), [])
                 self.assertEqual(call("accession", "GET", "/patients?given=Excluded", 200), [])
                 call("accession", "GET", f"/patients/{other_patient}", 404)
+                call("first", "POST", f"/reports/{other_report}/lease", 404)
                 patient = call("accession", "POST", "/patients", 201, json={
                     "first_name": "Prepared", "last_name": "Synthetic", "birth_date": "1980-01-01",
                 })
@@ -1228,33 +1371,57 @@ class PostgreSQLSchemaTests(TestCase):
                 })
                 self.assertIsNone(case["assigned_pathologist_id"])
                 case_path, report = f"/cases/{case['id']}", f"/reports/{case['report_id']}"
+                clinical_history = f"/api/audit/clinical?report_id={case['report_id']}&limit=100"
+                admin_history = "/api/audit/administrative"
+                call("first", "GET", f"/patients/{patient['id']}?intent=open", 200)
+                call("first", "GET", case_path + "?intent=open", 200)
+                call("first", "GET", report + "?intent=open", 200)
                 specimen = call("accession", "POST", case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
                 call("accession", "GET", report + "/draft", 403)
                 call("accession", "PUT", report + "/draft", 403, json={"draft": {"diagnosis": "Forged"}})
-                call("first", "POST", report + "/lease", 403)
+                unassigned_lease = call("first", "POST", report + "/lease", 201)
+                self.assertIsNone(call("first", "GET", report, 200)["assigned_pathologist_id"])
+                call("first", "DELETE", report + "/lease", 204, json={"lease_id": unassigned_lease["lease_id"]})
                 self.assertTrue(call("first", "GET", report, 200)["can_claim"])
-                self.assertFalse(call("first", "GET", report, 200)["can_edit"])
+                self.assertTrue(call("first", "GET", report, 200)["can_edit"])
+                collaborator = call("second", "POST", report + "/lease", 201)
                 call("accession", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
                 })
+                call("first", "POST", report + "/lease", 409)
+                call("second", "DELETE", report + "/lease", 204, json={"lease_id": collaborator["lease_id"]})
                 self.assertTrue(call("first", "GET", report, 200)["can_edit"])
-                self.assertFalse(call("second", "GET", report, 200)["can_edit"])
+                self.assertTrue(call("second", "GET", report, 200)["can_edit"])
                 draft = call("first", "GET", report + "/draft", 200)
                 self.assertEqual(draft["draft"]["sections"]["clinical_information"], "Synthetic referral text.")
                 self.assertEqual(draft["draft"]["reporting_pathologist"], "")
                 lease = call("first", "POST", report + "/lease", 201)
-                call("second", "POST", report + "/lease", 403)
+                call("second", "POST", report + "/lease", 409)
                 draft["draft"]["reporting_pathologist"] = "Spoofed pathologist"
                 draft["draft"]["sections"]["diagnosis"] = "Synthetic findings"
                 save = {"lease_id": lease["lease_id"], "revision": draft["revision"], "draft": draft["draft"],
                         "save_id": str(uuid4())}
                 written = call("first", "PUT", report + "/draft", 200, json=save)
                 self.assertEqual(call("first", "GET", report + "/draft", 200)["last_save_id"], save["save_id"])
+                self.assertEqual(written["report_status"], "draft")
+                status_path = report + "/status"
+                change = {"lease_id": lease["lease_id"], "revision": written["revision"]}
+                call("admin", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
+                call("second", "PUT", status_path, 409, json={**change, "status": "ready_for_review"})
+                call("first", "PUT", status_path, 409, json={**change, "status": "finalized"})
+                self.assertEqual(call("first", "PUT", status_path, 200,
+                                      json={**change, "status": "ready_for_review"})["report_status"], "ready_for_review")
+                self.assertEqual(call("first", "PUT", status_path, 200,
+                                      json={**change, "status": "draft"})["report_status"], "draft")
+                call("first", "PUT", status_path, 200, json={**change, "status": "ready_for_review"})
+                written = call("first", "PUT", report + "/draft", 200, json={**change, "draft": written["draft"]})
+                self.assertEqual(written["report_status"], "ready_for_review")
                 recent_path = "/api/workspace/recent"
                 self.assertEqual(client.put(recent_path + "/" + case["report_id"], headers=actor_headers["first"]).status_code, 204)
                 [summary] = client.get(recent_path, headers=actor_headers["first"]).json()
                 self.assertEqual(summary["patient"], "Prepared Synthetic")
                 self.assertEqual(summary["specimens"], ["Synthetic biopsy"])
+                self.assertEqual(summary["status"], "ready_for_review")
                 self.assertNotIn("draft", summary)
                 self.assertEqual(client.get(recent_path, headers=actor_headers["second"]).json(), [])
                 self.assertEqual(written["draft"]["reporting_pathologist"], "Synthetic first")
@@ -1269,17 +1436,363 @@ class PostgreSQLSchemaTests(TestCase):
                 })
                 self.assertEqual(preview["report"]["diagnosis"], "Synthetic findings")
                 self.assertEqual(preview["report"]["reporting_pathologist"], "Synthetic first")
+                self.assertEqual(call("first", "GET", report, 200)["status"], "ready_for_review")
+                saved["sections"]["comments"] = "New synthetic clinical comments"
+                changed = call("first", "PUT", report + "/draft", 200, json={
+                    "lease_id": lease["lease_id"], "revision": written["revision"], "draft": saved,
+                })
+                self.assertEqual(changed["report_status"], "draft")
+                call("first", "POST", report + "/export", 204)
+                call("first", "DELETE", report + "/lease", 204, json={"lease_id": lease["lease_id"]})
+                other_lease = call("second", "POST", report + "/lease", 201)
+                other_draft = call("second", "GET", report + "/draft", 200)
+                other_draft["draft"]["case"]["specimens"][0]["sections"]["gross_description"] = "Synthetic tissue"
+                call("second", "PUT", report + "/draft", 200, json={
+                    "lease_id": other_lease["lease_id"], "revision": other_draft["revision"], "draft": other_draft["draft"],
+                })
+                self.assertEqual(call("second", "GET", report, 200)["assigned_pathologist_id"], str(identities["first"]))
+                call("second", "DELETE", report + "/lease", 204, json={"lease_id": other_lease["lease_id"]})
+                history = client.get(clinical_history, headers=actor_headers["first"]).json()
+                self.assertTrue({"case.access", "report.access", "report.preview", "report.export"} <= {row["action"] for row in history})
+                saves = [row for row in history if row["action"] == "draft.save"]
+                self.assertEqual(len(saves), 3)
+                self.assertEqual(saves[0]["actor_id"], str(identities["second"]))
+                self.assertIn({"field": "gross_description", "specimen_id": specimen["id"],
+                               "specimen_identifier": specimen["identifier"], "previous": "", "new": "Synthetic tissue"},
+                              saves[0]["details"]["changes"])
+                reset = next(row for row in history if row["action"] == "report.status_change"
+                             and row["details"]["reason"] == "clinical_content_changed")
+                self.assertEqual(reset["correlation_id"], saves[1]["correlation_id"])
+                self.assertEqual(client.get(clinical_history, headers=actor_headers["admin"]).status_code, 403)
+                self.assertEqual(client.get(clinical_history, headers=actor_headers["external"]).status_code, 403)
+                self.assertEqual(client.get(admin_history, headers=actor_headers["first"]).status_code, 403)
+                denied = client.get(admin_history + "?action=auth.access_denied", headers=actor_headers["admin"])
+                self.assertEqual(denied.status_code, 200, denied.text)
+                self.assertTrue(denied.json())
+                self.assertTrue(all(row["report_id"] is None and "fixture-token" not in str(row) for row in denied.json()))
+                audit_path = "/api/audit/clinical"
+                scope = {"report_id": case["report_id"], "pagination": "cursor", "limit": 2}
+                def audit_page(**params):
+                    response = client.get(audit_path, params={**scope, **params}, headers=actor_headers["first"])
+                    self.assertEqual(response.status_code, 200, response.text)
+                    return response.json()
+
+                page = audit_page()
+                self.assertEqual(page["timezone"], "Europe/Berlin")
+                self.assertEqual(len(page["events"]), 2)
+                self.assertTrue(page["next_cursor"])
+                baseline = audit_page(limit=100)["events"]
+                with owner() as connection:
+                    inactive = uuid4()
+                    connection.execute(insert(tables["users"]).values(
+                        id=inactive, username="history-inactive", first_name="Synthetic", last_name="Inactive",
+                        is_active=False, synthetic_access=True))
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="user", actor_id=inactive, action="report.preview", resource_type="report",
+                        resource_id=UUID(case["report_id"]), report_id=UUID(case["report_id"]),
+                        patient_id=UUID(patient["id"]), outcome="success",
+                    ))
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="system", action="report.preview", resource_type="report", resource_id=UUID(case["report_id"]),
+                        report_id=UUID(case["report_id"]), patient_id=UUID(patient["id"]), outcome="success",
+                    ))
+                self.assertEqual(audit_page()["events"][0]["actor_display_name"], "System")
+                self.assertEqual(audit_page()["events"][1]["actor_display_name"], "Synthetic Inactive")
+                self.assertEqual(audit_page()["events"][1]["actor_name_source"], "current_profile")
+                self.assertEqual(audit_page(cursor=page["next_cursor"])["events"], baseline[2:4])
+                self.assertTrue(all(row["action"] in {"report.access", "report.preview", "report.export", "case.access"}
+                                    for row in audit_page(category="access", limit=100)["events"]))
+                self.assertEqual(client.get(audit_path, params={**scope, "report_id": other_report},
+                                            headers=actor_headers["first"]).status_code, 404)
+                legacy_reply = client.get(admin_history, params={"pagination": "cursor"}, headers=actor_headers["admin"])
+                self.assertEqual(legacy_reply.status_code, 200)
+                self.assertTrue(all(row["report_id"] is None for row in legacy_reply.json()["events"]))
+                rollback_lease = call("first", "POST", report + "/lease", 201)
+                rollback_before = call("first", "GET", report + "/draft", 200)
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_save_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'draft.save' THEN RAISE EXCEPTION 'fixture audit failure' USING ERRCODE = '23514'; END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_save_audit BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_save_audit()
+                    """)
+                try:
+                    rollback_before["draft"]["sections"]["diagnosis"] = "Synthetic rejected change"
+                    call("first", "PUT", report + "/draft", 409, json={
+                        "lease_id": rollback_lease["lease_id"], "revision": rollback_before["revision"],
+                        "draft": rollback_before["draft"],
+                    })
+                    restored = call("first", "GET", report + "/draft", 200)
+                    self.assertEqual(restored["revision"], rollback_before["revision"])
+                    self.assertEqual(restored["draft"]["sections"]["diagnosis"], "Synthetic findings")
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_save_audit ON audit_events")
                 call("first", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": str(identities["first"]), "pathologist_id": str(identities["second"]),
                     "reason": "Handover",
                 })
-                call("first", "PUT", report + "/draft", 403, json=save)
+                call("first", "PUT", report + "/draft", 409, json=save)
                 call("second", "POST", report + "/lease", 201)
                 self.assertEqual(call("second", "GET", report + "/draft", 200)["draft"]["sections"]["diagnosis"], "Synthetic findings")
                 active = call("admin", "GET", report + "/administrative-lease", 200)
                 call("admin", "POST", report + "/administrative-lease/release", 204,
                      json={"lease_id": active["lease_id"], "reason": "Synthetic intervention"})
                 call("developer", "POST", report + "/lease", 201)
+
+                def verify_fresh(name):
+                    key = actor_headers[name]["cookie"].split("=", 1)[1]
+                    auth.store.change_session(key, lambda current: {**current, "auth_time": time()})
+
+                final_case = call("accession", "POST", f"/patients/{patient['id']}/cases", 201, json={
+                    "date_received": "2025-01-02", "clinical_information": "Synthetic finalization referral.",
+                })
+                final_path = f"/reports/{final_case['report_id']}"
+                final_case_path = f"/cases/{final_case['id']}"
+                call("accession", "POST", final_case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
+                call("accession", "PUT", final_case_path + "/assignment", 200, json={
+                    "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
+                })
+                final_lease = call("second", "POST", final_path + "/lease", 201)
+                pending = call("second", "GET", final_path + "/draft", 200)
+                finalize_command = {"lease_id": final_lease["lease_id"], "revision": pending["revision"], "confirmed": True}
+                call("admin", "POST", final_path + "/finalize", 403, json=finalize_command)
+                self.assertEqual(call("second", "POST", final_path + "/finalize", 403, json=finalize_command)["detail"]["code"],
+                                 "fresh_authentication_required")
+                verify_fresh("second")
+                call("second", "POST", final_path + "/finalize", 422, json=finalize_command)
+                pending["draft"]["sections"]["diagnosis"] = "Synthetic diagnosis for authorization"
+                pending["draft"]["diagnosis_review_required"] = True
+                reviewed = call("second", "PUT", final_path + "/draft", 200, json={
+                    **{key: finalize_command[key] for key in ("lease_id", "revision")}, "draft": pending["draft"],
+                })
+                call("second", "POST", final_path + "/finalize", 409, json=finalize_command)
+                finalize_command["revision"] = reviewed["revision"]
+                call("second", "POST", final_path + "/finalize", 422, json=finalize_command)
+                clean = call("second", "POST", final_path + "/draft/diagnosis-review/acknowledge", 200, json={
+                    "lease_id": finalize_command["lease_id"], "revision": finalize_command["revision"],
+                })
+                finalize_command["revision"] = clean["revision"]
+                call("second", "POST", final_path + "/finalize", 409, json={**finalize_command, "lease_id": str(uuid4())})
+                call("second", "PUT", final_path + "/status", 200, json={**{
+                    key: finalize_command[key] for key in ("lease_id", "revision")
+                }, "status": "ready_for_review"})
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_issue() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'report.issue' THEN RAISE EXCEPTION 'fixture issue audit failure' USING ERRCODE = '23514'; END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_issue BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_issue()
+                    """)
+                try:
+                    call("second", "POST", final_path + "/finalize", 409, json=finalize_command)
+                    self.assertEqual(call("second", "GET", final_path + "/versions", 200), [])
+                    self.assertEqual(call("second", "GET", final_path, 200)["status"], "ready_for_review")
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_issue ON audit_events")
+
+                def sign():
+                    return client.post(prefix + final_path + "/finalize", headers=actor_headers["second"], json=finalize_command)
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses = list(pool.map(lambda _: sign(), range(2)))
+                self.assertCountEqual([response.status_code for response in responses], [200, 409],
+                                      [response.text for response in responses])
+                signed = next(response.json() for response in responses if response.status_code == 200)
+                self.assertEqual(signed["draft"]["reporting_pathologist"], "Synthetic second")
+                self.assertEqual(signed["draft"]["sections"]["diagnosis"], "Synthetic diagnosis for authorization")
+                self.assertTrue(call("first", "GET", final_path, 200)["has_authorized_snapshot"])
+                self.assertEqual(call("first", "GET", final_path, 200)["assigned_pathologist_id"], str(identities["first"]))
+                call("first", "POST", final_path + "/lease", 409)
+                call("external", "GET", final_path + "/finalized", 403)
+                with owner() as connection:
+                    connection.execute(update(tables["patients"]).where(tables["patients"].c.id == UUID(patient["id"]))
+                                       .values(first_name="Changed synthetic demographic"))
+                    connection.execute(update(tables["laboratories"]).where(tables["laboratories"].c.id == OPERATING_LAB)
+                                       .values(name="Changed synthetic laboratory"))
+                    connection.execute(update(tables["users"]).where(tables["users"].c.id == identities["second"])
+                                       .values(first_name="Changed synthetic signer", professional_title="Changed title"))
+                    event = tables["audit_events"]
+                    signed_events = connection.execute(select(event.c.action, event.c.correlation_id).where(
+                        event.c.report_id == UUID(final_case["report_id"]),
+                        event.c.details["version_id"].astext == signed["version_id"],
+                    )).all()
+                    self.assertEqual(len({item.correlation_id for item in signed_events}), 1)
+                    self.assertCountEqual([item.action for item in signed_events],
+                                          ["report.finalize", "report.authorize", "report.issue", "report.status_change"])
+                for intent in ("preview", "export"):
+                    self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
+                revisions_path = final_path + "/revisions"
+                version_path = final_path + "/versions/" + signed["version_id"]
+                start = {"base_version_id": signed["version_id"], "kind": "addendum",
+                         "reason": "Synthetic pending urgent clarification", "impact": "urgent"}
+                call("admin", "POST", revisions_path, 403, json=start)
+                call("first", "POST", f"/reports/{other_report}/revisions", 404, json=start)
+                working = call("first", "POST", revisions_path, 201, json=start)
+                self.assertEqual(working["report_status"], "addendum_in_progress")
+                call("second", "POST", revisions_path, 409, json=start)
+                self.assertEqual(call("second", "GET", final_path + "/finalized", 200)["version_id"], signed["version_id"])
+                self.assertIn("subject to an urgent correction", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
+                revision_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
+                verify_fresh("first")
+                call("first", "POST", final_path + "/finalize", 422, json={**revision_access, "confirmed": True})
+                altered = {**working["draft"], "sections": {"diagnosis": "Must remain protected"}}
+                call("first", "PUT", final_path + "/draft", 409, json={**revision_access, "draft": altered})
+                call("first", "DELETE", revisions_path, 204, json=revision_access)
+                self.assertIn("subject to an urgent correction", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
+                followup_path = final_path + "/revision-followup"
+                concern = working["revision_metadata"]["revision_id"]
+                call("first", "POST", final_path + "/revision-notifications", 204, json={
+                    "revision_id": concern, "recipient": "Synthetic clinician", "organization": "Synthetic ward",
+                    "method": "Telephone", "communicated_at": datetime.now(timezone.utc).isoformat(),
+                    "information": "Synthetic safety warning", "outcome": "failed_contact", "notification_kind": "error_warning",
+                })
+                self.assertEqual(len(call("first", "GET", followup_path, 200)[0]["attempts"]), 1)
+                call("first", "POST", final_path + "/resolve-urgent-concern", 204,
+                     json={"revision_id": concern, "reason": "Synthetic resolution"})
+                working = call("first", "POST", revisions_path, 201, json={**start, "impact": "potential"})
+                self.assertGreater(working["revision"], revision_access["revision"])
+                current_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
+                additional = {**working["draft"], "supplementary_findings": "Synthetic supplementary findings"}
+                saved_addendum = call("first", "PUT", final_path + "/draft", 200, json={**current_access, "draft": additional})
+                call("first", "POST", final_path + "/finalize", 409, json={**current_access, "confirmed": True})
+                appended = call("first", "POST", final_path + "/finalize", 200,
+                                json={**current_access, "revision": saved_addendum["revision"], "confirmed": True})
+                self.assertEqual(appended["version_number"], 2)
+                self.assertEqual(appended["addenda"][0]["number"], 1)
+                self.assertEqual(appended["addenda"][0]["name"], "Synthetic first")
+                self.assertEqual(appended["clinical_authorization"]["name"], "Synthetic second")
+                self.assertEqual(appended["letterhead"], signed["letterhead"])
+                self.assertIsNone(appended["urgent_warning"])
+                call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=false", 409)
+                historical_doc = call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=true", 200)
+                self.assertTrue(historical_doc["superseded"])
+                self.assertEqual(historical_doc["authorized_at"], signed["authorized_at"])
+                amendment = {**start, "kind": "amendment", "category": "diagnostic", "impact": "none"}
+                call("first", "POST", revisions_path, 409, json=amendment)
+                amendment["base_version_id"] = appended["version_id"]
+                working = call("first", "POST", revisions_path, 201, json=amendment)
+                self.assertEqual(working["draft"]["carried_findings"], [
+                    {"number": 1, "text": "Synthetic supplementary findings", "removal_reason": None},
+                ])
+                revision_access = {"lease_id": working["lease"]["lease_id"], "revision": working["revision"]}
+                call("first", "POST", final_path + "/finalize", 422, json={**revision_access, "confirmed": True})
+                canonical_path = revisions_path + "/canonical-review"
+                review = call("first", "GET", canonical_path, 200)
+                self.assertIn("patient", {item["field"] for item in review["changes"]})
+                self.assertEqual(working["draft"]["patient"], signed["draft"]["patient"])
+                call("first", "POST", canonical_path, 409, json={**revision_access, "review_token": "stale"})
+                working = call("first", "POST", canonical_path, 200, json={
+                    **revision_access, "review_token": review["review_token"],
+                })
+                self.assertEqual(working["draft"]["patient"]["given_names"], "Changed synthetic demographic")
+                revision_access["revision"] = working["revision"]
+                working["draft"]["sections"]["diagnosis"] = "Synthetic corrected diagnosis with supplementary findings"
+                working["draft"]["carried_findings"][0]["text"] = "Synthetic corrected supplementary finding"
+                corrected = call("first", "PUT", final_path + "/draft", 200, json={**revision_access, "draft": working["draft"]})
+                self.assertEqual(call("first", "GET", final_path + "/draft", 200)["draft"]["carried_findings"],
+                                 working["draft"]["carried_findings"])
+                amendment_command = {**revision_access, "revision": corrected["revision"], "confirmed": True}
+                call("first", "POST", final_path + "/finalize", 422, json=amendment_command)
+                amended = call("first", "POST", final_path + "/finalize", 200,
+                               json={**amendment_command, "prior_addenda_reviewed": True})
+                self.assertEqual(amended["version_number"], 3)
+                self.assertEqual(amended["carried_findings"][0]["name"], "Synthetic first")
+                self.assertEqual(amended["carried_findings"][0]["text"], "Synthetic corrected supplementary finding")
+                self.assertEqual(amended["addenda"], [])
+                self.assertEqual(amended["original_authorization"]["name"], "Synthetic second")
+                self.assertEqual(amended["draft"]["sections"]["diagnosis"], working["draft"]["sections"]["diagnosis"])
+                self.assertEqual(call("first", "GET", final_path, 200)["status"], "amended")
+                self.assertNotEqual(amended["letterhead"], signed["letterhead"])
+                next_addendum = call("second", "POST", revisions_path, 201, json={
+                    **start, "base_version_id": amended["version_id"], "impact": "none",
+                })
+                next_access = {"lease_id": next_addendum["lease"]["lease_id"], "revision": next_addendum["revision"]}
+                next_addendum["draft"]["supplementary_findings"] = "Second synthetic supplementary finding"
+                new_saved = call("second", "PUT", final_path + "/draft", 200, json={**next_access, "draft": next_addendum["draft"]})
+                verify_fresh("second")
+                later = call("second", "POST", final_path + "/finalize", 200,
+                             json={**next_access, "revision": new_saved["revision"], "confirmed": True})
+                self.assertEqual(later["version_number"], 4)
+                self.assertEqual(later["addenda"][0]["number"], 2)
+                self.assertEqual(later["carried_findings"], amended["carried_findings"])
+                urgent = {**amendment, "base_version_id": later["version_id"], "impact": "urgent"}
+                pending = call("first", "POST", revisions_path, 201, json=urgent)
+                concern_id = pending["revision_metadata"]["revision_id"]
+                call("first", "DELETE", revisions_path, 204, json={"lease_id": pending["lease"]["lease_id"], "revision": pending["revision"]})
+                pending = call("first", "POST", revisions_path, 201, json={**urgent, "concern_id": concern_id})
+                resumed_id = pending["revision_metadata"]["revision_id"]
+                notification_attempt = {"revision_id": resumed_id, "recipient": "Synthetic referrer", "organization": "Synthetic organization",
+                                        "method": "Telephone", "communicated_at": datetime.now(timezone.utc).isoformat(),
+                                        "information": "Synthetic safety warning", "outcome": "successful"}
+                call("first", "POST", final_path + "/revision-notifications", 409,
+                     json={**notification_attempt, "notification_kind": "issued_revision"})
+                with owner() as connection:
+                    # Previously recorded warning attempts may reference the resumed draft UUID.
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="user", actor_id=identities["second"], action="report.notification_attempt",
+                        resource_type="report_version", resource_id=UUID(later["version_id"]),
+                        report_id=UUID(final_case["report_id"]), patient_id=UUID(patient["id"]), outcome="success",
+                        details={**notification_attempt, "notification_kind": "error_warning", "outcome": "failed_contact"},
+                    ))
+                call("first", "POST", final_path + "/revision-notifications", 204,
+                     json={**notification_attempt, "notification_kind": "error_warning"})
+                related = {row["revision_id"]: row for row in call("first", "GET", followup_path, 200)}
+                self.assertFalse(related[concern_id]["warning_outstanding"])
+                self.assertFalse(related[resumed_id]["warning_outstanding"])
+                self.assertEqual([attempt["revision_id"] for attempt in related[concern_id]["attempts"]], [resumed_id, concern_id])
+                self.assertEqual([attempt["actor_id"] for attempt in related[concern_id]["attempts"]],
+                                 [str(identities["second"]), str(identities["first"])])
+                self.assertEqual(related[resumed_id]["attempts"], [])
+                access_pending = {"lease_id": pending["lease"]["lease_id"], "revision": pending["revision"]}
+                self.assertEqual([item["number"] for item in pending["draft"]["carried_findings"]], [1, 2])
+                self.assertEqual(sum(row["urgent_pending"] for row in call("first", "GET", followup_path, 200)), 1)
+                pending["draft"]["carried_findings"][0]["removal_reason"] = " "
+                call("first", "PUT", final_path + "/draft", 422, json={**access_pending, "draft": pending["draft"]})
+                pending["draft"]["carried_findings"][0]["removal_reason"] = "Synthetic superseded conclusion"
+                pending = call("first", "PUT", final_path + "/draft", 200, json={**access_pending, "draft": pending["draft"]})
+                self.assertFalse(next(row for row in call("first", "GET", followup_path, 200)
+                                      if row["revision_id"] == resumed_id)["notification_outstanding"])
+                replacement = call("first", "POST", final_path + "/finalize", 200, json={
+                    **access_pending, "revision": pending["revision"], "confirmed": True, "prior_addenda_reviewed": True,
+                })
+                self.assertEqual([item["number"] for item in replacement["carried_findings"]], [2])
+                affected = call("first", "GET", final_path + "/versions/" + later["version_id"] + "?rendering=document", 200)
+                self.assertTrue(affected["correction_issued"])
+                self.assertIsNone(affected["urgent_warning"])
+                rows = call("first", "GET", followup_path, 200)
+                notification = next(row for row in rows if row["issued_version_id"] == replacement["version_id"])
+                self.assertTrue(notification["notification_outstanding"])
+                for outcome in ("failed_contact", "acknowledgment_pending", "successful"):
+                    call("first", "POST", final_path + "/revision-notifications", 204, json={
+                        "revision_id": notification["revision_id"], "recipient": "Synthetic referring physician",
+                        "organization": "Synthetic service", "method": "Telephone",
+                        "communicated_at": datetime.now(timezone.utc).isoformat(),
+                        "information": "Synthetic communication record", "outcome": outcome, "notification_kind": "issued_revision",
+                    })
+                    notification = next(row for row in call("first", "GET", followup_path, 200)
+                                        if row["revision_id"] == notification["revision_id"])
+                    self.assertEqual(notification["notification_outstanding"], outcome != "successful")
+                self.assertEqual(len(notification["attempts"]), 3)
+                self.assertEqual(notification["attempts"][0]["recorded_by"], "Synthetic first")
+                version_history = call("first", "GET", final_path + "/issued-versions?history=true", 200)
+                self.assertEqual([row["revision_type"] for row in version_history],
+                                 ["amendment", "addendum", "amendment", "addendum", "original"])
+                self.assertEqual(version_history[0]["id"], replacement["version_id"])
+                self.assertFalse(version_history[0]["superseded"])
+                self.assertEqual(version_history[-2]["authorizer_name"], "Synthetic first")
+                self.assertTrue(version_history[-1]["superseded"])
+                call("admin", "GET", final_path + "/issued-versions?history=true", 403)
+                communication = audit_page(report_id=final_case["report_id"], category="communication", limit=100)["events"]
+                self.assertTrue(any(row["version_number"] == replacement["version_number"] and
+                                    row["details"].get("recipient") == "Synthetic referring physician" for row in communication))
                 with owner() as connection:
                     # Removing a role grant applies to the already-issued cookie.
                     code = connection.scalar(select(tables["permissions"].c.id).where(tables["permissions"].c.code == "draft.edit"))
@@ -1304,6 +1817,63 @@ class PostgreSQLSchemaTests(TestCase):
                         tables["report_versions"].c.id == version).values(sealed_at=instant))
                 call("external", "GET", historical, 404)
                 call("external", "HEAD", historical, 404)
+
+                with patch.dict(os.environ, {"PATHODESK_ENVIRONMENT": "development",
+                                             "PATHODESK_DEVELOPMENT_SUPERADMIN_ID": str(identities["developer"])}):
+                    extra = call("accession", "POST", f"/patients/{patient['id']}/cases", 201, json={
+                        "date_received": "2025-01-02", "clinical_information": "Synthetic override check.",
+                    })
+                    extra_report = f"/reports/{extra['report_id']}"
+                    call("accession", "POST", f"/cases/{extra['id']}/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
+                    self.assertTrue(call("developer", "GET", extra_report, 200)["can_claim"])
+                    assigned = call("developer", "PUT", f"/cases/{extra['id']}/assignment", 200, json={
+                        "expected_pathologist_id": None, "pathologist_id": str(identities["developer"]),
+                    })
+                    self.assertEqual(assigned, {"assigned_pathologist_id": str(identities["developer"]),
+                                                "assigned_pathologist_name": "Synthetic developer"})
+                    self.assertTrue(call("developer", "GET", extra_report, 200)["can_manage_review"])
+                    access = call("developer", "POST", extra_report + "/lease", 201)
+                    draft = call("developer", "GET", extra_report + "/draft", 200)
+                    transition = {"lease_id": access["lease_id"], "revision": draft["revision"]}
+                    self.assertEqual(call("developer", "PUT", extra_report + "/status", 200,
+                                          json={**transition, "status": "ready_for_review"})["report_status"], "ready_for_review")
+                    self.assertEqual(call("developer", "PUT", extra_report + "/status", 200,
+                                          json={**transition, "status": "draft"})["report_status"], "draft")
+                    draft["draft"]["sections"]["diagnosis"] = "Synthetic override diagnosis."
+                    override_draft = call("developer", "PUT", extra_report + "/draft", 200,
+                                 json={**transition, "draft": draft["draft"]})
+                    verify_fresh("developer")
+                    signed_override = call("developer", "POST", extra_report + "/finalize", 200,
+                                           json={**transition, "revision": override_draft["revision"], "confirmed": True})
+                    self.assertEqual(signed_override["draft"]["reporting_pathologist"], "Synthetic developer")
+                    override_revision = call("developer", "POST", extra_report + "/revisions", 201, json={
+                        "base_version_id": signed_override["version_id"], "kind": "addendum",
+                        "reason": "Synthetic override supplement", "impact": "none",
+                    })
+                    override_access = {"lease_id": override_revision["lease"]["lease_id"], "revision": override_revision["revision"]}
+                    override_revision["draft"]["supplementary_findings"] = "Synthetic override addendum"
+                    override_saved = call("developer", "PUT", extra_report + "/draft", 200, json={
+                        **override_access, "draft": override_revision["draft"],
+                    })
+                    override_addendum = call("developer", "POST", extra_report + "/finalize", 200, json={
+                        **override_access, "revision": override_saved["revision"], "confirmed": True,
+                    })
+                    self.assertEqual(override_addendum["addenda"][0]["actor_id"], str(identities["developer"]))
+                    self.assertEqual(client.get(f"/api/audit/clinical?report_id={extra['report_id']}",
+                                                headers=actor_headers["developer"]).status_code, 200)
+                    self.assertEqual(client.get(admin_history, headers=actor_headers["developer"]).status_code, 200)
+                    developer_page = client.get("/api/audit/clinical", params={
+                        "pagination": "cursor", "report_id": extra["report_id"], "category": "authorization",
+                    }, headers=actor_headers["developer"])
+                    self.assertEqual(developer_page.status_code, 200)
+                    self.assertTrue(any(event["actor_display_name"] == "Synthetic developer"
+                                        for event in developer_page.json()["events"]))
+                    with owner() as connection:
+                        event = tables["audit_events"]
+                        self.assertEqual(set(connection.scalars(select(event.c.actor_id).where(
+                            event.c.resource_id == UUID(extra["report_id"]), event.c.action == "report.status_change",
+                        ))), {identities["developer"]})
+                self.assertEqual(call("first", "GET", historical, 200)["document_status"], "NON-FINAL")
                 with owner() as connection:
                     connection.execute(insert(tables["issued_report_access"]).values(version_id=version, user_id=identities["external"]))
                 call("external", "GET", historical, 404)
@@ -1311,11 +1881,27 @@ class PostgreSQLSchemaTests(TestCase):
                     connection.execute(insert(tables["report_version_authorizations"]).values(
                         report_version_id=version, authorized_at=instant, authorized_by=identities["first"],
                         issued_at=instant, issued_by=identities["first"]))
-                self.assertEqual(call("external", "GET", historical, 200)["report"]["diagnosis"], "Synthetic issued text")
+                issued = call("external", "GET", historical, 200)
+                self.assertEqual(issued["report"]["diagnosis"], "Synthetic issued text")
+                self.assertIsNone(issued["document_status"])
                 call("external", "HEAD", historical, 204)
                 self.assertEqual(len(call("external", "GET", "/issued-reports", 200)), 1)
                 call("external", "GET", report + "/versions", 403)
                 call("external", "GET", report + "/draft", 403)
+                call("external", "GET", report, 403)
+                call("external", "POST", report + "/preview", 403, json={})
+                call("external", "PUT", status_path, 403, json={**change, "status": "ready_for_review"})
+                with owner() as connection:
+                    connection.execute(update(tables["reports"]).where(
+                        tables["reports"].c.id == UUID(case["report_id"])).values(status="finalized"))
+                call("developer", "POST", report + "/lease", 409)
+                locked_preview = call("developer", "POST", report + "/preview", 200, json={
+                    "id": saved["id"], "case_id": saved["case"]["id"],
+                    "patient": {**saved["patient"], "cases": [{**saved["case"], "specimens": specimen_metadata}]},
+                    "diagnosis": "Forged preview diagnosis",
+                })
+                self.assertEqual(locked_preview["report"]["diagnosis"], "Synthetic findings")
+                self.assertEqual(call("external", "GET", historical, 200)["report"]["diagnosis"], "Synthetic issued text")
                 with owner() as connection:
                     connection.execute(delete(tables["issued_report_access"]).where(tables["issued_report_access"].c.version_id == version))
                 call("external", "GET", historical, 404)
@@ -1844,8 +2430,11 @@ class PostgreSQLSchemaTests(TestCase):
                 "last_name": "Synthetic", "birth_date": "2000-01-01",
                 "demographic_exceptions": {"first_name": demographic_reason},
             }).json()
+            physician, organization = str(uuid4()), str(uuid4())
             case = client.post(f"/api/persistent/patients/{patient['id']}/cases", json={
                 "date_received": "2000-01-02", "requesting_service": "Historical service",
+                "new_requesting_physician": {"id": physician, "name": "Br. Synthetic"},
+                "new_referring_organization": {"id": organization, "name": "Old case institution"},
             }).json()
             case_path = f"/api/persistent/cases/{case['id']}"
             report = f"/api/persistent/reports/{case['report_id']}"
@@ -1878,7 +2467,10 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(tables["report_versions"]).values(
                     id=version, report_id=case["report_id"], case_id=case["id"], version_number=1,
                     completed_by=actor, completed_at=now, reporting_pathologist_name="Synthetic Pathologist",
-                    patient_snapshot={}, case_snapshot={"requesting_service": "Historical service"},
+                    patient_snapshot={}, case_snapshot={
+                        "requesting_service": "Historical service", "requesting_physician": "Br. Synthetic",
+                        "referring_organization_name": "Old case institution",
+                    },
                     letterhead_snapshot={}, review_state_snapshot={}, template_contributions_snapshot=[],
                 ))
                 connection.execute(insert(tables["specimen_findings"]).values(
@@ -1888,13 +2480,62 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(update(tables["report_versions"]).where(
                     tables["report_versions"].c.id == version,
                 ).values(sealed_at=now))
-            updated_case = client.put(case_path, json={
+            correction = {
                 **token, "draft_revision": changed.json()["revision"], "expected_modified_at": case["modified_at"],
                 "date_received": "2000-01-02", "requesting_service": "Current service",
-            })
+                "requesting_physician_id": physician, "requesting_physician": "Dr. Synthetic",
+                "referring_organization_name": "Corrected case institution",
+            }
+            from pathodesk.authentication import Principal, authenticated
+
+            with patch.dict(app.dependency_overrides, {authenticated: lambda: Principal(actor, "Synthetic reader", (), frozenset())}):
+                self.assertEqual(client.put(case_path, json=correction).status_code, 403)
+            updated_case = client.put(case_path, json=correction)
             self.assertEqual(updated_case.status_code, 200, updated_case.text)
+            corrected = updated_case.json()
+            self.assertEqual(corrected["requesting_physician"], "Dr. Synthetic")
+            self.assertEqual(corrected["requesting_physician_id"], physician)
+            self.assertEqual(corrected["organization_id"], organization)
+            self.assertEqual(corrected["referring_organization_name"], "Corrected case institution")
+            self.assertEqual(client.get(case_path).json()["requesting_physician"], "Dr. Synthetic")
+            self.assertEqual(client.get(report + "/draft").json()["draft"]["case"]["requesting_physician"], "Dr. Synthetic")
+            with owner() as connection:
+                self.assertEqual(connection.scalar(select(tables["report_drafts"].c.payload))["draft"]["case"]["requesting_physician"],
+                                 "Dr. Synthetic")
+                self.assertEqual(connection.scalars(select(tables["referring_physicians"].c.name)).all(), ["Br. Synthetic"])
+                self.assertEqual(connection.scalars(select(tables["organizations"].c.name)).all(), ["Old case institution"])
+                event = tables["audit_events"]
+                event_actor, details = connection.execute(
+                    select(event.c.actor_id, event.c.details).where(event.c.action == "case.correct")).one()
+                self.assertEqual(event_actor, actor)
+                self.assertEqual(details["fields"], ["referring_organization_name", "requesting_physician", "requesting_service"])
+                self.assertIn({"field": "requesting_physician", "previous": "Br. Synthetic", "new": "Dr. Synthetic"}, details["changes"])
+            stale = client.put(case_path, json={**correction, "draft_revision": corrected["draft_revision"]})
+            self.assertEqual(stale.json()["detail"]["code"], "stale_case_metadata")
+            with owner() as connection:
+                connection.execute(update(tables["referring_physicians"]).values(name="Directory physician"))
+                connection.execute(update(tables["organizations"]).values(name="Directory institution"))
+                other = uuid4()
+                connection.execute(insert(tables["referring_physicians"]).values(
+                    id=other, name="Another synthetic physician", created_by=actor, modified_by=actor,
+                ))
+            unrelated = client.put(case_path, json={**token, "draft_revision": corrected["draft_revision"],
+                "expected_modified_at": corrected["modified_at"], "date_received": "2000-01-02",
+                "requesting_service": "Another service", "organization_id": organization, "requesting_physician_id": physician})
+            self.assertEqual(unrelated.status_code, 200, unrelated.text)
+            self.assertEqual(unrelated.json()["requesting_physician"], "Dr. Synthetic")
+            self.assertEqual(unrelated.json()["referring_organization_name"], "Corrected case institution")
+            reassigned = client.put(case_path, json={**token, "draft_revision": unrelated.json()["draft_revision"],
+                "expected_modified_at": unrelated.json()["modified_at"], "date_received": "2000-01-02",
+                "requesting_physician_id": str(other)})
+            self.assertEqual(reassigned.status_code, 200, reassigned.text)
+            self.assertEqual(reassigned.json()["requesting_physician_id"], str(other))
+            self.assertEqual(reassigned.json()["requesting_physician"], "Another synthetic physician")
             history = client.get(report + f"/versions/{version}").json()
-            self.assertEqual(history["version"]["case_snapshot"], {"requesting_service": "Historical service"})
+            self.assertEqual(history["version"]["case_snapshot"], {
+                "requesting_service": "Historical service", "requesting_physician": "Br. Synthetic",
+                "referring_organization_name": "Old case institution",
+            })
 
     def add(self, table_name, **values):
         table = Base.metadata.tables[table_name]
@@ -2157,7 +2798,7 @@ class PostgreSQLSchemaTests(TestCase):
                 connection.execute(insert(tables["users"]).values(
                     id=user, username="synthetic", first_name="Synthetic", last_name="User", is_active=True,
                 ))
-                for status in ("draft", "in_progress", "completed", "finalized", "amendment_in_progress", "amended", "cancelled"):
+                for status in ("draft", "in_progress", "ready_for_review", "completed", "finalized", "amendment_in_progress", "amended", "cancelled"):
                     connection.execute(update(reports).values(status=status))
                 with self.assertRaises(IntegrityError), connection.begin_nested():
                     connection.execute(update(reports).values(status="unsupported"))

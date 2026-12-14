@@ -216,7 +216,7 @@ test("saved incomplete reports reopen with their own template selections after p
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview.locator(".report-preview")).toContainText("Session reports, Synthetic Marie Claire");
   await expect(preview.locator(".report-preview")).toContainText(identifier);
-  await expect(preview.locator(".report-preview")).toContainText("Draft · Unsigned");
+  await expect(preview.locator(".report-preview")).toContainText("NON-FINAL");
   await expect(preview.locator(".report-preview")).not.toContainText("Patient-level synthetic note");
   await preview.getByRole("button", { name: "Back to report" }).click();
   await save();

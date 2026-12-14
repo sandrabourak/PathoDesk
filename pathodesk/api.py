@@ -13,11 +13,14 @@ from pydantic import Field, StrictStr
 from .__main__ import build_example_report
 from .api_database import database_error, database_lifespan, database_readiness
 from .authorization import can_edit, guard, require_declared_policy
+from .audit import audit
 from .authentication import Principal, authenticated, router as authentication_router
 from .api_persistent import Database, router as persistent_router
 from .api_workspace import router as workspace_router
 from .api_administration import router as administration_router
 from .api_accounts import router as accounts_router
+from .api_audit import router as audit_router
+from .api_laboratory import router as laboratory_router
 from .api_demo import disabled_templates, router as demo_router
 from . import clinical_drafts, db_models as db
 from .clinical_repository import ClinicalError, record
@@ -335,6 +338,8 @@ class DraftPreviewReport(PathologyReport):
 class ValidatedDraftPreview(RecordModel):
     valid: Literal[True] = True
     report: DraftPreviewReport
+    supplementary_findings: StrictStr = ""
+    carried_findings: list[dict] = Field(default_factory=list)
 
 
 @persistent_router.post("/reports/{report_id}/preview", dependencies=[guard("report.read", "report_id")])
@@ -343,11 +348,21 @@ def validate_persistent_preview(
     principal: Annotated[Principal, Depends(authenticated)],
 ) -> ValidatedDraftPreview:
     registration = record(database, db.Report, report_id)
+    from .report_lifecycle import ISSUED_STATUSES, REVISION_STATUSES
+
+    if registration.status in ISSUED_STATUSES:
+        from .clinical_finalization import issued_snapshot
+
+        if issued_snapshot(database, report_id, allow_missing=True):
+            raise ClinicalError(409, "authorized_snapshot_required")
     stored = record(database, db.ReportDraft, report_id)
     current = clinical_drafts.draft_details(database, registration, stored)["draft"]
     if (report.id, report.patient.id, report.case_id) != (report_id, current.patient.id, current.case.id):
         raise ClinicalError(409, "invalid_draft_ownership")
-    registered_case, _, registered_specimens = clinical_drafts._canonical(database, registration)
+    if registration.status in REVISION_STATUSES:
+        registered_case, registered_specimens = current.case, current.case.specimens
+    else:
+        registered_case, _, registered_specimens = clinical_drafts._canonical(database, registration)
     registered_ids = {item.id for item in registered_specimens}
     if tuple(item.id for item in report.case.specimens if item.id in registered_ids) != tuple(
         item.id for item in registered_specimens
@@ -365,7 +380,10 @@ def validate_persistent_preview(
     for key in ("accession_number", "requesting_physician", "requesting_service", "date_received"):
         case[key] = getattr(registered_case, key)
     values = report.model_dump()
-    if not can_edit(registration, principal.id, principal.permissions):
+    lease = database.get(db.EditingLock, report_id)
+    if (registration.status in REVISION_STATUSES or registration.status not in clinical_drafts.WORKING_STATUSES
+            or not can_edit(registration, principal.id, principal.permissions)
+            or lease is None or lease.user_id != principal.id or lease.expires_at <= clinical_drafts._now(database)):
         # Read-only users can preview the saved draft, even with a custom client.
         case["specimens"] = [item.model_dump(exclude={"sections", "expanded_findings", "findings_review_required"})
                              for item in current.case.specimens]
@@ -374,10 +392,15 @@ def validate_persistent_preview(
             {"specimen_id": item.id, **item.sections.model_dump()} for item in current.case.specimens
         ])
     patient = {**current.patient.model_dump(), "cases": [case]}
-    return ValidatedDraftPreview(report=DraftPreviewReport.model_validate({
+    result = ValidatedDraftPreview(supplementary_findings=current.supplementary_findings,
+        carried_findings=[item.model_dump() for item in current.carried_findings if item.removal_reason is None],
+        report=DraftPreviewReport.model_validate({
         **values, "patient": patient, "signature": None, "finalized_at": None,
         "reporting_pathologist": current.reporting_pathologist, "pathologist_title": current.pathologist_title,
     }))
+    audit(database, principal.id, "report.preview", "report", report_id, report=report_id)
+    database.commit()
+    return result
 
 
 require_declared_policy(clinical)
@@ -389,4 +412,6 @@ app.include_router(persistent_router)
 app.include_router(workspace_router)
 app.include_router(administration_router)
 app.include_router(accounts_router)
+app.include_router(audit_router)
+app.include_router(laboratory_router)
 app.include_router(demo_router)

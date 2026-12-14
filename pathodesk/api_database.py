@@ -26,6 +26,14 @@ async def clean_authentication(store):
 @asynccontextmanager
 async def database_lifespan(app: FastAPI):
     from .authentication import Authentication, Settings
+    from .permissions import development_override_id
+    from urllib.parse import urlsplit
+
+    if development_override_id() and any(
+        urlsplit(os.environ.get(key, "")).hostname not in {"127.0.0.1", "localhost", "::1"}
+        for key in ("PATHODESK_OIDC_ISSUER", "PATHODESK_WEB_ORIGIN")
+    ):
+        raise ValueError("The Superadmin override requires loopback identity and web origins")
 
     app.state.authentication = None
     app.state.temporary = None

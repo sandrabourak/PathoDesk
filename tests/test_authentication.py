@@ -18,6 +18,25 @@ from pathodesk.authentication import Authentication, COOKIE, Principal, Settings
 
 
 class AuthenticationTests(unittest.TestCase):
+    def test_development_override_configuration_is_fail_closed(self):
+        from pathodesk.permissions import DEVELOPMENT_SUPERADMIN
+
+        actor = UUID(int=1)
+        principal = Principal(actor, "Synthetic developer", (DEVELOPMENT_SUPERADMIN,))
+        with patch.dict("os.environ", {"PATHODESK_DEVELOPMENT_SUPERADMIN_ID": ""}):
+            self.assertFalse(principal.has_role("Pathologist"))
+        with patch.dict("os.environ", {"PATHODESK_ENVIRONMENT": "production",
+                                       "PATHODESK_DEVELOPMENT_SUPERADMIN_ID": str(actor)}):
+            with self.assertRaisesRegex(ValueError, "requires PATHODESK_ENVIRONMENT=development"), TestClient(app):
+                pass
+        with patch.dict("os.environ", {"PATHODESK_ENVIRONMENT": "development",
+                                       "PATHODESK_DEVELOPMENT_SUPERADMIN_ID": str(actor),
+                                       "PATHODESK_WEB_ORIGIN": "https://example.invalid"}):
+            with self.assertRaisesRegex(ValueError, "requires loopback"), TestClient(app):
+                pass
+            self.assertFalse(Principal(UUID(int=2), "Other developer", (DEVELOPMENT_SUPERADMIN,)).has_role("Pathologist"))
+            self.assertFalse(Principal(actor, "Administrator", ("Administrator",)).has_role("Pathologist"))
+
     @classmethod
     def setUpClass(cls):
         cls.key = RSAKey.generate_key(2048, parameters={"kid": "oidc-test"}, private=True)

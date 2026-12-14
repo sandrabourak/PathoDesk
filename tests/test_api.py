@@ -220,7 +220,7 @@ class PathoDeskApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(normalized["reporting_pathologist"], "Dr. Synthetic")
         self.assertEqual(normalized["patient"]["cases"][0]["specimens"][0]["specimen_name"], "gastric   ANTRUM biopsy")
         rendered = (await self.client.post("/api/reports/preview", json=normalized)).json()["text"]
-        self.assertIn("Status: Draft (unsigned)", rendered)
+        self.assertIn("Status: NON-FINAL", rendered)
         self.assertIn("Recorded signature (unverified): Synthetic signature", rendered)
         for field in ("signature", "finalized_at"):
             for operation in ("validate", "preview"):
@@ -283,7 +283,7 @@ class PathoDeskApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"Accession number: {case['accession_number']}", text)
         self.assertIn("Report date: 2026-12-04", text)
         self.assertIn("Professional title: Synthetic consultant", text)
-        self.assertIn("Status: Draft", text)
+        self.assertIn("Status: NON-FINAL", text)
         case["requesting_service"] = "Synthetic\ninvalid label"
         for endpoint in ("validate", "preview"):
             invalid = await self.client.post(f"/api/reports/{endpoint}", json=report)

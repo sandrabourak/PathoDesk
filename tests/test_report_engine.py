@@ -10,6 +10,15 @@ from pathodesk.reporting import render_report
 
 
 class ReportEngineTests(unittest.TestCase):
+    def test_document_status_requires_seal_and_authorization(self):
+        from pathodesk.report_lifecycle import document_label
+
+        self.assertEqual(document_label(), "NON-FINAL")
+        self.assertEqual(document_label(sealed=True, amendment=True), "NON-FINAL")
+        self.assertEqual(document_label(authorized=True, amendment=True), "NON-FINAL")
+        self.assertIsNone(document_label(sealed=True, authorized=True))
+        self.assertEqual(document_label(sealed=True, authorized=True, amendment=True), "AMENDED")
+
     def setUp(self):
         self.report = build_example_report()
         self.data = self.report.model_dump()
@@ -161,7 +170,7 @@ class ReportEngineTests(unittest.TestCase):
         self.assertIn("Specimen B\nThree pale tissue fragments.", gross)
         self.assertIn("Specimen A\nAntral mucosa with mild chronic inflammation.", microscopic)
         self.assertNotIn("SYN-2026-002", text)
-        self.assertIn("Reporting pathologist: Dr. Example\nStatus: Draft", footer)
+        self.assertIn("Reporting pathologist: Dr. Example\nStatus: NON-FINAL", footer)
 
     def test_legacy_fields_preserve_content_and_specimen_diagnoses(self):
         samples = dict(clinical_information="Current information.", clinical_history="Original history.",
@@ -190,7 +199,7 @@ class ReportEngineTests(unittest.TestCase):
     def test_complete_signature_metadata_is_displayed(self):
         self.data.update(signature="Dr. Example", finalized_at=datetime(2026, 1, 16, tzinfo=timezone.utc))
         text = render_report(PathologyReport.model_validate(self.data))
-        self.assertIn("Status: Draft (unsigned)\nRecorded signature (unverified): Dr. Example", text)
+        self.assertIn("Status: NON-FINAL\nRecorded signature (unverified): Dr. Example", text)
         self.assertIn("Recorded finalization timestamp (unverified): 2026-01-16T00:00:00+00:00", text)
 
     def test_partial_or_timezone_naive_finalization_is_rejected(self):

@@ -40,6 +40,8 @@ class RecentEntry(BaseModel):
     status: str
     modified: datetime
     pathologist: str | None
+    assigned_pathologist_id: UUID | None
+    assigned_pathologist_name: str | None
 
 
 def lock_history(session, user_id):
@@ -84,20 +86,23 @@ def recent(session: Database, principal: Principal = Depends(authenticated)):
         db.Patient.first_name, db.Patient.middle_names, db.Patient.last_name, laboratory, db.Patient.birth_date,
         specimens, db.Case.date_received, db.Report.status, func.coalesce(db.ReportDraft.modified_at, db.Report.modified_at),
         db.ReportDraft.payload["draft"]["reporting_pathologist"].astext,
+        db.Report.assigned_pathologist_id, func.concat_ws(" ", db.User.first_name, db.User.last_name),
     )
         .join(db.Report, db.Report.id == db.RecentReport.report_id)
         .join(db.Case, db.Case.id == db.Report.case_id)
         .join(db.Patient, db.Patient.id == db.Case.patient_id)
         .outerjoin(db.ReportDraft, db.ReportDraft.report_id == db.Report.id)
+        .outerjoin(db.User, db.User.id == db.Report.assigned_pathologist_id)
         .where(db.RecentReport.user_id == principal.id, db.Patient.laboratory_id == OPERATING_LAB)
         .order_by(*recent_order()).limit(HISTORY_LIMIT))
     return [RecentEntry(
         id=report_id, openedAt=int(opened_at.timestamp() * 1000), accession=accession, patientId=patient_id,
         patient=" ".join(filter(None, (first, middle, last))), laboratory=lab or "", birth=birth or "",
-        specimens=[name for name in (names or []) if name], received=received, status=status.replace("_", " "),
-        modified=modified, pathologist=pathologist,
+        specimens=[name for name in (names or []) if name], received=received, status=status,
+        modified=modified, pathologist=pathologist, assigned_pathologist_id=assignee,
+        assigned_pathologist_name=assignee_name if assignee else None,
     ) for report_id, opened_at, accession, patient_id, first, middle, last, lab, birth, names, received, status, modified,
-          pathologist in rows]
+          pathologist, assignee, assignee_name in rows]
 
 
 @router.put("/recent/{report_id}", status_code=204, dependencies=[guard("report.read", "report_id")])

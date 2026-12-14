@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import { useAccess } from "./access";
-import { persistentPath, type PersistentCase } from "./persistence";
+import { persistentPath, type Assignment, type PersistentCase } from "./persistence";
 import { ErrorText, Field, Modal } from "./ui";
+import { ReportStatusBadge } from "./ReportStatus";
 
-export function CaseAssignment({ record, close, saved }: { record: PersistentCase; close: () => void; saved: () => void }) {
+export function CaseAssignment({ record, close, saved }: { record: PersistentCase; close: () => void; saved: (assignment: Assignment) => void }) {
+  const [selected, setSelected] = useState(record.assigned_pathologist_id ?? "");
   const [list, setList] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(true);
@@ -21,12 +23,12 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
     setPending(true);
     setError("");
     try {
-      await put(persistentPath(`/cases/${record.id}/assignment`), {
+      const assignment = await put<Assignment>(persistentPath(`/cases/${record.id}/assignment`), {
         expected_pathologist_id: record.assigned_pathologist_id ?? null,
         pathologist_id: values.get("pathologist") || null,
         reason: values.get("reason") ?? "",
       });
-      saved();
+      saved(assignment);
     } catch (cause) {
       setError(errorMessage(cause));
       setPending(false);
@@ -35,11 +37,12 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
   return <Modal title="Case assignment" subtitle={record.accession_number} close={close} size="small-modal">
     <form onSubmit={submit}>
       <div className="modal-scroll form-stack">
-        <p>Changing the assignment releases any current editing lease. Saved findings are retained.</p>
-        <Field label="Assigned pathologist"><select name="pathologist" defaultValue={record.assigned_pathologist_id ?? ""}>
+        <p>Handover releases the previous assignee’s lease if they hold it. A collaborator can finish editing. Saved findings are retained.</p>
+        <Field label="Assigned pathologist"><select name="pathologist" value={selected}
+          onChange={event => setSelected(event.target.value)}>
           <option value="">Unassigned</option>
           {record.assigned_pathologist_id && !list.some(item => item.id === record.assigned_pathologist_id) &&
-            <option value={record.assigned_pathologist_id}>Current assignment</option>}
+            <option value={record.assigned_pathologist_id}>{record.assigned_pathologist_name ?? "Current assignment"}</option>}
           {list.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></Field>
         {record.assigned_pathologist_id && <Field label="Reason"><input name="reason" maxLength={500} required /></Field>}
@@ -52,7 +55,9 @@ export function CaseAssignment({ record, close, saved }: { record: PersistentCas
 }
 
 type Issued = { id: string; report_id: string; report_date: string | null; issued_at: string };
-type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string };
+type IssuedReport = { report: Record<string, unknown>; specimens: Record<string, unknown>[]; issued_at: string; document_status?: string | null;
+  urgent_warning?: string | null; correction_issued?: boolean; carried_findings?: { number: number; text: string }[];
+  addenda?: { number: number; text: string; reason: string; name: string; title?: string; authorized_at: string }[] };
 
 export function RestrictedWorkspace() {
   const { can } = useAccess();
@@ -109,7 +114,8 @@ export function RestrictedWorkspace() {
   }, [selected]);
   async function read(item: Issued, checking = false) {
     try {
-      const current = await api<IssuedReport>(persistentPath(`/reports/${item.report_id}/versions/${item.id}`));
+      const current = await api<IssuedReport>(persistentPath(
+        `/reports/${item.report_id}/versions/${item.id}?intent=${checking ? "export" : "open"}`));
       if (checking) {
         const url = URL.createObjectURL(new Blob([JSON.stringify(current, null, 2)], { type: "application/json" }));
         const link = document.createElement("a");
@@ -144,6 +150,7 @@ export function RestrictedWorkspace() {
       </form>
       <ul className="patient-results">{cases.map(item => <li key={item.id}>
         <strong>{item.accession_number}</strong>
+        <ReportStatusBadge status={item.report_status} />
         {can("case.assign") && <button className="button secondary" onClick={() => setAssignment(item)}>Case assignment</button>}
         {can("lease.force") && <button className="button secondary" onClick={() => void release(item)}>Release editing lease</button>}
       </li>)}</ul>
@@ -175,6 +182,15 @@ export function RestrictedWorkspace() {
     </Modal>}
     {can("issued.read") && selected && report && <Modal title="Issued report" close={() => { setSelected(undefined); setReport(undefined); }}>
       <div className="modal-scroll form-stack">
+        {report.document_status && <p>{report.document_status}</p>}
+        {report.urgent_warning && <p role="alert">{report.urgent_warning}</p>}
+        {report.correction_issued && <p>Superseded. A corrected report has been issued.</p>}
+        {report.carried_findings?.map(item => <section key={item.number}>
+          <h3>Supplementary findings (from Addendum {item.number})</h3><p>{item.text}</p>
+        </section>)}
+        {report.addenda?.map(item => <section key={item.number}><h3>Addendum {item.number}</h3>
+          <p>{item.text}</p><p>{item.reason}</p><p>{item.name} {item.title} · {new Date(item.authorized_at).toLocaleString()}</p>
+        </section>)}
         {Object.entries(report.report).map(([field, value]) => value != null && <section key={field}>
           <h3>{field.replaceAll("_", " ")}</h3>
           <p>{typeof value === "object" ? JSON.stringify(value) : String(value)}</p>

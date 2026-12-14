@@ -20,6 +20,7 @@ The standard local catalog contains 52 clinically unvalidated G085 templates. Th
 - [Template format and runnable example](docs/templates.md)
 - [PathoDesk brand guidelines](BRAND_GUIDELINES.md)
 - [Graphical editor setup, API, and browser tests](docs/gui.md)
+- [Laboratory administration and clinical referrals](docs/laboratory-administration.md)
 
 ## Run and test locally
 

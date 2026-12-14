@@ -14,7 +14,13 @@ npm.cmd --prefix frontend ci
 
 In the original workspace the launcher uses the existing interpreter at `.local-python\tools\python.exe` when available. The dedicated database `pathodesk`, application schema `pathodesk`, restricted login `pathodesk_app` must already exist. A new workstation needs one-time [database provisioning](database-runtime.md#provision-the-local-development-database). The daily launcher applies no migrations and creates no database objects.
 
-Configure the [local Keycloak realm, database migrations, session encryption key and two synthetic accounts](authentication.md) before the first launch. Keep the realm running while using PathoDesk.
+Configure the [local Keycloak realm, database migrations, session encryption key and two synthetic accounts](authentication.md) before the first launch. Then configure the Windows launcher once from the project root.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Configure-PathoDesk.ps1
+```
+
+The script reuses existing non-secret environment settings and asks for missing settings and credentials. Use the permanent PathoDesk account UUID for the optional Development Superadmin. Settings are saved in `%LOCALAPPDATA%\PathoDesk`. Hidden credential prompts save Windows current-user DPAPI ciphertext separately from the settings. Keep the existing session key. Use `-Edit` to change settings or run `.\scripts\Configure-PathoDesk.ps1 -ReplaceCredential Runtime,Migration` in PowerShell to replace selected credentials. Valid names are `Oidc`, `Administration`, `Runtime`, and `Migration`.
 
 For saved forms to reopen against exact definitions, archive the authorized local template catalog once. From the project root, run the following in a separate PowerShell terminal. Use `.\.local-python\tools\python.exe` in place of the virtual-environment interpreter if that is the Python environment you installed.
 
@@ -36,20 +42,26 @@ The archive command preserves existing definitions and rejects different content
 ## Everyday PostgreSQL startup
 
 1. Open PowerShell in the PathoDesk project root. Close any old PathoDesk backend and Vite terminals using ports 8000 and 5173.
-2. Set the non-secret issuer and client ID for your local realm, then run the launcher. Use the same values configured in Keycloak.
+2. Run the launcher.
 
    ```powershell
-   $env:PATHODESK_OIDC_ISSUER = 'http://127.0.0.1:8080/realms/pathodesk'
-   $env:PATHODESK_OIDC_CLIENT_ID = 'pathodesk-web'
    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Start-PathoDesk.ps1
    ```
 
-3. Enter the Keycloak application client secret and the PostgreSQL `pathodesk_app` password at their hidden prompts. Keep the launcher open. In the browser at `http://127.0.0.1:5173/`, sign in to Keycloak with your everyday Pathologist account and complete TOTP. Wait for **PostgreSQL storage** before working with records.
+3. Keep the launcher open. In the browser at `http://127.0.0.1:5173/`, sign in to Keycloak and complete TOTP. Wait for **PostgreSQL storage** before working with records.
 4. Save any edits, then press **Ctrl+C** in the launcher terminal when finished. Windows stops the backend and frontend processes owned by that launcher, including their workers. PostgreSQL and Keycloak continue running.
 
-The launcher checks the running PostgreSQL Windows service and loopback listener, verifies readiness under the restricted login, verifies realm discovery and checks for an active mapped synthetic account, and starts the backend and frontend. It uses `Europe/Berlin` for laboratory dates and reports aggregate counts of existing records without printing their contents. Everyday use requires no database or Keycloak administrator password. Use the [clinical access guide](clinical-access.md) for role-specific workflows and migration setup.
+The launcher can start the configured PostgreSQL service without elevation if Windows grants permission. It reuses healthy Keycloak or starts the configured installation on loopback when port 8080 is free. It verifies database and realm readiness before opening the browser. The legacy manual startup remains available when no local configuration exists. Set the issuer and client ID in a dedicated PowerShell session and use the hidden prompts.
 
-After updating the checkout, save any open edits, stop the launcher, and start it again. Vite can refresh the browser code while the running Python backend still serves the previous API.
+## Update and restart
+
+Save any open drafts. From any directory, invoke the updater by its full path or run this from the checkout.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Update-PathoDesk.ps1
+```
+
+The updater requires a clean `codex-dev` checkout and fast-forwards from `origin/codex-dev`. Type `SAVED` when asked to stop its identified regular launcher. Close any temporary, demo, or older unmanaged workspace yourself. The updater installs changed or missing dependencies. When migrations are pending it verifies a custom archive under `%USERPROFILE%\PathoDesk-Backups`, upgrades the development schema, reapplies its restricted grants, and checks startup. Healthy PostgreSQL and Keycloak processes stay running. Failed stages leave the workspace stopped after any requested shutdown. Use the [manual database procedure](database-migrations.md) for recovery and provisioning.
 
 If you already maintain a libpq password file protected by your Windows user account, pass `-UsePasswordFile` to skip the prompt. The launcher recognizes the usual `%APPDATA%\postgresql\pgpass.conf` location or a locally configured `PGPASSFILE`. The entry must match host `127.0.0.1`, port `5432`, database `pathodesk` and role `pathodesk_app`. Keep that file outside the repository. The default prompt passes the credential only to the PostgreSQL preflight and backend process.
 
@@ -152,11 +164,13 @@ Records entered under a **Temporary session** banner cannot be recovered from Po
 
 ## Account administration and demo maintenance
 
+The [laboratory administration guide](laboratory-administration.md) explains the laboratory profile, referral selection during case registration and the migration required for existing installations.
+
 The [administration guide](administration.md) describes the profile, invitation and recovery workflows, the dedicated Keycloak service account, and the separate disposable demo launcher setup. Use the everyday launcher above for ordinary synthetic development.
 
 ## Saving and recovering an active report
 
-After session expiry, the sign-in tab verifies the same account and directs the user back to their original editing tab. To move editing deliberately, use **Save and continue in another tab** in the original editor. It confirms any pending save and releases that editor's lease before opening the report. The destination tab acquires a lease through the normal checks.
+After session expiry, the sign-in tab verifies the same account and directs the user back to their original editing tab. To move editing to a different tab, save the original report and leave its editor first, then open the report in the destination tab and acquire its editing lease.
 
 Persistent drafts save after about 1.5 seconds of quiet editing and at most 15 seconds of continuous editing before starting a save. The editor shows saving, saved, unsaved and failed states. **Save draft** is available for an explicit save. The editor keeps newer typing while an earlier save is in flight. Navigation can save a pending draft before leaving, and sign-out offers to save or discard unsaved report changes. A failed save keeps the workspace open.
 

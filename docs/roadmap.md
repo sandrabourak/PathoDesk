@@ -87,3 +87,26 @@ The [administration guide](administration.md) covers the account directory, invi
 The [editor guide](gui.md) describes persistent autosave, conflict recovery and sign-out protection. The [authentication guide](authentication.md) describes workspace locking and same-user recovery. Future work queues, signing, amendments and advanced laboratory administration stay in their planned phases.
 
 The Phase 9 acceptance corrections separate suspension from credential recovery, add confidential printable invitation handoffs, move editing between tabs through save and lease release, and place the Windows launcher children in a dedicated process job. Automated email delivery remains deferred to identity deployment setup.
+
+## Phase 10 · Laboratory administration
+
+- **10.1 · Completed.** The project owner approved the laboratory administration scope and safeguards.
+- **10.2 · Completed.** The [laboratory administration guide](laboratory-administration.md) covers the operating profile, referral directory, permissions and effective preferences. Migration and regression results are recorded in [database verification](database-verification.md#phase-102-laboratory-administration).
+- **10.3 · Pending final manual retest.** Fix 10-B01 covers [recorded referral corrections](laboratory-administration.md#correcting-an-existing-referral-on-a-case).
+
+### Product refinement backlog
+
+Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement stage.
+
+- **10-U01.** Laboratory profile label and value alignment, excessive vertical scrolling, wasted horizontal space and inconvenient edit-button placement.
+- **10-U02.** Referral directory action alignment, insufficient separation between names and statuses, and oversized search controls.
+- **10-U03.** Weak hierarchy and inefficient layout in laboratory preferences.
+- **10-U04.** Inconsistent Administration navigation button styling, underlined labels and insufficient separation from page content.
+
+## Phase 11 · Report lifecycle, audit and accountability
+
+- **11.1 · Report status management.** See the [status controls and export rules](report-status.md).
+- **11.2 · Immutable audit and collaborative editing.** See [audit infrastructure](audit.md).
+- **11.3 · Implemented.** [Report finalization, signing and issuance](report-finalization.md).
+- **11.4 · Implemented.** [Amendments and addenda](report-revisions.md).
+- **11.5 · Implemented.** [Report history and administrative audit interface](audit.md#retrieval-and-deployment).
