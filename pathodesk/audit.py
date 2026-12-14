@@ -84,7 +84,8 @@ def draft_changes(before, after):
         previous, current = old.get(identity), new.get(identity)
         previous_values = (previous.model_dump(exclude=excluded) | previous.sections.model_dump()) if previous else {}
         current_values = (current.model_dump(exclude=excluded) | current.sections.model_dump()) if current else {}
-        changes.extend({**change, "specimen_id": identity} for change in changes_between(previous_values, current_values))
+        changes.extend({**change, "specimen_id": identity, "specimen_identifier": (previous or current).identifier}
+                       for change in changes_between(previous_values, current_values))
         if (previous is None) != (current is None):
             changes.append({"field": "specimen_present", "specimen_id": identity,
                             "previous": previous is not None, "new": current is not None})

@@ -1,6 +1,7 @@
 import { useAccess } from "./access";
 import { ReferralFields, caseFormValues } from "./ReferralFields";
 import { CaseAssignment } from "./ClinicalAccess";
+import { ReportHistory } from "./ReportHistory";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
@@ -472,6 +473,9 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [revisionMetadata, setRevisionMetadata] = useState<RevisionMetadata | null>(null);
   const [startingRevision, setStartingRevision] = useState<RevisionKind>();
   const [previewVersion, setPreviewVersion] = useState<string>();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyPreview, setHistoryPreview] = useState<{ id: string; draft: Draft }>();
+  const canReadHistory = access.managed && access.can("audit.clinical") && access.can("patient.read") && access.can("report.read");
   const [issuedVersions, setIssuedVersions] = useState<{ id: string; version_number: number }[]>([]);
   const [priorAddenda, setPriorAddenda] = useState<AuthorizedReportDocument["addenda"]>();
   const [priorAddendaReviewed, setPriorAddendaReviewed] = useState(false);
@@ -774,13 +778,17 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     const info = await api<PersistentCase>(persistentPath(`/cases/${caseId}`));
     const eligibility = knownAccess ?? await api<ReportAccess>(reportPath(id));
     setPreviewVersion(undefined);
+    setHistoryOpen(false);
+    setHistoryPreview(undefined);
     setPriorAddenda(undefined);
     setRevisionMetadata(null);
     setFollowup([]);
     setIssuedVersions([]);
     if (eligibility.has_authorized_snapshot) {
-      const versions = await api<{ id: string; version_number: number }[]>(`${reportPath(id)}/issued-versions`);
-      setIssuedVersions(versions);
+      if (!canReadHistory) {
+        const versions = await api<{ id: string; version_number: number }[]>(`${reportPath(id)}/issued-versions`);
+        setIssuedVersions(versions);
+      }
       if (access.can("report.authorize")) setFollowup(await api<RevisionFollowup[]>(`${reportPath(id)}/revision-followup`));
     }
     if (eligibility.has_authorized_snapshot && (!eligibility.working_revision_active || !eligibility.can_edit)) {
@@ -1333,7 +1341,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
 
   useEffect(() => {
     if (!persistent || view !== "report" || !draft || !dirty || !writable || revision === undefined ||
-        busy || modal || target || decision || specimenAction || saveFailed) return;
+        busy || modal || historyOpen || target || decision || specimenAction || saveFailed) return;
     firstUnsavedAt.current ??= Date.now();
     const delay = Math.min(1500, Math.max(0, firstUnsavedAt.current + 15_000 - Date.now()));
     const timer = window.setTimeout(() => {
@@ -1348,7 +1356,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       });
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [persistent, view, draft, dirty, writable, revision, busy, modal, target, decision, specimenAction, saveFailed]);
+  }, [persistent, view, draft, dirty, writable, revision, busy, modal, historyOpen, target, decision, specimenAction, saveFailed]);
 
   useEffect(() => {
     if (busy || (storage !== "persistent" && storage !== "temporary") || !deferredNavigation.current) return;
@@ -1536,7 +1544,9 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           {reportAccess?.current_issued_version_id && revisionMetadata && <button className="button secondary" onClick={() => {
             setPreviewVersion(reportAccess.current_issued_version_id ?? undefined); setModal("preview");
           }}>Current authorized report</button>}
-          {issuedVersions.length > 0 && <Field label="Issued version"><select value="" onChange={event => {
+          {persistent && canReadHistory && <button className="button secondary" onClick={() => setHistoryOpen(true)}>
+            <Icon name="history" size={17} /> History</button>}
+          {!canReadHistory && issuedVersions.length > 0 && <Field label="Issued version"><select value="" onChange={event => {
             if (event.target.value) { setPreviewVersion(event.target.value); setModal("preview"); }
           }}><option value="">Select a version</option>{issuedVersions.map(item =>
             <option key={item.id} value={item.id}>Version {item.version_number}</option>)}</select></Field>}
@@ -1986,6 +1996,11 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         })}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>
       </footer>
     </Modal>}
+    {historyOpen && persistent && canReadHistory && draft && <ReportHistory key={draft.reportId}
+      reportId={draft.reportId} accession={draft.accession} close={() => setHistoryOpen(false)}
+      openVersion={id => setHistoryPreview({ id, draft })} />}
+    {historyPreview && canReadHistory && <ReportPreview draft={historyPreview.draft} persistent finalized
+      versionId={historyPreview.id} close={() => setHistoryPreview(undefined)} />}
     {modal === "preview" && draft && <ReportPreview draft={draft} close={close} persistent={persistent}
       finalized={!!previewVersion || (reportAccess?.has_authorized_snapshot === true && !revisionMetadata)}
       versionId={previewVersion} />}

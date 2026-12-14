@@ -16,8 +16,15 @@ Successful clinical and administrative mutations commit with their audit rows. R
 
 ## Retrieval and deployment
 
+Open **History** in the persistent report editor to inspect activity or issued versions. Report activity is scoped to the report UUID. It excludes patient-record events without a report link and events for other reports. Search filters apply on the server. Related events share their original correlation UUID and remain individually inspectable. Opening history keeps the editor and its lease in place. Autosave resumes when the history dialog closes.
+
+The issued-version timeline links to the existing immutable document preview. Closing that preview returns to the selected history entry. Printing is pinned to the selected version and uses the existing export audit and supersession checks. Versions without a compatible document snapshot still show available version metadata.
+
+Open **Audit log** in Administration to view administrative and security events. This separate view excludes clinical content. Actor names resolved from user records are labelled as current profile names, including for deactivated accounts. Missing names are shown as unrecorded. System events retain their system attribution. Event details use the configured laboratory timezone.
+
 - `GET /api/audit/clinical` requires `audit.clinical`, patient and report read capabilities, and laboratory ownership of each returned event.
 - `GET /api/audit/administrative` requires `audit.administrative`. It returns only registered administrative or security actions with no patient or report reference, scoped to operating-laboratory actors or explicit system events.
 - Both accept `patient_id`, `report_id`, `resource_type`, `resource_id`, `actor_id`, `action`, `outcome`, `since`, `until`, `limit` and `offset`. Time bounds require an offset. Results are ordered newest first with UUID as a tie-breaker.
+- The history interfaces request `pagination=cursor` with a page size of 30. The response provides `events`, `timezone` and `next_cursor`. Use the returned cursor to continue strictly before the prior page's last timestamp and UUID. New events appear on refresh without shifting continuation pages. Existing offset consumers still receive arrays. The clinical view supports the `clinical`, `authorization`, `access` and `communication` categories.
 
 Migration `0012_audit_access` adds history indexes and grants the capabilities through the existing role catalogue. It leaves historical event rows intact. Use the [Windows updater](gui.md#update-and-restart) to back up, migrate and reconcile grants. The configured local Development Superadmin can use both audit endpoints. Ordinary Administrators receive administrative and security history. External clinicians cannot retrieve internal history.

@@ -1457,7 +1457,8 @@ class PostgreSQLSchemaTests(TestCase):
                 saves = [row for row in history if row["action"] == "draft.save"]
                 self.assertEqual(len(saves), 3)
                 self.assertEqual(saves[0]["actor_id"], str(identities["second"]))
-                self.assertIn({"field": "gross_description", "specimen_id": specimen["id"], "previous": "", "new": "Synthetic tissue"},
+                self.assertIn({"field": "gross_description", "specimen_id": specimen["id"],
+                               "specimen_identifier": specimen["identifier"], "previous": "", "new": "Synthetic tissue"},
                               saves[0]["details"]["changes"])
                 reset = next(row for row in history if row["action"] == "report.status_change"
                              and row["details"]["reason"] == "clinical_content_changed")
@@ -1469,6 +1470,43 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(denied.status_code, 200, denied.text)
                 self.assertTrue(denied.json())
                 self.assertTrue(all(row["report_id"] is None and "fixture-token" not in str(row) for row in denied.json()))
+                audit_path = "/api/audit/clinical"
+                scope = {"report_id": case["report_id"], "pagination": "cursor", "limit": 2}
+                def audit_page(**params):
+                    response = client.get(audit_path, params={**scope, **params}, headers=actor_headers["first"])
+                    self.assertEqual(response.status_code, 200, response.text)
+                    return response.json()
+
+                page = audit_page()
+                self.assertEqual(page["timezone"], "Europe/Berlin")
+                self.assertEqual(len(page["events"]), 2)
+                self.assertTrue(page["next_cursor"])
+                baseline = audit_page(limit=100)["events"]
+                with owner() as connection:
+                    inactive = uuid4()
+                    connection.execute(insert(tables["users"]).values(
+                        id=inactive, username="history-inactive", first_name="Synthetic", last_name="Inactive",
+                        is_active=False, synthetic_access=True))
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="user", actor_id=inactive, action="report.preview", resource_type="report",
+                        resource_id=UUID(case["report_id"]), report_id=UUID(case["report_id"]),
+                        patient_id=UUID(patient["id"]), outcome="success",
+                    ))
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="system", action="report.preview", resource_type="report", resource_id=UUID(case["report_id"]),
+                        report_id=UUID(case["report_id"]), patient_id=UUID(patient["id"]), outcome="success",
+                    ))
+                self.assertEqual(audit_page()["events"][0]["actor_display_name"], "System")
+                self.assertEqual(audit_page()["events"][1]["actor_display_name"], "Synthetic Inactive")
+                self.assertEqual(audit_page()["events"][1]["actor_name_source"], "current_profile")
+                self.assertEqual(audit_page(cursor=page["next_cursor"])["events"], baseline[2:4])
+                self.assertTrue(all(row["action"] in {"report.access", "report.preview", "report.export", "case.access"}
+                                    for row in audit_page(category="access", limit=100)["events"]))
+                self.assertEqual(client.get(audit_path, params={**scope, "report_id": other_report},
+                                            headers=actor_headers["first"]).status_code, 404)
+                legacy_reply = client.get(admin_history, params={"pagination": "cursor"}, headers=actor_headers["admin"])
+                self.assertEqual(legacy_reply.status_code, 200)
+                self.assertTrue(all(row["report_id"] is None for row in legacy_reply.json()["events"]))
                 rollback_lease = call("first", "POST", report + "/lease", 201)
                 rollback_before = call("first", "GET", report + "/draft", 200)
                 with owner() as connection:
@@ -1744,6 +1782,17 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(notification["notification_outstanding"], outcome != "successful")
                 self.assertEqual(len(notification["attempts"]), 3)
                 self.assertEqual(notification["attempts"][0]["recorded_by"], "Synthetic first")
+                version_history = call("first", "GET", final_path + "/issued-versions?history=true", 200)
+                self.assertEqual([row["revision_type"] for row in version_history],
+                                 ["amendment", "addendum", "amendment", "addendum", "original"])
+                self.assertEqual(version_history[0]["id"], replacement["version_id"])
+                self.assertFalse(version_history[0]["superseded"])
+                self.assertEqual(version_history[-2]["authorizer_name"], "Synthetic first")
+                self.assertTrue(version_history[-1]["superseded"])
+                call("admin", "GET", final_path + "/issued-versions?history=true", 403)
+                communication = audit_page(report_id=final_case["report_id"], category="communication", limit=100)["events"]
+                self.assertTrue(any(row["version_number"] == replacement["version_number"] and
+                                    row["details"].get("recipient") == "Synthetic referring physician" for row in communication))
                 with owner() as connection:
                     # Removing a role grant applies to the already-issued cookie.
                     code = connection.scalar(select(tables["permissions"].c.id).where(tables["permissions"].c.code == "draft.edit"))
@@ -1813,6 +1862,12 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(client.get(f"/api/audit/clinical?report_id={extra['report_id']}",
                                                 headers=actor_headers["developer"]).status_code, 200)
                     self.assertEqual(client.get(admin_history, headers=actor_headers["developer"]).status_code, 200)
+                    developer_page = client.get("/api/audit/clinical", params={
+                        "pagination": "cursor", "report_id": extra["report_id"], "category": "authorization",
+                    }, headers=actor_headers["developer"])
+                    self.assertEqual(developer_page.status_code, 200)
+                    self.assertTrue(any(event["actor_display_name"] == "Synthetic developer"
+                                        for event in developer_page.json()["events"]))
                     with owner() as connection:
                         event = tables["audit_events"]
                         self.assertEqual(set(connection.scalars(select(event.c.actor_id).where(

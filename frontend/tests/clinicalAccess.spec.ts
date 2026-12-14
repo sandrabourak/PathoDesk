@@ -223,7 +223,7 @@ test("the account directory is reachable without clinical access and denies an u
   let allowed = true;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
-    permissions: allowed ? ["account.directory"] : [],
+    permissions: allowed ? ["account.directory", "audit.administrative"] : [],
   } }));
   await page.route("**/api/administration/users?*", route => {
     const query = new URL(route.request().url()).searchParams;
@@ -231,15 +231,27 @@ test("the account directory is reachable without clinical access and denies an u
       id: pathologist, first_name: "Synthetic", last_name: "Pathologist", active: true, roles: ["Pathologist"],
     }] });
   });
+  await page.route("**/api/audit/administrative?*", route => route.fulfill({ json: {
+    events: [{ id: "system-audit", action: "account.mfa_reset", occurred_at: "2026-03-01T10:00:00Z",
+      actor_display_name: "System", details: { reason: "Synthetic recovery" } }],
+    timezone: "Europe/Berlin", next_cursor: null,
+  } }));
   await page.goto("/administration");
   await expect(page.getByRole("heading", { name: "User accounts" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Synthetic Pathologist" })).toBeVisible();
+  await page.getByRole("button", { name: "Audit log" }).click();
+  const audit = page.getByRole("dialog", { name: "Audit log" });
+  await expect(audit.getByRole("heading", { name: "MFA reset" })).toBeVisible();
+  await expect(audit).toContainText("Synthetic recovery");
+  await expect(audit.getByRole("button", { name: "Issued versions" })).toHaveCount(0);
+  await audit.getByRole("button", { name: "Close dialog" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Abc");
   await page.getByRole("button", { name: "Search accounts" }).click();
   await expect(page.getByText("No matching accounts.")).toBeVisible();
   allowed = false;
   await page.reload();
   await expect(page.getByText("You do not have permission to access Administration.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Audit log" })).toHaveCount(0);
 });
 
 test("an administrator can prepare a local invitation and the recipient can activate it", async ({ page }) => {
@@ -491,14 +503,32 @@ test("the editor distinguishes unassigned, assigned elsewhere, and missing edit 
 test("collaborating on an assigned report confirms only once per tab and keeps assignment", async ({ page }) => {
   let leases = 0;
   let finalizations = 0;
+  const version = "12000000-0000-4000-8000-000000000006";
+  const syntheticText = "Long synthetic historical finding. ".repeat(30);
+  const observedFilters: string[] = [];
+  let exportedVersion: string | undefined;
+  await page.addInitScript(() => { window.print = () => {}; });
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic editor", roles: ["Pathologist"], csrf: "fixture",
-    permissions: ["patient.read", "case.read", "report.read", "draft.edit", "case.handover"],
+    permissions: ["patient.read", "case.read", "report.read", "draft.edit", "case.handover", "audit.clinical"],
   } }));
   await page.route("**/api/health/ready", route => route.fulfill({
     json: { database: "ready", persistent_api_storage: "postgresql" },
   }));
   await page.route("**/api/workspace/recent/**", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/audit/clinical?*", route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("report_id")).toBe(reportId);
+    observedFilters.push(query.get("category") ?? "");
+    const event = { occurred_at: "2026-02-01T10:00:00.123456Z", correlation_id: caseId,
+      actor_display_name: "Synthetic previous editor", actor_name_source: "current_profile", accession_number: "SYN-COLLAB" };
+    return route.fulfill({ json: { timezone: "Europe/Berlin", next_cursor: null, events: [
+      { ...event, id: "event1", action: "draft.save", details: { changes: [
+        { field: "diagnosis", previous: "Previous synthetic diagnosis", new: syntheticText },
+      ] } },
+      { ...event, id: "event2", action: "report.status_change", details: { status: "draft" } },
+    ] } });
+  });
   await page.route("**/api/persistent/**", route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -518,6 +548,22 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
       id: reportId, patient: { id: patient, identifiers: [] },
       case: { id: caseId, accession_number: "SYN-COLLAB", specimens: [] }, sections: {}, template_contributions: [],
     } } });
+    if (path.endsWith("/issued-versions")) return route.fulfill({ json: [{
+      id: version, version_number: 1, revision_type: "original", authorized_at: "2026-01-03T08:30:00Z",
+      authorizer_name: "Synthetic historical signer", superseded: true, document_available: true,
+    }] });
+    if (path.endsWith("/versions/" + version)) {
+      if (new URL(request.url()).searchParams.get("intent") === "export") exportedVersion = path.split("/").at(-1);
+      return route.fulfill({ json: {
+      draft: { id: reportId, patient: { id: patient, identifiers: [], given_names: "Synthetic", family_name: "Patient",
+        birth_date: null, administrative_gender: null },
+        case: { id: caseId, accession_number: "SYN-COLLAB", specimens: [] },
+        sections: { diagnosis: "Synthetic historical diagnosis", clinical_information: "", comments: "" },
+        reporting_pathologist: "Synthetic historical signer", template_contributions: [] },
+      version_id: version, version_number: 1, superseded: true, authorized_at: "2026-01-03T08:30:00Z",
+      issued_at: "2026-01-03T08:30:01Z", letterhead: { name: "Synthetic laboratory", timezone: "Europe/Berlin", address: [] },
+      } });
+    }
     if (path.endsWith("/finalize")) {
       finalizations++;
       expect(request.postDataJSON()).toEqual({ lease_id: caseId, revision: 1, confirmed: true });
@@ -553,4 +599,31 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await expect.poll(() => finalizations).toBe(1);
   await signing.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
+  const leasesBeforeHistory = leases;
+  await page.getByLabel("Comments", { exact: true }).fill("Unsaved synthetic comment");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const history = page.getByRole("dialog", { name: "Report history" });
+  await expect(history).toContainText("Previous synthetic diagnosis");
+  await expect(history).toContainText("11:00:00.123456");
+  await history.getByText("Show full value").click();
+  await expect(history.getByText(syntheticText.trim(), { exact: true })).toBeVisible();
+  await history.getByRole("button", { name: "Show related events (1)" }).click();
+  await expect(history.getByRole("button", { name: /Returned to Draft/ })).toBeVisible();
+  await history.getByLabel("Activity filter").selectOption("clinical");
+  await expect.poll(() => observedFilters.at(-1)).toBe("clinical");
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(await history.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await history.getByRole("button", { name: "Issued versions" }).click();
+  await expect(history).toContainText("Synthetic historical signer");
+  await history.getByRole("button", { name: "Open report" }).click();
+  const preview = page.getByRole("dialog", { name: "Report preview" });
+  await expect(preview).toContainText("Synthetic historical diagnosis");
+  await expect(preview).toContainText("SUPERSEDED VERSION");
+  await preview.getByRole("button", { name: "Print / Save PDF" }).click();
+  await expect.poll(() => exportedVersion).toBe(version);
+  await preview.getByRole("button", { name: "Back to report" }).click();
+  await expect(history.getByRole("button", { name: "Open report" })).toBeVisible();
+  await history.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByLabel("Comments", { exact: true })).toHaveValue("Unsaved synthetic comment");
+  expect(leases).toBe(leasesBeforeHistory);
 });

@@ -309,6 +309,31 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   border-top: 1px solid var(--divider); background: var(--canvas); padding: var(--space-3) var(--space-card); }
 .small-modal { width: min(92vw, 435px); }
 .template-modal { width: min(94vw, 1100px); }
+.history-modal { width: min(94vw, 1100px); }
+.history-modal .modal-header { flex-shrink: 0; }
+.history-controls { align-items: end; padding: var(--space-3) var(--space-card); border-bottom: 1px solid var(--line); }
+.history-layout { display: grid; grid-template-columns: minmax(0, 13fr) minmax(0, 7fr); height: min(65dvh, 640px); min-height: 0; }
+.history-layout > * { min-width: 0; overflow-wrap: anywhere; }
+.history-timeline { border-inline-start: 1px solid var(--line); }
+.history-group, .history-timeline h3 { margin-block: var(--space-2); }
+.history-entry { display: grid; gap: var(--space-1); text-align: start; width: 100%; background: var(--white);
+  color: inherit; border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-2);
+  margin-bottom: var(--space-2); cursor: pointer; }
+.history-entry[aria-pressed="true"], .history-controls [aria-pressed="true"] { background: var(--specimen-selected); border-color: var(--slate); }
+.history-entry span { font-size: var(--size-help); color: var(--text-secondary); }
+.history-detail dt { font-weight: var(--weight-semibold); }
+.history-detail dd { margin: 0; }
+.history-metadata, .history-change { display: grid; gap: var(--space-2); }
+.history-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.history-comparison > div { background: var(--pink-surface); border: 1px solid var(--line);
+  padding: var(--space-2); border-radius: var(--radius-control); min-width: 0; }
+.history-comparison > div + div { background: var(--specimen-selected); }
+.history-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .history-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+  .history-timeline { border-inline-start: 0; border-top: 1px solid var(--line); }
+  .history-comparison { grid-template-columns: minmax(0, 1fr); }
+}
 .footer-message { margin-right: auto; font-size: var(--size-ui); font-weight: var(--weight-semibold); }
 .template-columns { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 1.55fr); gap: var(--space-4); }
 .template-elements, .selected-elements { min-width: 0; padding: var(--space-3); border-radius: var(--radius-card);

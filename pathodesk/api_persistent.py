@@ -286,13 +286,34 @@ def versions(report_id: UUID, session: Database, limit: int = Query(25, ge=1, le
 
 
 @router.get("/reports/{report_id}/issued-versions", dependencies=[guard("report.read", "report_id")])
-def issued_versions(report_id: UUID, session: Database):
-    rows = session.execute(select(db.ReportVersion.id, db.ReportVersion.version_number)
+def issued_versions(report_id: UUID, session: Database, principal: Annotated[Principal, Depends(authenticated)],
+                    history: bool = False):
+    version, authorization = db.ReportVersion, db.ReportVersionAuthorization
+    statement = select(version.id, version.version_number).join(authorization).where(
+        version.report_id == report_id, version.sealed_at.is_not(None), authorization.issued_at.is_not(None)
+    ).order_by(version.version_number.desc())
+    if not history:
+        rows = session.execute(statement.where(version.letterhead_snapshot["codec"].as_string() == "1"))
+        return [{"id": identity, "version_number": number} for identity, number in rows]
+    if not {"audit.clinical", "patient.read"} <= principal.permissions:
+        raise ClinicalError(403, "permission_denied")
+    rows = session.execute(select(version, authorization)
         .join(db.ReportVersionAuthorization).where(db.ReportVersion.report_id == report_id,
-              db.ReportVersion.sealed_at.is_not(None), db.ReportVersionAuthorization.issued_at.is_not(None),
-              db.ReportVersion.letterhead_snapshot["codec"].as_string() == "1")
+              db.ReportVersion.sealed_at.is_not(None), db.ReportVersionAuthorization.issued_at.is_not(None))
         .order_by(db.ReportVersion.version_number.desc()))
-    return [{"id": identity, "version_number": number} for identity, number in rows]
+    result = []
+    for row, signature in rows:
+        review = row.review_state_snapshot
+        metadata = review.get("revision_metadata") or {}
+        kind = metadata.get("revision_type") or ("amendment" if row.previous_version_id and row.amendment_reason else "original")
+        authorizer = row.reporting_pathologist_name if signature.authorized_by == row.reporting_pathologist_id else None
+        if kind == "addendum" and review.get("addenda"):
+            authorizer = review["addenda"][-1].get("name")
+        result.append({"id": row.id, "version_number": row.version_number, "revision_type": kind,
+                       "authorized_at": signature.authorized_at, "authorizer_name": authorizer, "reason": row.amendment_reason,
+                       "timezone": row.letterhead_snapshot.get("timezone"),
+                       "superseded": bool(result), "document_available": row.letterhead_snapshot.get("codec") == 1})
+    return result
 
 
 def authorized_version(report_id, version_id, session, principal):
