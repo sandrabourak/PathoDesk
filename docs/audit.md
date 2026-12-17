@@ -32,3 +32,5 @@ Migration `0012_audit_access` adds history indexes and grants the capabilities t
 The [FHIR document service](fhir-r4-export.md) records report.export in its generation transaction. An event records representation and outcome without storing the payload. Generation does not establish delivery or acknowledgement.
 
 The final [FHIR export authorization decision](fhir-r4-export.md) precedes audit commit. A denied or failed export never returns clinical bytes and audit details omit the session lookup digest.
+
+FHIR operations write protected exchange events with integration attribution. See [FHIR audit and release boundaries](fhir-r4-api.md).

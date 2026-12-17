@@ -85,8 +85,11 @@ def composition_id(version_id: UUID) -> UUID:
     return uuid5(_DERIVATION_NAMESPACE, f"Composition/{source_uuid(version_id)}")
 
 
-def bundle_id(version_id: UUID) -> UUID:
-    return uuid5(_DERIVATION_NAMESPACE, f"Bundle/document/{source_uuid(version_id)}")
+def bundle_id(version_id: UUID, representation_version: str | None = None) -> UUID:
+    grammar = f"Bundle/document/{source_uuid(version_id)}"
+    if representation_version is not None:
+        grammar += "/" + logical_id(representation_version)
+    return uuid5(_DERIVATION_NAMESPACE, grammar)
 
 
 def document_entry_id(version_id: UUID, resource: Resource, identity: UUID) -> UUID:

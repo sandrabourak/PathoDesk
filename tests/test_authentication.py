@@ -73,6 +73,7 @@ class AuthenticationTests(unittest.TestCase):
 
         self.deadline = datetime.now(timezone.utc) + timedelta(minutes=15)
         self.auth.store = Mock(put=Mock(side_effect=put), read=Mock(side_effect=read),
+            session_digest=Mock(return_value=bytes(32)),
             confirm=Mock(side_effect=lambda key, **_: (self.deadline, self.deadline) if ("session", key) in self.entries else None),
             change_session=Mock(side_effect=change_session),
             revoke=Mock(side_effect=lambda key: self.entries.pop(("session", key), None)))

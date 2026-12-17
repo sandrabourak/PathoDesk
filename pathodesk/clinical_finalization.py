@@ -90,11 +90,13 @@ def apply_canonical_revision_metadata(session, report_id, command, actor, timezo
         return result
 
 
+_FOLLOWUP_ACTIONS = ("report.revision_start", "report.amend", "report.addendum",
+                     "report.notification_attempt", "report.urgent_concern_resolved")
+
+
 def _revision_events(session, report_id, limit=None):
     return list(session.scalars(select(db.AuditEvent).where(
-        db.AuditEvent.report_id == report_id,
-        db.AuditEvent.action.in_(("report.revision_start", "report.amend", "report.addendum",
-                                  "report.notification_attempt", "report.urgent_concern_resolved")),
+        db.AuditEvent.report_id == report_id, db.AuditEvent.action.in_(_FOLLOWUP_ACTIONS),
     ).order_by(db.AuditEvent.occurred_at, db.AuditEvent.id).limit(limit)))
 
 
@@ -131,20 +133,10 @@ def _check_exchange_event(action, context, items):
         raise ClinicalError(409, "exchange_safety_state_unknown")
 
 
-def revision_followup(session, report_id, *, safety_event_limit=None):
+def project_revision_followup(status, active, events, *, safety_event_limit=None):
+    """Project ordered follow-up events using the same rules in both delivery paths."""
     items = {}
-    report = record(session, db.Report, report_id)
-    active = {}
-    if report.status in REVISION_STATUSES:
-        if safety_event_limit is not None:
-            active = session.scalar(select(db.ReportDraft.payload["revision_metadata"]).where(
-                db.ReportDraft.report_id == report_id,
-            )) or {}
-        else:
-            working = session.get(db.ReportDraft, report_id)
-            active = working.payload.get("revision_metadata", {}) if working else {}
     actor_ids = set()
-    events = _revision_events(session, report_id, None if safety_event_limit is None else safety_event_limit + 1)
     if safety_event_limit is not None and len(events) > safety_event_limit:
         raise ClinicalError(409, "exchange_safety_history_limit")
     for event in events:
@@ -188,7 +180,7 @@ def revision_followup(session, report_id, *, safety_event_limit=None):
             if safety_event_limit is not None and original.get("resolved_at"):
                 item["resolved_at"] = original["resolved_at"]
     if safety_event_limit is not None:
-        if report.status in REVISION_STATUSES:
+        if status in REVISION_STATUSES:
             current = items.get(active.get("revision_id"))
             if not current or current["issued_version_id"] or any(
                 active.get(key) != current.get(key) for key in ("base_version_id", "revision_type", "impact", "concern_id")
@@ -196,6 +188,23 @@ def revision_followup(session, report_id, *, safety_event_limit=None):
                 raise ClinicalError(409, "exchange_safety_state_unknown")
         for identity, item in items.items():
             item["active_revision"] = active.get("revision_id") == identity
+    return items, actor_ids
+
+
+def revision_followup(session, report_id, *, safety_event_limit=None):
+    report = record(session, db.Report, report_id)
+    active = {}
+    if report.status in REVISION_STATUSES:
+        if safety_event_limit is not None:
+            active = session.scalar(select(db.ReportDraft.payload["revision_metadata"]).where(
+                db.ReportDraft.report_id == report_id,
+            )) or {}
+        else:
+            working = session.get(db.ReportDraft, report_id)
+            active = working.payload.get("revision_metadata", {}) if working else {}
+    events = _revision_events(session, report_id, None if safety_event_limit is None else safety_event_limit + 1)
+    items, actor_ids = project_revision_followup(report.status, active, events, safety_event_limit=safety_event_limit)
+    if safety_event_limit is not None:
         return list(items.values())
     versions = {str(row.id): row for row in session.scalars(select(db.ReportVersion).where(db.ReportVersion.report_id == report_id))}
     staff = {row.id: f"{row.first_name} {row.last_name}".strip() for row in session.scalars(
@@ -478,6 +487,18 @@ def finalize(session, report_id, command, actor, timezone):
         elif not metadata_changes or addendum:
             referral_identity = previous_review.get("historical_referral_identity", {})
         review["operating_laboratory_id"] = str(laboratory.id)
+        if addendum:
+            if "examination_request" in previous_review:
+                review["examination_request"] = previous_review["examination_request"]
+        elif case.examination_request_id:
+            request = record(session, db.ExaminationRequest, case.examination_request_id)
+            if request.patient_id != patient.id:
+                raise ClinicalError(409, "examination_request_patient_mismatch")
+            review["examination_request"] = {
+                "id": str(request.id), "system": request.system, "value": request.value,
+                "patient_id": str(request.patient_id), "clinical_facts": request.clinical_facts,
+            }
+
         if referral_identity:
             review["historical_referral_identity"] = referral_identity
         version = db.ReportVersion(

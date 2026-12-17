@@ -18,7 +18,7 @@ specimen.register specimen.correct specimen.reorder report.create report.access 
 report.status_change lease.acquire lease.renew lease.release lease.force_release draft.create draft.save draft.discard
 draft.reset_specimen draft.acknowledge_diagnosis_review draft.restore report.finalize report.sign report.amend
 report.authorize report.issue report.addendum deletion.request deletion.approve deletion.execute
-report.revision_start report.notification_attempt report.urgent_concern_resolved
+report.revision_start report.notification_attempt report.urgent_concern_resolved fhir.exchange
 """.split())
 ADMINISTRATIVE_ACTIONS = frozenset("""
 account.provider_failure account.invited account.edited account.reactivated account.deactivated account.mfa_reset
@@ -43,7 +43,8 @@ def audit(session, actor, action, resource_type, resource_id, *, patient=None, r
             patient = session.scalar(select(db.Case.patient_id).join(db.Report).where(db.Report.id == report))
     payload = {key: value for key, value in (details or {}).items() if key in CONTEXT_FIELDS}
     session.add(db.AuditEvent(
-        actor_type="user" if actor is not None else "system", actor_id=actor, action=action,
+        actor_type=("integration" if session.info.get("integration_actor") == actor else "user")
+        if actor is not None else "system", actor_id=actor, action=action,
         resource_type=resource_type, resource_id=resource_id, patient_id=patient, report_id=report,
         outcome=outcome, details=jsonable_encoder({"development_only": True, **payload}),
         correlation_id=correlation or session.info.get("audit_correlation") or uuid4(),

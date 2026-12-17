@@ -53,3 +53,5 @@ The pinned MII examination request StructureDefinition patterns intent as `order
 See the [export contract](fhir-r4-export.md) for the subset implemented against issued snapshots, historical attribution, and safety cases that fail closed.
 
 The [corrective export contract](fhir-r4-export.md) documents ordered subject and document narratives, historical reference displays and scope of attestation for consolidated addenda.
+
+Phase 12.4 maps genuine imported examination requests retained in authorization snapshots. See [FHIR API and request mapping](fhir-r4-api.md).

@@ -130,10 +130,24 @@ class FhirExportTests(TestCase):
         section[0]["text"] = section[1]["text"]
         with self.assertRaises(MappingError):
             validate_document(bundle, context, self.namespaces)
+
         bundle = _build_document(context, self.namespaces)
         bundle["entry"][0]["resource"]["attester"] = [{"mode": "professional"}]
         with self.assertRaises(MappingError):
             validate_document(bundle, context, self.namespaces)
+
+    def test_referring_laboratory_shares_one_historical_organization_identity(self):
+        context, _ = synthetic_context()
+        context = replace(context, referring_organization_id=context.laboratory_id,
+                          referring_organization_name="Historical referral department")
+        bundle = _build_document(context, self.namespaces)
+        validate_document(bundle, context, self.namespaces)
+        composition = bundle["entry"][0]["resource"]
+        organizations = [entry for entry in bundle["entry"] if entry["resource"]["resourceType"] == "Organization"]
+        self.assertEqual(len(organizations), 1)
+        self.assertEqual(composition["custodian"]["reference"], organizations[0]["fullUrl"])
+        self.assertIn({"reference": organizations[0]["fullUrl"], "display": "Historical referral department"},
+                      composition["section"][0]["entry"])
 
     def test_legacy_codec1_uses_recorded_narrative_without_directory_identity(self):
         context, _ = synthetic_context(enriched=False)

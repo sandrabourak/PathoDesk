@@ -58,3 +58,5 @@ The deployment uses exclusively synthetic records. [Phase 9.3 account administra
 - A live local Keycloak and Edge run verified MFA, cross-worker sign-in, session continuity after worker restart, and that both workers denied clinical access after the same database permission was revoked. Temporary-workspace restart behavior was also verified.
 
 The [FHIR export service](fhir-r4-export.md) evaluates ownership, active identity, session validity, effective grants and exact-version access in a single final PostgreSQL statement. It excludes the Development Superadmin override.
+
+See [FHIR R4 API access policy](fhir-r4-api.md) for machine permissions, trusted operating laboratory ownership and explicit issued-version grants.

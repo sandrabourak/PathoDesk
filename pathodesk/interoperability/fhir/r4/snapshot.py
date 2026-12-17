@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+import json
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -87,6 +88,7 @@ class DocumentContext:
     referring_organization_id: UUID | None
     requesting_physician_id: UUID | None
     recorded_referral_affiliation: bool
+    examination_request_json: str | None
     letterhead: Mapping[str, object]
     specimens: tuple[HistoricalSpecimen, ...]
     statuses: ResourceStatuses
@@ -203,6 +205,24 @@ def document_context(report: "Report", version: "ReportVersion", signature: "Rep
         review = version.review_state_snapshot
         laboratory = review.get("operating_laboratory_id")
         lab_id = source_uuid(laboratory) if laboratory is not None else None
+        request = review.get("examination_request")
+        request_json = None
+        if request is not None:
+            if source_uuid(request["patient_id"]) != patient.id:
+                raise MappingError("request_snapshot_ownership_mismatch")
+            facts = request["clinical_facts"]
+            if facts["status"] != "active" or facts["intent"] != "order":
+                raise ValueError
+            requester = facts.get("requester")
+            request_fields = {key: facts[key] for key in ("status", "intent", "code", "authoredOn", "note") if key in facts}
+            if requester:
+                request_fields["requester"] = {"display": requester["display"]}
+            request_json = json.dumps({
+                "id": str(source_uuid(request["id"])),
+                "identifier": [identifier(request["system"], request["value"])],
+                **request_fields,
+            }, allow_nan=False)
+
         referral = review.get("historical_referral_identity", {})
         referral_id, referrer_id = (source_uuid(referral[key]) if key in referral else None
                                     for key in ("referring_organization_id", "requesting_physician_id"))
@@ -266,7 +286,7 @@ def document_context(report: "Report", version: "ReportVersion", signature: "Rep
                                patient.given_names, patient.family_name, patient.birth_date, patient.administrative_gender,
                            ), HistoricalCase(case.id, case.accession_number, case.requesting_service,
                                              case.requesting_physician, case.date_received), referring, lab_id, referral_id,
-                           referrer_id, affiliation, MappingProxyType(letterhead),
+                           referrer_id, affiliation, request_json, MappingProxyType(letterhead),
                            tuple(sorted(specimens, key=lambda row: row.position)), statuses, issuance, clinical_author,
                            author, original_author, version.diagnosis, version.clinical_information, version.comments,
                            version.report_date, version.completed_at, version.amendment_reason, addenda, carried)

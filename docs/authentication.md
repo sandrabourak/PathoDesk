@@ -142,3 +142,5 @@ The browser retries transient verification failures automatically while the prev
 - The regular Playwright suite passed 119 tests. Its PostgreSQL-dependent test passed in a separate live run. TypeScript, the Vite production build, Windows DPAPI key round-trip and Git whitespace checks passed.
 
 The synthetic FHIR document service takes the established authenticated browser principal, including its opaque session lookup digest. It rechecks current expiry, revocation and account generation at the export transaction's final authorization decision. [Export security contract](fhir-r4-export.md)
+
+The [synthetic FHIR API](fhir-r4-api.md) uses separate Keycloak machine clients and local integration grants. Browser authentication binds the account, generation and opaque session lookup to the authenticated request for human document export.

@@ -1,13 +1,14 @@
 """Pure historical pathology document construction."""
 
 from html import escape
+import json
 from uuid import UUID, uuid5
 
 from ....terminology.pathology import Context, pathology_catalogue
 from ....terminology.values import CodeableConcept
 from ....terminology.catalogue import Outcome
 from . import MappingError
-from .identity import (Finding, IdentifierKind, Namespaces, Resource, affiliation_id, bundle_id,
+from .identity import (Finding, IdentifierKind, Namespaces, Resource, affiliation_id, bundle_id, source_uuid,
                        document_entry_id, document_reference, observation_id)
 from .mapping import _name, _present
 from .serialization import MAX_BYTES
@@ -77,7 +78,7 @@ def _author(graph: _Graph, actor: Attribution) -> dict:
     return {"reference": reference, "display": _author_display(actor)}
 
 
-def _specimens(graph: _Graph, context: DocumentContext, namespaces: Namespaces, subject: dict):
+def _specimens(graph: _Graph, context: DocumentContext, namespaces: Namespaces, subject: dict, request: dict | None):
     specimens, results, sections = [], [], []
     for row in context.specimens:
         lines = [f"Specimen {row.identifier}: {row.name}"]
@@ -90,7 +91,8 @@ def _specimens(graph: _Graph, context: DocumentContext, namespaces: Namespaces, 
         display = row.specimen_type or row.name
         specimen = graph.add(Resource.SPECIMEN, row.id, subject=subject, text=_narrative(lines),
                              accessionIdentifier=namespaces.specimen_identifier(context.case.accession_number, row.identifier),
-                             **_present(type={"text": display} if display else None, collection=collection or None))
+                             **_present(type={"text": display} if display else None, collection=collection or None,
+                                        request=[request] if request else None))
         specimens.append(specimen)
         entries = [specimen]
         for finding, value in row.findings:
@@ -122,11 +124,26 @@ def _patient_narrative(context: DocumentContext) -> dict:
     return _narrative(lines)
 
 
-def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
+def _build_document(context: DocumentContext, namespaces: Namespaces, representation_version: str | None = None) -> dict:
     graph = _Graph(context)
     patient = context.patient_fields()
     patient.pop("id")
     subject = graph.add(Resource.PATIENT, context.patient.id, text=_patient_narrative(context), **patient)
+    request = None
+    request_lines = []
+    if context.examination_request_json:
+        fields = json.loads(context.examination_request_json)
+        request_id = source_uuid(fields.pop("id"))
+        request = graph.add(Resource.REQUEST, request_id, subject=subject, **fields)
+        order_identifier = fields["identifier"][0]
+        request_lines.append(f"Examination request ({order_identifier['system']}): {order_identifier['value']}")
+        if fields["code"].get("text"):
+            request_lines.append(f"Requested examination: {fields['code']['text']}")
+        if fields.get("authoredOn"):
+            request_lines.append(f"Request authored: {fields['authoredOn']}")
+        if fields.get("requester"):
+            request_lines.append(f"Recorded requester: {fields['requester']['display']}")
+        request_lines.extend(f"Request information: {note['text']}" for note in fields.get("note", ()))
     author = _author(graph, context.clinical_author)
     signer = _author(graph, context.revision_author)
     issued = context.issuance.issued_at.isoformat()
@@ -154,10 +171,13 @@ def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
         ("Requesting physician", context.case.requesting_physician), ("Requesting service", context.case.requesting_service),
         ("Referring organization", context.referring_organization_name),
     ) if value)
+    header.extend(request_lines)
     referral = []
     if context.referring_organization_id and context.referring_organization_name:
-        referral.append(graph.add(Resource.ORGANIZATION, context.referring_organization_id,
-                                  name=context.referring_organization_name))
+        organization = graph.reference(Resource.ORGANIZATION, context.referring_organization_id)
+        if organization["reference"] not in graph.entries:
+            graph.add(Resource.ORGANIZATION, context.referring_organization_id, name=context.referring_organization_name)
+        referral.append({**organization, "display": context.referring_organization_name})
     if context.requesting_physician_id and context.case.requesting_physician:
         referral.append(graph.add(Resource.PRACTITIONER, context.requesting_physician_id,
                                   name=[_name((), None, display=context.case.requesting_physician)]))
@@ -169,7 +189,7 @@ def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
         ("Diagnosis", context.diagnosis), ("Clinical information", context.clinical_information),
         ("Comments", context.comments), ("Revision reason", context.revision_reason),
     ) if value and value.strip()]
-    specimens, results, sections = _specimens(graph, context, namespaces, subject)
+    specimens, results, sections = _specimens(graph, context, namespaces, subject, request)
     supplements = []
     for item in sorted((*context.carried_findings, *context.addenda), key=lambda row: row.number):
         title = f"Supplementary findings {item.number}"
@@ -183,11 +203,11 @@ def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
                        identifier=[namespaces.business_identifier(IdentifierKind.REPORT, accession)],
                        resultsInterpreter=[author],
                        **_present(result=results or None, conclusion=context.diagnosis,
-                                  performer=[laboratory] if laboratory else None))
-    identity = bundle_id(context.version_id)
+                                  performer=[laboratory] if laboratory else None, basedOn=[request] if request else None))
+    identity = bundle_id(context.version_id, representation_version)
     predecessor = context.issuance.predecessor_id
     relationships = [{"code": "appends" if context.statuses.diagnostic_report == "appended" else "replaces",
-                      "targetIdentifier": namespaces.business_identifier(IdentifierKind.DOCUMENT, str(bundle_id(predecessor)))}
+                      "targetIdentifier": namespaces.business_identifier(IdentifierKind.DOCUMENT, str(bundle_id(predecessor, representation_version)))}
                      ] if predecessor else None
     appended = context.statuses.diagnostic_report == "appended"
     composition = graph.add(

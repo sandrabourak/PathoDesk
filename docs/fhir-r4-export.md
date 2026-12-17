@@ -88,3 +88,5 @@ The final official run reported zero errors and zero notes for all six documents
 | Addendum following an amendment | Authorized service, disposable PostgreSQL | 28 |
 | Corrective amendment after notifications | Authorized service, disposable PostgreSQL | 30 |
 | Legacy codec-1 document with missing optional data and escaped Unicode narrative | Pure construction fixture | 39 |
+
+The [synthetic FHIR API](fhir-r4-api.md) also uses this exporter with a distinct machine principal, a current-issue grant and an explicit representation-version discriminator.

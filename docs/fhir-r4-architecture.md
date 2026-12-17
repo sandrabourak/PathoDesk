@@ -31,7 +31,7 @@ Provenance is immutable attribution. Current supersession, correction warnings a
 
 - **12.2** Implemented immutable [terminology values, local bindings and R4 datatypes](clinical-terminology.md). Authoritative expansion and deployment licensing remain future exchange work.
 - **12.3** Implemented [authorized base R4 document export](fhir-r4-export.md), including historical references, provenance and mandatory safety evaluation.
-- **12.4** Implement REST, integration identities and permissions, inbound operations, search, CapabilityStatement, OperationOutcome, request limits and exchange audit. Persist external order identities when required.
+- **12.4** Implemented the [synthetic FHIR API](fhir-r4-api.md) with integration identity, local grants, bounded search, inbound Patient and ServiceRequest and issued document delivery.
 - **12.5** Run official profile validation, independent exchange and security verification, and publish final capability documentation.
 
 ## Phase 12.3 export

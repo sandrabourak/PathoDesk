@@ -139,27 +139,32 @@ def _allocate_lab_identifier(session):
 
 
 def register_patient(session, command, actor, today):
+    with session.begin():
+        return register_patient_in_transaction(session, command, actor, today)
+
+
+def register_patient_in_transaction(session, command, actor, today):
+    """Reuse the registration workflow in an enclosing audited import transaction."""
     if any(item.system == LAB_SYSTEM for item in command.external_identifiers):
         raise ClinicalError(422, "laboratory_identifier_reserved")
     values = command.model_dump(include=set(PatientDemographics.model_fields))
-    with session.begin():
-        patient = db.Patient(**values, id=uuid4(), laboratory_id=OPERATING_LAB, revision=1, created_by=actor, modified_by=actor)
-        # The sequence is independent of accession numbering and does not
-        # recycle failed allocations. Only a committed registration publishes it.
+    patient = db.Patient(**values, id=uuid4(), laboratory_id=OPERATING_LAB, revision=1, created_by=actor, modified_by=actor)
+    # The sequence is independent of accession numbering and does not
+    # recycle failed allocations. Only a committed registration publishes it.
+    lab = _allocate_lab_identifier(session)
+    check_validation(validate_patient_registration(
+        patient_projection(patient, (lab, *command.external_identifiers)),
+        today=today, exceptions=patient.demographic_exceptions,
+    ))
+    session.add(patient)
+    session.flush()
+    _insert_identifiers(session, patient, command.external_identifiers, actor)
+    _check_demographic_matches(session, patient, command.confirmed_matches)
+    while not _insert_identifiers(session, patient, (lab,), actor, skip_existing_lab=True):
         lab = _allocate_lab_identifier(session)
-        check_validation(validate_patient_registration(
-            patient_projection(patient, (lab, *command.external_identifiers)),
-            today=today, exceptions=patient.demographic_exceptions,
-        ))
-        session.add(patient)
-        session.flush()
-        _insert_identifiers(session, patient, command.external_identifiers, actor)
-        _check_demographic_matches(session, patient, command.confirmed_matches)
-        while not _insert_identifiers(session, patient, (lab,), actor, skip_existing_lab=True):
-            lab = _allocate_lab_identifier(session)
-        audit(session, actor, "patient.register", "patient", patient.id, patient=patient.id,
-              details={"demographic_exceptions": patient.demographic_exceptions} if patient.demographic_exceptions else None)
-        result = patient_details(session, patient)
+    audit(session, actor, "patient.register", "patient", patient.id, patient=patient.id,
+          details={"demographic_exceptions": patient.demographic_exceptions} if patient.demographic_exceptions else None)
+    result = patient_details(session, patient)
     return result
 
 
