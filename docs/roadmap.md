@@ -120,3 +120,5 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **12.5 ? Next.** Independent interoperability and official conformance verification.
 
 Phase 12.3 corrective verification and remaining Phase 12.4 prerequisites are documented in the [FHIR export contract](fhir-r4-export.md).
+
+The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. Phase 12.5 remains the independent verification milestone.

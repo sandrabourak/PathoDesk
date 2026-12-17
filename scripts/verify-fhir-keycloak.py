@@ -26,7 +26,7 @@ def local_port() -> int:
         return listener.getsockname()[1]
 
 
-def fixture_realm(subject: str, secret: str, introspection_secret: str) -> dict:
+def fixture_realm(subject: str, secret: str, introspection_secret: str, peer_subject: str, peer_secret: str) -> dict:
     resource = "pathodesk-fhir-api"
     sender = "pathodesk-fhir-sender"
     confidential = {"protocol": "openid-connect", "enabled": True, "publicClient": False,
@@ -43,10 +43,14 @@ def fixture_realm(subject: str, secret: str, introspection_secret: str) -> dict:
         "clients": [
             {**confidential, "clientId": sender, "secret": secret, "serviceAccountsEnabled": True,
              "defaultClientScopes": ["pathodesk-fhir"]},
+            {**confidential, "clientId": "pathodesk-fhir-peer", "secret": peer_secret, "serviceAccountsEnabled": True,
+             "defaultClientScopes": ["pathodesk-fhir"]},
             {**confidential, "clientId": resource, "secret": introspection_secret, "serviceAccountsEnabled": False},
         ],
         "users": [{"id": subject, "username": "service-account-" + sender, "enabled": True,
-                   "serviceAccountClientId": sender}],
+                   "serviceAccountClientId": sender},
+                  {"id": peer_subject, "username": "service-account-pathodesk-fhir-peer", "enabled": True,
+                   "serviceAccountClientId": "pathodesk-fhir-peer"}],
     }
 
 
@@ -77,10 +81,11 @@ def main():
         http, management = local_port(), local_port()
         issuer = f"http://127.0.0.1:{http}/realms/pathodesk-fhir-test"
         secret, introspection_secret = secrets.token_hex(32), secrets.token_hex(32)
-        subject = str(uuid4())
+        subject, peer_subject, peer_secret = str(uuid4()), str(uuid4()), secrets.token_hex(32)
         imported = installation / "data/import"
         imported.mkdir(parents=True)
-        (imported / "phase124.json").write_text(json.dumps(fixture_realm(subject, secret, introspection_secret)),
+        (imported / "phase124.json").write_text(json.dumps(fixture_realm(
+            subject, secret, introspection_secret, peer_subject, peer_secret)),
                                                encoding="utf-8")
         configuration = folder / "test-keycloak.conf"
         configuration.touch()
@@ -97,15 +102,20 @@ def main():
             try:
                 with httpx.Client(timeout=3, trust_env=False) as client:
                     wait_until_ready(client, issuer, process)
-                    response = client.post(issuer + "/protocol/openid-connect/token",
-                                           auth=("pathodesk-fhir-sender", secret),
-                                           data={"grant_type": "client_credentials"})
-                    if response.status_code != 200:
-                        raise RuntimeError("Synthetic client credentials were rejected")
-                    token = response.json()["access_token"]
+                    def client_token(client_id, client_secret):
+                        response = client.post(issuer + "/protocol/openid-connect/token",
+                                               auth=(client_id, client_secret),
+                                               data={"grant_type": "client_credentials"})
+                        if response.status_code != 200:
+                            raise RuntimeError("Synthetic client credentials were rejected")
+                        return response.json()["access_token"]
+
+                    token = client_token("pathodesk-fhir-sender", secret)
+                    peer_token = client_token("pathodesk-fhir-peer", peer_secret)
                 env = {**os.environ, "PATHODESK_TEST_FHIR_ISSUER": issuer, "PATHODESK_TEST_FHIR_SUBJECT": subject,
                        "PATHODESK_TEST_FHIR_TOKEN": token,
-                       "PATHODESK_TEST_FHIR_INTROSPECTION_SECRET": introspection_secret}
+                       "PATHODESK_TEST_FHIR_INTROSPECTION_SECRET": introspection_secret,
+                       "PATHODESK_TEST_FHIR_PEER_SUBJECT": peer_subject, "PATHODESK_TEST_FHIR_PEER_TOKEN": peer_token}
                 completed = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests",
                                             "-k", "test_live_clinical_access_and_handover", "-v"], env=env)
                 return completed.returncode

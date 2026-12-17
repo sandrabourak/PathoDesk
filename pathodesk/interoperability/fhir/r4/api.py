@@ -332,8 +332,7 @@ def mount_fhir(parent: FastAPI) -> None:
             raise ClinicalError(400, "unsupported_parameters")
         identity = source_uuid(identity)
         if kind == "DiagnosticReport":
-            results, _ = exchange.reports(ctx.runtime, ctx.principal, identity=identity)
-            return response(results[0])
+            return response(exchange.reports(ctx.runtime, ctx.principal, identity=identity))
         return response(exchange.read_resource(ctx.runtime, ctx.principal, kind, identity))
 
     @clinical.get("/{kind}", dependencies=policy)
@@ -348,18 +347,21 @@ def mount_fhir(parent: FastAPI) -> None:
         if not raw_count.isascii() or not raw_count.isdigit() or len(raw_count) > 2 or not 1 <= int(raw_count) <= _MAX_COUNT:
             raise ClinicalError(400, "unsupported_count")
         count = int(raw_count)
-        next_cursor = None
         if kind == "DiagnosticReport":
             patient = source_uuid(query[field].removeprefix("Patient/"))
             criteria = f"{patient}:{count}"
             after = (_cursor(ctx.settings.cursor_key, ctx.principal, criteria, token=query["_cursor"])
                      if "_cursor" in query else None)
-            resources, following = exchange.reports(ctx.runtime, ctx.principal, patient=patient, after=after, count=count)
-            if following:
-                next_cursor = _cursor(ctx.settings.cursor_key, ctx.principal, criteria, position=following)
-        else:
-            resources = exchange.search_identifier(ctx.runtime, ctx.principal, kind, _token(query[field]))
-        return response(_search_bundle(ctx.settings.base, kind, query, resources, next_cursor))
+            def prepare(resources, following):
+                cursor = (_cursor(ctx.settings.cursor_key, ctx.principal, criteria, position=following)
+                          if following else None)
+                return fhir_json(_search_bundle(ctx.settings.base, kind, query, resources, cursor))
+
+            return response(exchange.reports(ctx.runtime, ctx.principal, patient=patient, after=after,
+                                             count=count, prepare=prepare))
+        return response(exchange.search_identifier(
+            ctx.runtime, ctx.principal, kind, _token(query[field]),
+            prepare=lambda resources: fhir_json(_search_bundle(ctx.settings.base, kind, query, resources))))
 
     @clinical.post("/{kind}", dependencies=policy)
     def create(request: Request, kind: str, ctx=Depends(authenticated), body=Depends(_body)):
@@ -370,10 +372,10 @@ def mount_fhir(parent: FastAPI) -> None:
             raise ClinicalError(400, "unsupported_parameters")
         condition = _condition(request)
         if kind == "Patient":
-            resource, created = exchange.import_patient(ctx.runtime, ctx.principal, PatientInput.model_validate(body), condition)
+            resource, created, identity = exchange.import_patient(ctx.runtime, ctx.principal, PatientInput.model_validate(body), condition)
         else:
-            resource, created = exchange.import_request(ctx.runtime, ctx.principal, RequestInput.model_validate(body), condition)
-        return response(resource, 201 if created else 200, Location=f"{ctx.settings.base}/{kind}/{resource['id']}")
+            resource, created, identity = exchange.import_request(ctx.runtime, ctx.principal, RequestInput.model_validate(body), condition)
+        return response(resource, 201 if created else 200, Location=f"{ctx.settings.base}/{kind}/{identity}")
 
     async def transport_error(request, error):
         if isinstance(error, (ClinicalError, HTTPException)):
@@ -387,13 +389,13 @@ def mount_fhir(parent: FastAPI) -> None:
             status = 422 if request.method == "POST" else 400
         # The failure audit has no unverified clinical identity or submitted data.
         runtime = getattr(parent.state, "database", None)
-        if runtime is not None and (status in (401, 403, 429) or hasattr(request.state, "fhir_actor")):
+        if runtime is not None and (status != 429 and (status in (401, 403) or hasattr(request.state, "fhir_actor"))):
             try:
                 from starlette.concurrency import run_in_threadpool
                 def audit_failure():
                     with runtime.transaction() as session:
                         exchange.operation_audit(session, getattr(request.state, "fhir_actor", None),
-                                                 "request", "fhir", status="denied", classification=str(status))
+                                                 "request", "fhir", status="denied", classification=str(status), action="fhir.security")
                 await run_in_threadpool(audit_failure)
             except DatabaseFailure:
                 pass

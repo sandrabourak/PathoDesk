@@ -25,6 +25,7 @@ account.provider_failure account.invited account.edited account.reactivated acco
 account.recovery_started account.activated auth.login auth.logout auth.login_failed auth.access_denied
 demo.maintenance demo.maintenance_approved demo.template_catalog_changed laboratory.profile_update
 referral.create referral.correct referral.deactivate referral.reactivate synthetic_dataset.begin synthetic_dataset.complete
+fhir.integration_manage fhir.security fhir.search_empty
 """.split())
 CONTEXT_FIELDS = frozenset("""
 changes fields previous status reason previous_demographic_exceptions demographic_exceptions previous_holder

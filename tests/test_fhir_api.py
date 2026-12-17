@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
+import httpx2 as httpx
 from pydantic import ValidationError
 
 from pathodesk.clinical_repository import ClinicalError
@@ -52,6 +53,18 @@ class FhirApiBoundaryTests(TestCase):
         ):
             with self.assertRaises(ClinicalError):
                 _cursor(self.settings.cursor_key, actual_principal, criteria, token=actual_token)
+
+    def test_introspection_rejects_malformed_oversized_and_unavailable_responses(self):
+        client = httpx.Client
+        for status, content in ((200, b"{"), (200, b" " * 33000), (503, b"{}"),
+                                (200, b'{"active": false, "active": true}')):
+            transport = httpx.MockTransport(lambda request: httpx.Response(status, content=content))
+            with self.subTest(status=status, length=len(content)), patch(
+                "pathodesk.interoperability.fhir.r4.machine.httpx.Client",
+                side_effect=lambda **options: client(transport=transport, **options),
+            ), self.assertRaises(ClinicalError) as error:
+                authenticate_machine(self.settings, "Bearer fixture")
+            self.assertEqual(error.exception.status, 503)
 
     def test_input_scope_rejects_unsupported_fields(self):
         patient = {"resourceType": "Patient", "identifier": [{"system": "urn:fixture", "value": "001"}],

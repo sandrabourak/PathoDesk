@@ -144,3 +144,5 @@ The browser retries transient verification failures automatically while the prev
 The synthetic FHIR document service takes the established authenticated browser principal, including its opaque session lookup digest. It rechecks current expiry, revocation and account generation at the export transaction's final authorization decision. [Export security contract](fhir-r4-export.md)
 
 The [synthetic FHIR API](fhir-r4-api.md) uses separate Keycloak machine clients and local integration grants. Browser authentication binds the account, generation and opaque session lookup to the authenticated request for human document export.
+
+The Phase 12.4 corrective suite verifies two isolated Keycloak service-account subjects and separate PathoDesk grants. Provider introspection precedes the final PostgreSQL scope decision. [Synthetic exchange verification](fhir-r4-api.md#verification)

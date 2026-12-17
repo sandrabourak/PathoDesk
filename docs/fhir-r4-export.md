@@ -90,3 +90,5 @@ The final official run reported zero errors and zero notes for all six documents
 | Legacy codec-1 document with missing optional data and escaped Unicode narrative | Pure construction fixture | 39 |
 
 The [synthetic FHIR API](fhir-r4-api.md) also uses this exporter with a distinct machine principal, a current-issue grant and an explicit representation-version discriminator.
+
+Phase 12.4 corrective hardening checks every historical external patient and request identifier namespace at the machine export's final decision. A missing grant for a namespace prevents release of the complete document. [Document disclosure policy](fhir-r4-api.md#phase-124-corrective-hardening)

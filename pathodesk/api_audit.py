@@ -28,7 +28,7 @@ website director is_active given_name family_name professional_title organizatio
 HISTORY_ACTIONS = {
     "clinical": frozenset("patient.correct case.correct case.assign specimen.register specimen.correct specimen.reorder draft.create draft.save draft.discard draft.reset_specimen draft.acknowledge_diagnosis_review draft.restore".split()),
     "authorization": frozenset("report.status_change report.revision_start report.finalize report.sign report.amend report.addendum report.authorize report.issue".split()),
-    "access": frozenset("patient.access case.access report.access report.preview report.export auth.login auth.login_failed auth.logout auth.access_denied".split()),
+    "access": frozenset("patient.access case.access report.access report.preview report.export fhir.exchange fhir.integration_manage fhir.security fhir.search_empty auth.login auth.login_failed auth.logout auth.access_denied".split()),
     "communication": frozenset({"report.notification_attempt", "report.urgent_concern_resolved"}),
 }
 

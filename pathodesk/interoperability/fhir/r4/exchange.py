@@ -1,9 +1,11 @@
 """Authorized canonical imports, reads and bounded R4 summary searches."""
 
+from contextlib import contextmanager
 from hashlib import sha256
-from uuid import UUID, uuid4
+from uuid import uuid4
+from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, true
+from sqlalchemy import and_, func, or_, select, text, true
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import load_only
 
@@ -19,6 +21,7 @@ from .identity import source_uuid
 from .inbound import PatientInput, RequestInput
 from .machine import MachinePrincipal, integration, integration_query
 from .mapping import patient_fields
+from .serialization import fhir_json
 from .lifecycle import Issuance, Revision, issued_statuses
 from ....report_lifecycle import ReportStatus
 
@@ -31,6 +34,15 @@ REQUEST_CREATE = "fhir.request.create"
 REPORT_READ = "fhir.report.read"
 REPORT_SEARCH = "fhir.report.search"
 DOCUMENT = "fhir.document.read"
+
+
+@contextmanager
+def _exchange_transaction(runtime):
+    with runtime.transaction() as session:
+        # A final authorization SELECT must see commits made during preparation,
+        # even if a database administrator has changed the role's default.
+        session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
+        yield session
 
 
 def _identity_lock(session, system: str, value: str, resource: str) -> None:
@@ -53,11 +65,13 @@ def _request_filter(actor_id):
 
 
 def operation_audit(session, actor_id, operation, kind, identity=None, *, status="success", classification=None,
-                    report_id=None):
+                    report_id=None, patient_id=None, version_id=None, action="fhir.exchange", flush=True):
     if actor_id is not None:
         session.info["integration_actor"] = actor_id
-    audit(session, actor_id, "fhir.exchange", kind, identity, report=report_id, outcome=status,
-          details={"operation": operation, "result": classification})
+    audit(session, actor_id, action, kind, identity, report=report_id, patient=patient_id, outcome=status,
+          details={"operation": operation, "result": classification, "version_id": version_id})
+    if not flush:
+        return
     try:
         session.flush()
     except SQLAlchemyError:
@@ -94,7 +108,7 @@ def _request_query(principal, permission):
 
 
 def read_resource(runtime, principal, kind, identity):
-    with runtime.transaction() as session:
+    with _exchange_transaction(runtime) as session:
         if kind == "Patient":
             query = _patient_query(principal, PATIENT_READ).where(db.Patient.id == identity)
             wire = lambda actor, row: _patient_wire(session, row, actor.identifier_systems)
@@ -106,38 +120,68 @@ def read_resource(runtime, principal, kind, identity):
             raise ClinicalError(404, "not_found")
         actor, clinical = row
         expected_systems = tuple(actor.identifier_systems)
-        result = wire(actor, clinical)
+        result = fhir_json(wire(actor, clinical))
         final = session.execute(query.execution_options(populate_existing=True)).one_or_none()
         if final is None or tuple(final[0].identifier_systems) != expected_systems:
             raise ClinicalError(404, "not_found")
-        operation_audit(session, actor.id, "read", kind, identity)
+        operation_audit(session, actor.id, "read", kind, identity,
+                        patient_id=identity if kind == "Patient" else clinical.patient_id)
     return result
 
 
-def search_identifier(runtime, principal, kind, token):
+def _final_search(session, principal, permission, actor_id, candidate, expected, *, systems=None):
+    """Check page membership and local authorization from one statement snapshot."""
+    page = candidate.subquery()
+    aggregate = select(func.jsonb_agg(page.c.scope)).select_from(page).scalar_subquery()
+    query = integration_query(principal, permission).where(db.FhirIntegration.id == actor_id).add_columns(aggregate)
+    row = session.execute(query.execution_options(populate_existing=True)).one_or_none()
+    if row is None or sorted(row[1] or []) != sorted(expected) or (
+        systems is not None and tuple(row[0].identifier_systems) != systems
+    ):
+        raise ClinicalError(409, "exchange_scope_changed")
+
+
+def _audit_search(session, actor_id, kind, resources):
+    session.info["audit_correlation"] = uuid4()
+    if not resources:
+        operation_audit(session, actor_id, "empty-search", kind, action="fhir.search_empty")
+        return
+    for identity, patient, report, version in resources:
+        operation_audit(session, actor_id, "search", kind, identity, patient_id=patient,
+                        report_id=report, version_id=version, flush=False)
+    try:
+        session.flush()
+    except SQLAlchemyError:
+        raise DatabaseFailure(DatabaseProblem.UNAVAILABLE) from None
+
+
+def search_identifier(runtime, principal, kind, token, *, prepare):
     system, value = token
-    with runtime.transaction() as session:
+    with _exchange_transaction(runtime) as session:
         permission = PATIENT_SEARCH if kind == "Patient" else REQUEST_SEARCH
         actor = integration(session, principal, permission)
-        if system not in actor.identifier_systems and not (kind == "Patient" and system == LAB_SYSTEM):
+        systems = tuple(actor.identifier_systems)
+        if system not in systems and not (kind == "Patient" and system == LAB_SYSTEM):
             raise ClinicalError(422, "identifier_system_unapproved")
         if kind == "Patient":
             query = (_patient_query(principal, permission).join(db.PatientIdentifier)
                      .where(db.PatientIdentifier.system == system, db.PatientIdentifier.value == value))
+            model = db.Patient
         else:
             query = _request_query(principal, permission).where(db.ExaminationRequest.system == system,
                                                                 db.ExaminationRequest.value == value)
-        rows = session.execute(query.limit(2)).all()
-        resources = [(_patient_wire(session, row, integration_row.identifier_systems) if kind == "Patient" else
-                      _request_wire(row)) for integration_row, row in rows]
-        current = integration(session, principal, permission, identity=actor.id)
-        if system not in current.identifier_systems and not (kind == "Patient" and system == LAB_SYSTEM):
-            raise ClinicalError(403, "exchange_forbidden")
-        final = session.execute(query.limit(2).execution_options(populate_existing=True)).all()
-        if [row.id for _, row in rows] != [row.id for _, row in final]:
-            raise ClinicalError(409, "exchange_scope_changed")
-        operation_audit(session, actor.id, "search", kind)
-    return resources
+            model = db.ExaminationRequest
+        query = query.order_by(model.id).limit(2)
+        rows = session.execute(query).all()
+        resources = [(_patient_wire(session, row, systems) if kind == "Patient" else
+                      _request_wire(row)) for _, row in rows]
+        result = prepare(resources)
+        candidate = query.with_only_columns(func.jsonb_build_array(model.id).label("scope")).correlate(None)
+        _final_search(session, principal, permission, actor.id, candidate,
+                      [[str(row.id)] for _, row in rows], systems=systems)
+        _audit_search(session, actor.id, kind, [(row.id, row.id if kind == "Patient" else row.patient_id, None, None)
+                                               for _, row in rows])
+    return result
 
 
 def _identifier_match(session, pairs):
@@ -155,7 +199,7 @@ def import_patient(runtime, principal: MachinePrincipal, body: PatientInput, con
     if condition is not None and condition not in pairs:
         raise ClinicalError(412, "conditional_identifier_mismatch")
     require_configured_authorities(command.external_identifiers)
-    with runtime.transaction() as session:
+    with _exchange_transaction(runtime) as session:
         actor = integration(session, principal, PATIENT_CREATE)
         if any(system not in actor.identifier_systems for system, _ in pairs):
             raise ClinicalError(422, "identifier_system_unapproved")
@@ -174,19 +218,25 @@ def import_patient(runtime, principal: MachinePrincipal, body: PatientInput, con
             match = session.execute(_patient_query(principal, PATIENT_CREATE).where(db.Patient.id == patient_id)).one_or_none()
             if match is None:
                 raise ClinicalError(409, "identifier_conflict")
-            _, patient = match
+            # Human corrections lock this same row. The importer already owns
+            # sorted identifier advisory locks and does not take demographic
+            # locks on this matched-record path.
+            patient = session.get(db.Patient, patient_id, with_for_update=True, populate_existing=True)
             supplied = command.model_dump(include={"first_name", "middle_names", "last_name", "birth_date",
                                                     "administrative_gender"}, exclude_none=True)
             existing_pairs = {(item.system, item.value) for item in identifiers(session, patient_id)}
             if not set(pairs) <= existing_pairs or any(getattr(patient, key) != value for key, value in supplied.items()):
                 raise ClinicalError(409, "identifier_conflict")
+        systems = tuple(actor.identifier_systems)
+        patient = session.get(db.Patient, patient_id)
+        result = fhir_json(_patient_wire(session, patient, systems))
         final = session.execute(_patient_query(principal, PATIENT_CREATE).where(db.Patient.id == patient_id)
                                 .execution_options(populate_existing=True)).one_or_none()
-        if final is None or any(system not in final[0].identifier_systems for system, _ in pairs):
+        if final is None or tuple(final[0].identifier_systems) != systems or any(system not in systems for system, _ in pairs):
             raise ClinicalError(403, "exchange_forbidden")
-        result = _patient_wire(session, final[1], final[0].identifier_systems)
-        operation_audit(session, actor.id, "create" if created else "conditional-match", "Patient", patient_id)
-    return result, created
+        operation_audit(session, actor.id, "create" if created else "conditional-match", "Patient", patient_id,
+                        patient_id=patient_id)
+    return result, created, patient_id
 
 
 def _requester(session, reference):
@@ -209,7 +259,7 @@ def import_request(runtime, principal: MachinePrincipal, body: RequestInput, con
     if condition is not None and pair != condition:
         raise ClinicalError(412, "conditional_identifier_mismatch")
     facts = body.fields()
-    with runtime.transaction() as session:
+    with _exchange_transaction(runtime) as session:
         query = _patient_query(principal, REQUEST_CREATE).where(db.Patient.id == patient_id)
         scope = session.execute(query).one_or_none()
         if scope is None:
@@ -235,6 +285,7 @@ def import_request(runtime, principal: MachinePrincipal, body: RequestInput, con
               or session.execute(_request_query(principal, REQUEST_CREATE)
                                  .where(db.ExaminationRequest.id == row.id)).one_or_none() is None):
             raise ClinicalError(409, "identifier_conflict")
+        output = fhir_json(_request_wire(row))
         final = session.execute(
             _request_query(principal, REQUEST_CREATE)
             .where(db.ExaminationRequest.id == row.id, _patient_filter(db.FhirIntegration.id))
@@ -242,9 +293,9 @@ def import_request(runtime, principal: MachinePrincipal, body: RequestInput, con
         ).one_or_none()
         if final is None or token.system not in final[0].identifier_systems:
             raise ClinicalError(403, "exchange_forbidden")
-        operation_audit(session, actor.id, "create" if created else "conditional-match", "ServiceRequest", row.id)
-        output = _request_wire(row)
-    return output, created
+        operation_audit(session, actor.id, "create" if created else "conditional-match", "ServiceRequest", row.id,
+                        patient_id=patient_id)
+    return output, created, row.id
 
 
 def issued_scope(principal, permission, report_id=None):
@@ -284,10 +335,10 @@ def _report_wire(report, version, signature, patient_id):
     return result
 
 
-def reports(runtime, principal, *, identity=None, patient=None, after=None, count=10):
+def reports(runtime, principal, *, identity=None, patient=None, after=None, count=10, prepare=None):
     from .export import safety_for_versions
 
-    with runtime.transaction() as session:
+    with _exchange_transaction(runtime) as session:
         permission = REPORT_READ if identity else REPORT_SEARCH
         actor = integration(session, principal, permission)
         version = db.ReportVersion
@@ -316,9 +367,17 @@ def reports(runtime, principal, *, identity=None, patient=None, after=None, coun
             raise ClinicalError(409, "exchange_scope_changed")
         output = [_report_wire(report, version, signature, patient_id)
                   for _, report, version, signature, patient_id in page]
-        final = session.execute(query).all()
-        if [(r.id, v.id) for _, r, v, _, _ in rows] != [(r.id, v.id) for _, r, v, _, _ in final]:
-            raise ClinicalError(409, "exchange_scope_changed")
-        operation_audit(session, actor.id, "read" if identity else "search", "DiagnosticReport", identity,
-                        report_id=identity)
-    return output, (rows[count - 1][1].id if len(rows) > count else None)
+        following = rows[count - 1][1].id if len(rows) > count else None
+        result = prepare(output, following) if prepare else fhir_json(output[0])
+        candidate = query.with_only_columns(func.jsonb_build_array(db.Report.id, version.id).label("scope"),
+                                            maintain_column_froms=True).correlate(None)
+        _final_search(session, principal, permission, actor.id, candidate,
+                      [[str(report.id), str(selected.id)] for _, report, selected, _, _ in rows])
+        if identity:
+            operation_audit(session, actor.id, "read", "DiagnosticReport", identity, report_id=identity,
+                            patient_id=page[0][4], version_id=page[0][2].id)
+        else:
+            _audit_search(session, actor.id, "DiagnosticReport", [
+                (report.id, patient_id, report.id, selected.id) for _, report, selected, _, patient_id in page
+            ])
+    return result

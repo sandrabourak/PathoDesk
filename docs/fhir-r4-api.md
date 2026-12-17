@@ -32,7 +32,7 @@ Configure the following server-side settings only in an explicitly authorized lo
 | --- | --- |
 | `PATHODESK_ENVIRONMENT=development` | Required for synthetic operation |
 | `PATHODESK_FHIR_ENABLED=1` | Explicit opt-in |
-| `PATHODESK_FHIR_BASE_URL` | Loopback URL with explicit port ending in `/fhir/R4` |
+| `PATHODESK_FHIR_BASE_URL` | Loopback URL with explicit port and exact `/fhir/R4` |
 | `PATHODESK_FHIR_ISSUER` | Configured loopback Keycloak realm issuer with explicit port |
 | `PATHODESK_FHIR_AUDIENCE` | FHIR resource-server audience |
 | `PATHODESK_FHIR_INTROSPECTION_CLIENT` | Separate confidential client for token validation |
@@ -42,13 +42,20 @@ Configure the following server-side settings only in an explicitly authorized lo
 
 In Keycloak, provision a dedicated confidential sender with service accounts enabled and browser and direct password flows disabled. Assign the `pathodesk-fhir` client scope and an audience mapper for the FHIR resource server. Enable the mapper for access tokens and introspection. Set access tokens to at most five minutes. Provision the confidential introspection client separately without human or privileged administration roles. The resource audience can be the introspection client's ID when provider policy requires it. Record the service-account user's subject from the trusted realm. Leave the existing browser client and its MFA flow in their approved configuration. [Keycloak introspection](https://www.keycloak.org/securing-apps/oidc-layers)
 
-Provision the inactive machine attribution user and integration together as the migration owner. `scripts/manage-fhir-integration.py create` takes the label, sender client, service-account subject, selected `--permission` values and `--identifier-system` values. It returns an integration UUID. See the script's `--help` for the supported permissions. Use `enable` and `disable` to change activation. Use `grant INTEGRATION version VERSION` for an exact issued-version grant, or `grant` with `patient` or `request` for independent resource access. `revoke` removes the specified grant. Use a securely configured migration-owner connection and enter secrets using the local development credential procedure. Disable the integration during rotation, replace the relevant Keycloak secret in its intended consumer, then re-enable after verification.
+Provision the inactive machine attribution user and integration together as the migration owner. `scripts/manage-fhir-integration.py create` takes the label, sender client, service-account subject, selected `--permission` values and `--identifier-system` values. It returns an integration UUID. See the script's `--help` for the supported permissions. Use `enable` and `disable` to change activation. Use `grant INTEGRATION version VERSION` for an exact issued-version grant, or `grant` with `patient` or `request` for independent resource access. `revoke` removes the specified grant. Use the migration-owner connection in `PATHODESK_DATABASE_URL` with an explicit loopback host and port,
+the `pathodesk` database and schema, and the `pathodesk_migrator` login. Supply the password through the existing
+local credential procedure or a process-scoped `PGPASSWORD`. The command verifies the server-side database,
+session user, schema owner and migration head before it writes. The disposable test path accepts only
+`pathodesk_test_runner` and an isolated `pathodesk_test_<uuid>` schema in `pathodesk_test`. Disable the integration during rotation, replace the relevant Keycloak secret in its intended consumer, then re-enable after verification.
 
 The application role can read integration policy and grants. It cannot grant permissions or rewrite integration identities. The non-human attribution row cannot be activated or assigned human roles. Integrated clinical creation and exchange audit events record the actual integration UUID. A successful audited response represents release preparation and does not establish delivery or receipt.
 
 ## Clinical workflow and security boundary
 
-Patient import uses the existing registration and duplicate review logic. Accepted fields are one structured name, exact complete birth date, optional administrative gender and one or more approved external identifiers. The server allocates the internal and laboratory identifiers. A demographic duplicate requires human resolution. Plain POST with an already used identifier returns conflict. To retry idempotently send `If-None-Exist: identifier=urn%3Asynthetic%3Amrn%7CDEMO-1` using an identifier in the payload. Matching requires authorization and equivalent recorded facts. Ambiguous ownership fails the precondition. Sorted identifier locks serialize competing integration POSTs, with database uniqueness remaining authoritative against other writers.
+Patient import uses the existing registration and duplicate review logic. Accepted fields are one structured name, exact complete birth date, optional administrative gender and one or more approved external identifiers. The server allocates the internal and laboratory identifiers. A demographic duplicate requires human resolution. Plain POST with an already used identifier returns conflict. To retry idempotently send `If-None-Exist: identifier=urn%3Asynthetic%3Amrn%7CDEMO-1` using an identifier in the payload. Matching requires authorization and equivalent recorded facts. Ambiguous ownership fails the precondition. Sorted identifier locks serialize competing integration POSTs. A conditional match then locks the canonical
+patient row before comparing demographics or loading identifiers. Human corrections take the same row lock.
+The matched path acquires no demographic matching advisory lock. Database uniqueness remains authoritative
+against other writers.
 
 The ServiceRequest subset accepts a single external order identifier, an authorized local patient reference, `status: active`, `intent: order`, a verified examination concept or explicit text, optional authored date or zoned dateTime, optional established referring directory reference and optional notes. Unverified coded concepts and unsupported elements or extensions are rejected. Inbound specimen references are unavailable because there is no independent specimen grant contract. The order UUID is allocated at import and remains stable through accession. The order does not create a case or assert receipt. An authorized accessioning user supplies the `examination_request_id` and actual `date_received` through the existing case registration API. Only the matching patient can be linked. Unique, protected case linkage prevents re-accessioning the same request. The accession number remains independently allocated.
 
@@ -77,3 +84,45 @@ The integration supports R4 synthetic exchange. Complete external system interop
 The official HL7 Validator CLI 6.5.26 validated ten actual synthetic API responses as R4 4.0.1 with zero errors and zero notes. The cohort included the CapabilityStatement, OperationDefinition, OperationOutcome, Patient, ServiceRequest, DiagnosticReport, three search Bundles and the authorized document Bundle. The 43 warnings covered optional supporting-resource narrative, Observation performer and examination time, preferred Provenance activity coding and unavailable offline LOINC evidence. The CapabilityStatement advertises the R4 `json` shorthand. HTTP responses use `application/fhir+json`. [R4 CapabilityStatement format](https://hl7.org/fhir/R4/capabilitystatement-definitions.html#CapabilityStatement.format)
 
 The isolated Keycloak 26.8.2 workflow exercised simultaneous conditional creation, report-version grant revocation during generation and an audit failure that prevented release and rolled back an import. Synthetic response files and disposable database schemas were removed after verification.
+
+## Phase 12.4 corrective hardening
+
+Patient and ServiceRequest results are serialized before the final authorization statement. That statement
+checks current integration state, expiry, grants, search membership and namespace scope together. Identifier
+searches keep the entire initial namespace set as part of the decision, including for an empty result.
+DiagnosticReport searches prepare their complete Bundle and cursor before the final membership check.
+Imports, including conditional-create matches, finish serialization before success auditing and commit.
+Failed preparation or commit releases no clinical bytes. If delivery fails after commit, repeat the same
+conditional create to recover the existing authorized result.
+
+A document's exact-version grant permits release only when the integration can receive every external
+identifier namespace recorded for the historical Patient and examination request. The laboratory-assigned
+patient identifier, internal document/business identifiers, local references and terminology system URLs
+are evaluated according to their own roles. A scope mismatch denies the whole document. Identifiers are never
+removed from an immutable document to accommodate a narrower grant.
+
+The existing clinical audit endpoint exposes per-resource exchange events with canonical patient and, for
+report results, report and exact version associations. Search hits share a correlation identifier. The
+administrative endpoint exposes integration management, empty searches and rejected exchange requests
+without attaching unverified clinical identities. Events from earlier implementations remain append-only
+and entries missing a recorded association may not appear in the intended scoped history. Rate-limit
+rejections do not add a per-rejection audit write.
+
+Use the same test and validator procedures above. The Keycloak fixture provisions two independent
+machine clients in its disposable realm. It exercises the owner management CLI rather than inserting
+integration policy directly. The shared limit and Uvicorn logging tests run with the disposable backend
+regression suite.
+
+The corrective verification used the disposable PostgreSQL backend runner, the isolated two-client Keycloak
+runner, the existing live Chromium test, and HL7 Validator CLI 6.5.26 with R4 4.0.1 and `-tx n/a`.
+The backend ran 187 tests with 186 passing and the separate disposable demo test skipped. The focused
+FHIR suite ran 19 tests and the terminology suite ran 11, all passing. The two-client Keycloak and
+live Chromium workflows passed. Ten actual API fixtures had zero validator errors, 43 warnings and
+zero notes. Warnings cover the same offline terminology and optional resource guidance described above.
+
+The database tests exercise namespace changes after preparation, empty-search deactivation, exact-version
+and namespace document denial, canonical patient row locking, multipage grant revocation, shared rate
+counters, and real Uvicorn access-log suppression. Injected serialization, mandatory audit and deferred
+commit failures exercise non-release and rollback. The live provider run verifies Client Credentials and
+independent grants for two real service accounts. Individual malformed claims and provider response
+variants are isolated boundary tests rather than separate live Keycloak realm scenarios.

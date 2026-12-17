@@ -49,7 +49,7 @@ class IntegrationSettings:
                     or parsed.username or parsed.password or parsed.query or parsed.fragment or "\\" in value
                     or any(char.isspace() for char in value) or value.endswith("/") or not parsed.port):
                     raise ValueError
-            if (not base.endswith("/fhir/R4") or "/realms/" not in urlsplit(issuer).path
+            if (urlsplit(base).path != "/fhir/R4" or not base.isascii() or "/realms/" not in urlsplit(issuer).path
                 or len(key) != 32 or client in ("", HUMAN_CLIENT) or audience in ("", HUMAN_CLIENT) or not secret):
                 raise ValueError
         except (KeyError, ValueError):
@@ -79,11 +79,17 @@ def _claims(settings: IntegrationSettings, token: str) -> dict:
                     raw.extend(block)
                     if len(raw) > 32768:
                         raise ValueError
-        result = json.loads(raw)
+        def unique_claims(pairs):
+            claims = dict(pairs)
+            if len(claims) != len(pairs):
+                raise ValueError
+            return claims
+
+        result = json.loads(raw, object_pairs_hook=unique_claims)
         if not isinstance(result, dict):
             raise ValueError
         return result
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError, RecursionError):
         raise ClinicalError(503, "identity_provider_unavailable") from None
 
 

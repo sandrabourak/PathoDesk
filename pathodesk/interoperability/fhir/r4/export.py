@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+import json
 from enum import StrEnum
 import os
 from uuid import UUID
@@ -14,6 +15,7 @@ from ....authentication import Principal, verified_browser_principal
 from ....clinical_repository import ClinicalError, record
 from ....db_runtime import DatabaseFailure, DatabaseRuntime
 from ....permissions import OPERATING_LAB, assigned_permission_codes
+from ....numbering import LAB_SYSTEM
 from . import MappingError
 from .document import MAX_ENTRIES, _build_document
 from .identity import Namespaces
@@ -54,6 +56,7 @@ class ExportResult:
     payload: bytes | None = None
     unresolved_requirements: tuple[str, ...] = ()
     superseded: bool | None = None
+    disclosed_systems: frozenset[str] = frozenset()
 
 
 # The synthetic installation identity is fixed across deployments and workers.
@@ -203,14 +206,18 @@ def _make_payload(session, report, version, signature, patient_id, namespaces, r
     document = (_build_document(context, namespaces, document_version) if document_version
                 else _build_document(context, namespaces))
     validate_document(document, context, namespaces, document_version)
-    return ExportResult(ExportOutcome.VALID_BASE_R4, "base_r4_structure_verified", fhir_json(document))
+    systems = {item.system for item in context.patient.identifiers if item.system != LAB_SYSTEM}
+    if context.examination_request_json:
+        systems.update(item["system"] for item in json.loads(context.examination_request_json)["identifier"])
+    return ExportResult(ExportOutcome.VALID_BASE_R4, "base_r4_structure_verified", fhir_json(document),
+                        disclosed_systems=frozenset(systems))
 
 
 def _mapping_failure(error: MappingError) -> ExportResult:
     code = str(error)
     if code.startswith("exchange_safety_"):
         outcome = ExportOutcome.UNSAFE
-    elif code in {"export_access_denied", "export_session_invalid"}:
+    elif code in {"export_access_denied", "export_session_invalid", "export_identifier_scope_denied"}:
         outcome = ExportOutcome.UNAUTHORIZED
     elif code in {"historical_specimens_unavailable", "report_version_not_issued",
                   "unsupported_report_lifecycle", "unsupported_revision_kind"}:
@@ -275,10 +282,12 @@ def export_document(runtime: DatabaseRuntime, principal: Principal | MachinePrin
                     # Final decision is the statement snapshot, under the report
                     # lock. Later permission commits order after that decision.
                     if machine:
-                        final = session.execute(query).one_or_none()
+                        final = session.execute(query.execution_options(populate_existing=True)).one_or_none()
                         if (superseded or final is None or final[0].id != actor_id or final[2].id != version.id
                             or final[4] != patient_id):
                             raise MappingError("export_access_denied")
+                        if not result.disclosed_systems <= set(final[0].identifier_systems):
+                            raise MappingError("export_identifier_scope_denied")
                     elif _access(session, principal, report_id, selected) != patient_id:
                         raise MappingError("export_access_denied")
                     result = ExportResult(result.outcome, result.code, result.payload, superseded=superseded)
@@ -290,9 +299,13 @@ def export_document(runtime: DatabaseRuntime, principal: Principal | MachinePrin
             if result.outcome is ExportOutcome.UNAUTHORIZED:
                 recorded_version = None
             if machine:
-                operation_audit(session, actor_id, "document", "DiagnosticReport", recorded_version,
-                                status="success" if result.payload is not None else "denied",
-                                classification=result.code, report_id=report_id if recorded_version else None)
+                if result.payload is not None:
+                    operation_audit(session, actor_id, "document", "DiagnosticReport", report_id,
+                                    classification=result.code, report_id=report_id, patient_id=patient_id,
+                                    version_id=recorded_version)
+                else:
+                    operation_audit(session, actor_id, "document", "fhir", status="denied",
+                                    classification=result.code, action="fhir.security")
             else:
                 audit(session, principal.id if session.get(db.User, principal.id) else None,
                       "report.export", "report_version" if recorded_version else "export",

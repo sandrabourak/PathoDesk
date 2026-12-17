@@ -34,3 +34,5 @@ The [FHIR document service](fhir-r4-export.md) records report.export in its gene
 The final [FHIR export authorization decision](fhir-r4-export.md) precedes audit commit. A denied or failed export never returns clinical bytes and audit details omit the session lookup digest.
 
 FHIR operations write protected exchange events with integration attribution. See [FHIR audit and release boundaries](fhir-r4-api.md).
+
+Phase 12.4 corrective hardening records exchange releases with verified patient and report-version associations. Integration administration, empty searches and security denials appear under administrative audit permissions. Earlier records keep their original associations. [Exchange audit policy](fhir-r4-api.md#phase-124-corrective-hardening)
