@@ -29,7 +29,7 @@ Provenance is immutable attribution. Current supersession, correction warnings a
 
 ## Next packages
 
-- **12.2** Model terminology, coding systems and validation.
-- **12.3** Implement authorized serialization, document bundles, provenance, immutable historical references and clinical content validation. Resolve snapshot gaps and the dynamic safety representation.
+- **12.2** Implemented immutable [terminology values, local bindings and R4 datatypes](clinical-terminology.md). Authoritative expansion and deployment licensing remain future exchange work.
+- **12.3** Implement authorized serialization, document bundles, provenance, immutable historical references and clinical content validation. Verify deep immutability of historical mapping contexts and require the safety guard at the export boundary. Resolve snapshot gaps and the dynamic safety representation.
 - **12.4** Implement REST, integration identities and permissions, inbound operations, search, CapabilityStatement, OperationOutcome, request limits and exchange audit. Persist external order identities when required.
 - **12.5** Run official profile validation, independent exchange and security verification, and publish final capability documentation.

@@ -132,6 +132,7 @@ The [logical data dictionary](database-data-dictionary.md) documents proposed st
 ## 15. Interoperability
 
 - **IOP-01 · Foundation implemented in Phase 12.1.** Keep explicit URI namespaces and string values suitable for repeatable [FHIR R4 Patient.identifier](https://hl7.org/fhir/R4/patient-definitions.html#Patient.identifier) mapping. Avoid coupling to a single national healthcare system. The [R4 mapping foundation](fhir-r4-mapping.md) targets MII Pathology Report 2026.0.2. Profile validation and clinical exchange remain deferred.
+- **IOP-02 · Foundation implemented in Phase 12.2.** Preserve original terminology values, wording and release identity. Validate codes in context and distinguish local verification from authoritative terminology validation. See [clinical terminology](clinical-terminology.md).
 
 ## 16. Testing and maintainability
 
