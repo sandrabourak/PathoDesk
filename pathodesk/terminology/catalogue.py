@@ -221,9 +221,11 @@ class Catalogue:
         member = Coding(coding.system, coding.code, coding.version)
         if member in value_set.members or Coding(coding.system, coding.code) in value_set.members:
             return self.recognize(coding).outcome
-        # A release-specific input cannot be ruled out by a versionless member.
-        if value_set.complete and (coding.system, coding.code) not in value_set._pairs:
-            return Outcome.INVALID
+        if value_set.complete:
+            if (coding.system, coding.code) not in value_set._pairs:
+                return Outcome.INVALID
+            if coding.version is not None and self.recognize(coding).outcome is Outcome.VERIFIED:
+                return Outcome.INVALID
         return Outcome.UNKNOWN
 
     def validate(self, context: str, concept: CodeableConcept, *, alternative_justified: bool = False) -> Validation:

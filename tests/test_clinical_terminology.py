@@ -29,7 +29,7 @@ class TerminologyValuesTests(TestCase):
         })
         self.assertEqual(concept_fields(CodeableConcept(text="Uncoded finding")), {"text": "Uncoded finding"})
         self.assertEqual(coding_fields(Coding(LOCAL, "000")), {"system": LOCAL, "code": "000"})
-        self.assertNotIn("userSelected", coding_fields(replace(coding, user_selected=False)))
+        self.assertIs(coding_fields(replace(coding, user_selected=False))["userSelected"], False)
         with self.assertRaises(FrozenInstanceError):
             coding.code = "Changed"
         with self.assertRaises(TerminologyError):
@@ -112,6 +112,25 @@ assert 'fastapi' not in sys.modules and 'sqlalchemy' not in sys.modules
         self.assertEqual(catalogue.recognize(Coding(LOCAL, "00A", "1")).outcome, Outcome.VERIFIED)
         self.assertEqual(catalogue.recognize(Coding(LOCAL, "00a", "1")).outcome, Outcome.UNKNOWN)
         self.assertEqual(catalogue.recognize(Coding(LOCAL, "00A", "2")).outcome, Outcome.UNKNOWN)
+
+    def test_release_specific_membership_distinguishes_invalid_and_unknown(self):
+        exemplar = next(iter(self.catalogue.entries.values()))
+        entries = [replace(exemplar, coding=Coding(LOCAL, "release", version)) for version in ("1", "2")]
+        entries.append(replace(exemplar, coding=Coding(LOCAL, "unversioned")))
+        catalogue = Catalogue(
+            revision="synthetic", guide_version=MII_PATHOLOGY_VERSION, systems=[*self.catalogue.systems, LOCAL],
+            entries=[*self.catalogue.entries.values(), *entries], bindings=self.catalogue.bindings.values(),
+        )
+        exact = ValueSet("urn:fixture:releases", "1", frozenset({Coding(LOCAL, "release", "1")}), True)
+        expected = {"1": Outcome.VERIFIED, "2": Outcome.INVALID, "3": Outcome.UNKNOWN, None: Outcome.UNKNOWN}
+        for release, outcome in expected.items():
+            with self.subTest(release=release):
+                self.assertEqual(catalogue.contains(exact, Coding(LOCAL, "release", release)), outcome)
+        self.assertEqual(catalogue.contains(replace(exact, complete=False), Coding(LOCAL, "release", "2")),
+                         Outcome.UNKNOWN)
+        versionless = replace(exact, members=frozenset({Coding(LOCAL, "unversioned")}))
+        self.assertEqual(catalogue.contains(versionless, Coding(LOCAL, "unversioned")), Outcome.VERIFIED)
+        self.assertEqual(catalogue.contains(versionless, Coding(LOCAL, "unversioned", "1")), Outcome.UNKNOWN)
 
     def test_catalogue_rejects_malformed_and_ambiguous_data(self):
         catalogue = self.catalogue

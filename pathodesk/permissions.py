@@ -47,11 +47,11 @@ def active_roles(session, user_id):
     ).order_by(db.Role.name)))
 
 
-def effective_permissions(session, user_id, roles=None):
+def effective_permissions(session, user_id, roles=None, *, allow_development_override=True):
     from sqlalchemy import select
     from . import db_models as db
 
-    if development_override_id() == user_id and has_development_override(
+    if allow_development_override and development_override_id() == user_id and has_development_override(
         user_id, active_roles(session, user_id) if roles is None else roles,
     ):
         return PERMISSIONS

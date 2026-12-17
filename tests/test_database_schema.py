@@ -1627,6 +1627,64 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(len({item.correlation_id for item in signed_events}), 1)
                     self.assertCountEqual([item.action for item in signed_events],
                                           ["report.finalize", "report.authorize", "report.issue", "report.status_change"])
+                from pathodesk.authentication import Principal
+                from pathodesk.interoperability.fhir.r4.export import (
+                    ExportOutcome, ExportPurpose, Representation, VersionSelection, export_document,
+                )
+                from pathodesk.interoperability.fhir.r4.identity import Namespaces
+
+                def fhir(actor, version, representation=Representation.BASE_R4, *, report_id=None):
+                    principal = Principal(identities[actor], "Synthetic test principal", (), frozenset({"report.read"}))
+                    return export_document(app.state.database, principal, UUID(report_id or final_case["report_id"]),
+                                           version if isinstance(version, VersionSelection) else UUID(version),
+                                           purpose=ExportPurpose.SYNTHETIC_CLINICAL_REVIEW,
+                                           namespaces=Namespaces("https://pathodesk.example"), representation=representation)
+
+                exported = fhir("first", signed["version_id"])
+                self.assertEqual(exported.outcome, ExportOutcome.VALID_BASE_R4, exported.code)
+                self.assertEqual(json.loads(exported.payload)["entry"][0]["resource"]["resourceType"], "Composition")
+                self.assertIn(b"Synthetic second", exported.payload)
+                self.assertNotIn(b"Changed synthetic", exported.payload)
+                self.assertEqual(exported.payload, fhir("second", VersionSelection.LATEST_ISSUED).payload)
+                self.assertEqual(fhir("external", signed["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
+                self.assertEqual(fhir("first", signed["version_id"], report_id=str(other_report)).outcome,
+                                 ExportOutcome.UNAUTHORIZED)
+                self.assertEqual(fhir("first", signed["version_id"], Representation.MII).outcome,
+                                 ExportOutcome.PROFILE_UNRESOLVED)
+                with owner() as connection:
+                    event = tables["audit_events"]
+                    details = connection.execute(select(event.c.details).where(
+                        event.c.report_id == UUID(final_case["report_id"]), event.c.action == "report.export",
+                        event.c.outcome == "success").limit(1)).scalar_one()
+                    self.assertEqual(details["version_id"], signed["version_id"])
+                    self.assertNotIn("Synthetic diagnosis", str(details))
+                    connection.execute(insert(tables["issued_report_access"]).values(
+                        version_id=UUID(signed["version_id"]), user_id=identities["external"]))
+                self.assertEqual(fhir("external", signed["version_id"]).payload, exported.payload)
+                with owner() as connection:
+                    grants = tables["issued_report_access"]
+                    connection.execute(delete(grants).where(grants.c.version_id == UUID(signed["version_id"]),
+                                                            grants.c.user_id == identities["external"]))
+                self.assertEqual(fhir("external", signed["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_fhir_export() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'report.export' THEN
+                                RAISE EXCEPTION 'fixture FHIR audit failure' USING ERRCODE = '23514';
+                            END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_fhir_export BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_fhir_export()
+                    """)
+                try:
+                    denied_payload = fhir("first", signed["version_id"])
+                    self.assertEqual(denied_payload.outcome, ExportOutcome.UNAVAILABLE)
+                    self.assertIsNone(denied_payload.payload)
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_fhir_export ON audit_events")
                 for intent in ("preview", "export"):
                     self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
                 revisions_path = final_path + "/revisions"
@@ -1637,6 +1695,7 @@ class PostgreSQLSchemaTests(TestCase):
                 call("first", "POST", f"/reports/{other_report}/revisions", 404, json=start)
                 working = call("first", "POST", revisions_path, 201, json=start)
                 self.assertEqual(working["report_status"], "addendum_in_progress")
+                self.assertEqual(fhir("first", signed["version_id"]).outcome, ExportOutcome.UNSAFE)
                 call("second", "POST", revisions_path, 409, json=start)
                 self.assertEqual(call("second", "GET", final_path + "/finalized", 200)["version_id"], signed["version_id"])
                 self.assertIn("subject to an urgent correction", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
@@ -1671,6 +1730,8 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(appended["clinical_authorization"]["name"], "Synthetic second")
                 self.assertEqual(appended["letterhead"], signed["letterhead"])
                 self.assertIsNone(appended["urgent_warning"])
+                self.assertEqual(fhir("first", appended["version_id"]).outcome, ExportOutcome.UNSAFE)
+                self.assertEqual(fhir("external", appended["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
                 call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=false", 409)
                 historical_doc = call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=true", 200)
                 self.assertTrue(historical_doc["superseded"])
@@ -1723,6 +1784,20 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(later["version_number"], 4)
                 self.assertEqual(later["addenda"][0]["number"], 2)
                 self.assertEqual(later["carried_findings"], amended["carried_findings"])
+                for revision in call("first", "GET", followup_path, 200):
+                    if not revision["issued_version_id"]:
+                        continue
+                    attempt = {"revision_id": revision["revision_id"], "recipient": "Synthetic referrer",
+                               "organization": "Synthetic organization", "method": "Telephone",
+                               "communicated_at": datetime.now(timezone.utc).isoformat(),
+                               "information": "Synthetic issuance notification", "outcome": "successful"}
+                    call("first", "POST", final_path + "/revision-notifications", 204,
+                         json={**attempt, "notification_kind": "issued_revision"})
+                issued_revision = fhir("first", later["version_id"])
+                self.assertEqual(issued_revision.outcome, ExportOutcome.VALID_BASE_R4, issued_revision.code)
+                self.assertIn(b"Synthetic corrected supplementary finding", issued_revision.payload)
+                self.assertIn(b"Second synthetic supplementary finding", issued_revision.payload)
+                self.assertEqual(fhir("first", signed["version_id"]).payload, exported.payload)
                 from pathodesk import db_models
                 from pathodesk.clinical_finalization import issued_snapshot
                 from pathodesk.interoperability.fhir.r4.snapshot import document_context
@@ -1803,6 +1878,8 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(notification["notification_outstanding"], outcome != "successful")
                 self.assertEqual(len(notification["attempts"]), 3)
                 self.assertEqual(notification["attempts"][0]["recorded_by"], "Synthetic first")
+                self.assertEqual(fhir("first", later["version_id"]).outcome, ExportOutcome.UNSAFE)
+                self.assertEqual(fhir("first", replacement["version_id"]).outcome, ExportOutcome.VALID_BASE_R4)
                 version_history = call("first", "GET", final_path + "/issued-versions?history=true", 200)
                 self.assertEqual([row["revision_type"] for row in version_history],
                                  ["amendment", "addendum", "amendment", "addendum", "original"])

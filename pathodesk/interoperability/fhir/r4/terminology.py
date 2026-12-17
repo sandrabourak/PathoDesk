@@ -1,9 +1,9 @@
 """Allowlisted R4 terminology datatype representations."""
 
 from decimal import Decimal
-import json
 
 from ....terminology.values import CodeableConcept, Coding, Quantity
+from .serialization import fhir_json
 
 
 def coding_fields(coding: Coding) -> dict[str, str | bool]:
@@ -11,8 +11,8 @@ def coding_fields(coding: Coding) -> dict[str, str | bool]:
     for key, value in (("version", coding.version), ("display", coding.display)):
         if value is not None:
             result[key] = value
-    if coding.user_selected is True:
-        result["userSelected"] = True
+    if coding.user_selected is not None:
+        result["userSelected"] = coding.user_selected
     return result
 
 
@@ -40,8 +40,4 @@ def quantity_fields(quantity: Quantity) -> dict[str, Decimal | str]:
 
 def quantity_json(quantity: Quantity) -> str:
     """Encode the datatype with a decimal JSON number and original fractional precision."""
-    fields = quantity_fields(quantity)
-    return "{" + ",".join(
-        json.dumps(key) + ":" + (format(value, "f") if isinstance(value, Decimal) else json.dumps(value))
-        for key, value in fields.items()
-    ) + "}"
+    return fhir_json(quantity_fields(quantity)).decode("utf-8")

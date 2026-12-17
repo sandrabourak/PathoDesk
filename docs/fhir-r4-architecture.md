@@ -25,11 +25,15 @@ An invoking service explicitly supplies a stable, allocated HTTPS identifier nam
 
 Future services deny by default and check live database-backed grants, laboratory ownership, exact issued-version access and every referenced resource in the bounded graph. Access to one report grants no general patient-record access. Machine integrations need distinct service identities and resource-level grants. Existing human login, MFA, restricted database identities and audit controls remain authoritative.
 
-Provenance is immutable attribution. Current supersession, correction warnings and communication obligations are independently evaluated. `require_safe_exchange()` rejects unknown or unrepresented affected states. A future exporter must use that boundary until it can display the applicable safety information explicitly. Mapping failures carry fixed codes. Log neither clinical input nor validation payloads. Validate inbound resource types, IDs and local references, bound payload and collection sizes, limit requests, allowlist extensions, escape narrative, and reject remote or cross-patient references before retrieval. Remote URLs may appear as identifier systems and are never dereferenced by these helpers.
+Provenance is immutable attribution. Current supersession, correction warnings and communication obligations are independently evaluated. `require_safe_exchange()` rejects unknown or unrepresented affected states. The export service applies that boundary before releasing bytes. Explicit external representation of affected safety states remains deferred. Mapping failures carry fixed codes. Log neither clinical input nor validation payloads. Validate inbound resource types, IDs and local references, bound payload and collection sizes, limit requests, allowlist extensions, escape narrative, and reject remote or cross-patient references before retrieval. Remote URLs may appear as identifier systems and are never dereferenced by these helpers.
 
 ## Next packages
 
 - **12.2** Implemented immutable [terminology values, local bindings and R4 datatypes](clinical-terminology.md). Authoritative expansion and deployment licensing remain future exchange work.
-- **12.3** Implement authorized serialization, document bundles, provenance, immutable historical references and clinical content validation. Verify deep immutability of historical mapping contexts and require the safety guard at the export boundary. Resolve snapshot gaps and the dynamic safety representation.
+- **12.3** Implemented [authorized base R4 document export](fhir-r4-export.md), including historical references, provenance and mandatory safety evaluation.
 - **12.4** Implement REST, integration identities and permissions, inbound operations, search, CapabilityStatement, OperationOutcome, request limits and exchange audit. Persist external order identities when required.
 - **12.5** Run official profile validation, independent exchange and security verification, and publish final capability documentation.
+
+## Phase 12.3 export
+
+The [authorized document service](fhir-r4-export.md) constructs and validates historical base R4 documents. Secured REST exchange and official conformance verification remain in Phases 12.4 and 12.5.
