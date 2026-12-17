@@ -1723,6 +1723,27 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(later["version_number"], 4)
                 self.assertEqual(later["addenda"][0]["number"], 2)
                 self.assertEqual(later["carried_findings"], amended["carried_findings"])
+                from pathodesk import db_models
+                from pathodesk.clinical_finalization import issued_snapshot
+                from pathodesk.interoperability.fhir.r4.snapshot import document_context
+
+                with owner() as connection, Session(bind=connection) as session:
+                    report_row = session.get(db_models.Report, UUID(final_case["report_id"]))
+                    case_patient_id = session.get(db_models.Case, report_row.case_id).patient_id
+                    original, signature = issued_snapshot(session, report_row.id, version_id=UUID(signed["version_id"]))
+                    historical = document_context(report_row, original, signature, session.scalars(
+                        select(db_models.SpecimenFindings).where(db_models.SpecimenFindings.report_version_id == original.id)),
+                        case_patient_id=case_patient_id)
+                    self.assertEqual(historical.patient.given_names, signed["draft"]["patient"]["given_names"])
+                    self.assertEqual(historical.clinical_author.name, "Synthetic second")
+                    self.assertEqual(historical.statuses.diagnostic_report, "final")
+                    newest, signature = issued_snapshot(session, report_row.id)
+                    current = document_context(report_row, newest, signature, session.scalars(
+                        select(db_models.SpecimenFindings).where(db_models.SpecimenFindings.report_version_id == newest.id)),
+                        case_patient_id=case_patient_id)
+                    self.assertEqual(current.statuses.diagnostic_report, "appended")
+                    self.assertEqual(current.carried_findings[0].number, 1)
+                    self.assertEqual(current.addenda[0].number, 2)
                 urgent = {**amendment, "base_version_id": later["version_id"], "impact": "urgent"}
                 pending = call("first", "POST", revisions_path, 201, json=urgent)
                 concern_id = pending["revision_metadata"]["revision_id"]

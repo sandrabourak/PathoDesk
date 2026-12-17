@@ -110,3 +110,8 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **11.3 · Implemented.** [Report finalization, signing and issuance](report-finalization.md).
 - **11.4 · Implemented.** [Amendments and addenda](report-revisions.md).
 - **11.5 · Implemented.** [Report history and administrative audit interface](audit.md#retrieval-and-deployment).
+
+## Phase 12 · FHIR interoperability
+
+- **12.1 · Implemented.** [FHIR R4 architecture and mapping foundations](fhir-r4-architecture.md).
+- **12.2–12.5 · Planned.** Terminology, authorized document export, secured REST exchange and official conformance verification.
