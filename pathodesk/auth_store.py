@@ -99,6 +99,10 @@ class AuthStore:
                 return None
             return revised
 
+    def session_digest(self, key: str) -> bytes:
+        """Return the opaque database lookup key for an authenticated cookie."""
+        return self._identity("session", key)[0]
+
     def confirm(self, key, *, activity):
         """Recheck after provider I/O. A concurrent delete or expiry cannot be reversed."""
         digest, _ = self._identity("session", key)

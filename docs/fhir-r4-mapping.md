@@ -51,3 +51,5 @@ The pinned MII examination request StructureDefinition patterns intent as `order
 ## Implemented document mapping
 
 See the [export contract](fhir-r4-export.md) for the subset implemented against issued snapshots, historical attribution, and safety cases that fail closed.
+
+The [corrective export contract](fhir-r4-export.md) documents ordered subject and document narratives, historical reference displays and scope of attestation for consolidated addenda.

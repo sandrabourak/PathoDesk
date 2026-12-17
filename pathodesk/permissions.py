@@ -48,15 +48,20 @@ def active_roles(session, user_id):
 
 
 def effective_permissions(session, user_id, roles=None, *, allow_development_override=True):
-    from sqlalchemy import select
-    from . import db_models as db
-
     if allow_development_override and development_override_id() == user_id and has_development_override(
         user_id, active_roles(session, user_id) if roles is None else roles,
     ):
         return PERMISSIONS
-    return frozenset(session.scalars(
+    return frozenset(session.scalars(assigned_permission_codes(user_id)))
+
+
+def assigned_permission_codes(user_id):
+    """Database permission projection, reusable in a single authorization statement."""
+    from sqlalchemy import select
+    from . import db_models as db
+
+    return (
         select(db.Permission.code).join(db.RolePermission).join(db.Role).join(db.UserRole)
         .where(db.UserRole.user_id == user_id, db.Role.is_active.is_(True),
                db.Role.name.in_(tuple(ROLE_DEFAULTS)), db.Permission.code.in_(PERMISSIONS))
-    ))
+    )

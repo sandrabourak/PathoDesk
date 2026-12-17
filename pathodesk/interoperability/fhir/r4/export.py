@@ -5,14 +5,14 @@ from enum import StrEnum
 import os
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, literal, or_, select, text
 
 from .... import clinical_finalization as clinical, db_models as db
 from ....audit import audit
 from ....authentication import Principal
 from ....clinical_repository import ClinicalError, record
 from ....db_runtime import DatabaseFailure, DatabaseRuntime
-from ....permissions import OPERATING_LAB, effective_permissions
+from ....permissions import OPERATING_LAB, assigned_permission_codes
 from . import MappingError
 from .document import MAX_ENTRIES, _build_document
 from .identity import Namespaces
@@ -50,56 +50,102 @@ class ExportResult:
     code: str
     payload: bytes | None = None
     unresolved_requirements: tuple[str, ...] = ()
+    superseded: bool | None = None
 
 
-def _access(session, principal: Principal, report_id: UUID, version_id: UUID | None, *, lock_user=False) -> UUID:
-    # Only authoritative assigned grants apply, including for development administrators.
-    user = session.get(db.User, principal.id, populate_existing=True, with_for_update={"read": True} if lock_user else None)
-    if not user or not user.is_active or not user.synthetic_access or user.laboratory_id != OPERATING_LAB:
+# The synthetic installation identity is fixed across deployments and workers.
+_SYNTHETIC_NAMESPACES = Namespaces("https://pathodesk.example")
+
+
+def _access(session, principal: Principal, report_id: UUID, version_id: UUID | None) -> UUID:
+    # All facts, including grants maintained directly by a database owner, are
+    # evaluated in one PostgreSQL READ COMMITTED statement snapshot.
+    codes = assigned_permission_codes(principal.id)
+    grant = db.IssuedReportAccess
+    exact_access = (select(grant.version_id).join(db.ReportVersion, db.ReportVersion.id == grant.version_id)
+                    .where(grant.version_id == version_id, grant.user_id == principal.id,
+                           db.ReportVersion.report_id == report_id).exists())
+    allowed = or_(literal("report.read").in_(codes), and_(literal("issued.read").in_(codes), exact_access))
+    state = db.BrowserAuthState
+    live_session = select(state.key_hash).where(
+        state.key_hash == principal.session_digest, state.kind == "session",
+        state.valid_until > func.statement_timestamp(),
+    ).exists()
+    row = session.execute(
+        select(db.User.session_generation, db.Patient.id, live_session.label("session_active"))
+        .select_from(db.User).join(db.Report, db.Report.id == report_id)
+        .join(db.Case, db.Case.id == db.Report.case_id).join(db.Patient, db.Patient.id == db.Case.patient_id)
+        .where(db.User.id == principal.id, db.User.is_active.is_(True), db.User.synthetic_access.is_(True),
+               db.User.laboratory_id == OPERATING_LAB, db.Patient.laboratory_id == OPERATING_LAB, allowed)
+    ).one_or_none()
+    if row is None:
         raise MappingError("export_access_denied")
-    permissions = effective_permissions(session, user.id, allow_development_override=False)
-    if "report.read" not in permissions:
-        grant = db.IssuedReportAccess
-        if "issued.read" not in permissions or version_id is None or session.scalar(
-            select(grant.version_id).join(db.ReportVersion, db.ReportVersion.id == grant.version_id)
-            .where(grant.version_id == version_id, grant.user_id == user.id, db.ReportVersion.report_id == report_id)
-        ) is None:
-            raise MappingError("export_access_denied")
-    patient_id = session.scalar(select(db.Patient.id).join(db.Case, db.Case.patient_id == db.Patient.id)
-                                .join(db.Report, db.Report.case_id == db.Case.id)
-                                .where(db.Report.id == report_id, db.Patient.laboratory_id == OPERATING_LAB))
-    if patient_id is None:
-        raise MappingError("export_access_denied")
-    return patient_id
+    if not row.session_active or row.session_generation != principal.session_generation:
+        raise MappingError("export_session_invalid")
+    return row.id
 
 
-def _safety(session, report_id: UUID, version_id: UUID) -> None:
+def _safety(session, report_id: UUID, version_id: UUID) -> bool:
+    limit = 4096
     try:
-        followup = clinical.revision_followup(session, report_id, safety_event_limit=4096)
+        version = db.ReportVersion
+        signature = db.ReportVersionAuthorization
+        rows = list(session.execute(select(version.id, version.version_number, version.previous_version_id,
+                                           version.case_id, version.sealed_at, signature.authorized_at,
+                                           signature.issued_at, version.review_state_snapshot["revision_metadata"])
+                                    .join(signature, signature.report_version_id == version.id)
+                                    .where(version.report_id == report_id, signature.issued_at.is_not(None))
+                                    .order_by(version.version_number).limit(limit + 1)))
+        followup = clinical.revision_followup(session, report_id, safety_event_limit=limit)
+        positions = {str(row.id): index for index, row in enumerate(rows)}
+        if not rows or len(rows) > limit or str(version_id) not in positions:
+            raise ValueError
+        issued_items = {}
+        references = {item["revision_id"]: item for item in followup}
+        for item in followup:
+            base = positions[item["base_version_id"]]
+            if item.get("concern_id") and positions[references[item["concern_id"]]["base_version_id"]] > base:
+                raise ValueError
+            issued = item["issued_version_id"]
+            if issued:
+                if issued in issued_items or positions[issued] != base + 1:
+                    raise ValueError
+                issued_items[issued] = item
+        for index, row in enumerate(rows):
+            predecessor = rows[index - 1] if index else None
+            if (row.version_number != index + 1 or row.sealed_at is None
+                or not row.sealed_at <= row.authorized_at <= row.issued_at
+                or row.previous_version_id != (predecessor.id if predecessor else None)
+                or predecessor and (predecessor.case_id != row.case_id or predecessor.issued_at > row.authorized_at)):
+                raise ValueError
+            metadata = row[-1]
+            if predecessor:
+                item = issued_items[str(row.id)]
+                if (metadata["revision_id"] != item["revision_id"]
+                    or metadata["revision_type"] != item["revision_type"]
+                    or metadata["base_version_id"] != str(predecessor.id)):
+                    raise ValueError
+            elif metadata is not None:
+                raise ValueError
+        selected = positions[str(version_id)]
         require_safe_exchange(
-            urgent_warning=bool(clinical.urgent_warning(session, report_id, version_id, followup=followup)),
-            correction_issued=clinical.correction_issued(session, report_id, version_id, followup=followup),
+            urgent_warning=any(item["urgent_pending"] for item in followup),
+            correction_issued=any(item.get("correction_version_id")
+                                  and selected < positions[item["correction_version_id"]] for item in followup),
             notification_outstanding=any(item["notification_outstanding"] for item in followup),
         )
         if any(item["active_revision"] and item["warning_outstanding"] and not item.get("resolved_at")
                for item in followup):
             raise MappingError("exchange_safety_state_unrepresented")
-    except (AttributeError, ClinicalError, KeyError, TypeError):
+        return selected != len(rows) - 1
+    except MappingError:
+        raise
+    except (AttributeError, ClinicalError, KeyError, TypeError, ValueError):
         raise MappingError("exchange_safety_state_unknown") from None
-
-
-def _lineage(session, report, version, signature) -> None:
-    if version.previous_version_id is None:
-        return
-    predecessor, prior = clinical.issued_snapshot(session, report.id, version_id=version.previous_version_id)
-    if (predecessor.case_id != version.case_id or predecessor.version_number + 1 != version.version_number
-        or prior.issued_at > signature.authorized_at):
-        raise MappingError("inconsistent_revision_lineage")
 
 
 def _make_payload(session, report, version, signature, patient_id, namespaces, representation):
     _safety(session, report.id, version.id)
-    _lineage(session, report, version, signature)
     findings = list(session.scalars(select(db.SpecimenFindings)
                                    .where(db.SpecimenFindings.report_version_id == version.id)
                                    .limit(MAX_ENTRIES + 1)))
@@ -116,7 +162,7 @@ def _make_payload(session, report, version, signature, patient_id, namespaces, r
                                      "complete_profile_validation"),
         )
     document = _build_document(context, namespaces)
-    validate_document(document, context)
+    validate_document(document, context, namespaces)
     return ExportResult(ExportOutcome.VALID_BASE_R4, "base_r4_structure_verified", fhir_json(document))
 
 
@@ -124,7 +170,7 @@ def _mapping_failure(error: MappingError) -> ExportResult:
     code = str(error)
     if code.startswith("exchange_safety_"):
         outcome = ExportOutcome.UNSAFE
-    elif code == "export_access_denied":
+    elif code in {"export_access_denied", "export_session_invalid"}:
         outcome = ExportOutcome.UNAUTHORIZED
     elif code in {"historical_specimens_unavailable", "report_version_not_issued",
                   "unsupported_report_lifecycle", "unsupported_revision_kind"}:
@@ -135,22 +181,23 @@ def _mapping_failure(error: MappingError) -> ExportResult:
 
 
 def export_document(runtime: DatabaseRuntime, principal: Principal, report_id: UUID,
-                    selection: UUID | VersionSelection, *, purpose: ExportPurpose, namespaces: Namespaces,
+                    selection: UUID | VersionSelection, *, purpose: ExportPurpose,
                     representation: Representation) -> ExportResult:
     """Return bytes only after a protected audit commit for a live, trusted principal.
 
     Synthetic clinical review is the only approved purpose here. Future HTTP callers
     must authenticate the principal using the existing request authentication boundary.
     """
-    if (os.environ.get("PATHODESK_ENVIRONMENT") == "production" or not isinstance(principal, Principal)
-        or purpose is not ExportPurpose.SYNTHETIC_CLINICAL_REVIEW
-        or not isinstance(representation, Representation) or not isinstance(namespaces, Namespaces)
+    if (os.environ.get("PATHODESK_ENVIRONMENT") != "development" or not isinstance(principal, Principal)
+        or principal.session_digest is None or purpose is not ExportPurpose.SYNTHETIC_CLINICAL_REVIEW
+        or not isinstance(representation, Representation)
         or not isinstance(report_id, UUID) or not report_id.int
         or not (isinstance(selection, UUID) and selection.int or selection is VersionSelection.LATEST_ISSUED)):
         return ExportResult(ExportOutcome.UNAUTHORIZED, "export_scope_denied")
     selected = selection if isinstance(selection, UUID) else None
     try:
         with runtime.transaction() as session:
+            session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             recorded_version = None
             try:
                 patient_id = _access(session, principal, report_id, selected)
@@ -158,11 +205,14 @@ def export_document(runtime: DatabaseRuntime, principal: Principal, report_id: U
                 report = record(session, db.Report, report_id, lock=True)
                 version, signature = clinical.issued_snapshot(session, report.id, version_id=selected)
                 recorded_version = version.id
-                result = _make_payload(session, report, version, signature, patient_id, namespaces, representation)
+                result = _make_payload(session, report, version, signature, patient_id, _SYNTHETIC_NAMESPACES, representation)
                 if result.payload is not None:
-                    if _access(session, principal, report_id, selected, lock_user=True) != patient_id:
+                    superseded = _safety(session, report.id, version.id)
+                    # Final decision is the statement snapshot, under the report
+                    # lock. Later permission commits order after that decision.
+                    if _access(session, principal, report_id, selected) != patient_id:
                         raise MappingError("export_access_denied")
-                    _safety(session, report.id, version.id)
+                    result = ExportResult(result.outcome, result.code, result.payload, superseded=superseded)
             except MappingError as error:
                 result = _mapping_failure(error)
             except ClinicalError as error:

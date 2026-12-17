@@ -50,23 +50,31 @@ class _Graph:
         self.version = context.version_id
         self.entries = {}
 
+    def reference(self, kind: Resource, identity: UUID) -> dict:
+        return {"reference": document_reference(document_entry_id(self.version, kind, identity))}
+
     def add(self, kind: Resource, identity: UUID, **fields: object) -> dict:
-        url = document_reference(document_entry_id(self.version, kind, identity))
+        reference = self.reference(kind, identity)
+        url = reference["reference"]
         resource = {"resourceType": kind.value, "id": str(identity), **fields}
         if url in self.entries and self.entries[url]["resource"] != resource:
             raise MappingError("conflicting_historical_resource")
         if len(self.entries) >= MAX_ENTRIES and url not in self.entries:
             raise MappingError("fhir_resource_limit")
         self.entries[url] = {"fullUrl": url, "resource": resource}
-        return {"reference": url}
+        return reference
 
 
 def _author(graph: _Graph, actor: Attribution) -> dict:
     reference = document_reference(document_entry_id(graph.version, Resource.PRACTITIONER, actor.actor_id))
+    name = _name((), None, display=actor.name, title=actor.title)
     if reference not in graph.entries:
-        graph.add(Resource.PRACTITIONER, actor.actor_id, name=[_name((), None, display=actor.name, title=actor.title)])
-    display = " ".join(part for part in (actor.title, actor.name) if part)
-    return {"reference": reference, "display": display}
+        graph.add(Resource.PRACTITIONER, actor.actor_id, name=[name])
+    else:
+        names = graph.entries[reference]["resource"]["name"]
+        if name not in names:
+            names.append(name)
+    return {"reference": reference, "display": _author_display(actor)}
 
 
 def _specimens(graph: _Graph, context: DocumentContext, namespaces: Namespaces, subject: dict):
@@ -98,11 +106,27 @@ def _specimens(graph: _Graph, context: DocumentContext, namespaces: Namespaces, 
     return specimens, results, sections
 
 
+def _author_display(actor: Attribution) -> str:
+    return " ".join(part for part in (actor.title, actor.name) if part)
+
+
+def _patient_narrative(context: DocumentContext) -> dict:
+    patient = context.patient
+    name = " ".join(part for part in (patient.given_names, patient.family_name) if part)
+    lines = ["Patient" + (f": {name}" if name else "")]
+    lines.extend(f"Identifier ({item.system}): {item.value}" for item in patient.identifiers)
+    if patient.birth_date:
+        lines.append(f"Date of birth: {patient.birth_date}")
+    if patient.administrative_gender:
+        lines.append(f"Administrative gender: {patient.administrative_gender}")
+    return _narrative(lines)
+
+
 def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
     graph = _Graph(context)
     patient = context.patient_fields()
     patient.pop("id")
-    subject = graph.add(Resource.PATIENT, context.patient.id, **patient)
+    subject = graph.add(Resource.PATIENT, context.patient.id, text=_patient_narrative(context), **patient)
     author = _author(graph, context.clinical_author)
     signer = _author(graph, context.revision_author)
     issued = context.issuance.issued_at.isoformat()
@@ -117,7 +141,14 @@ def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
                                 **_present(address=[{"line": list(lab["address"])}] if lab.get("address") else None))
                       if context.laboratory_id else {"display": lab_name})
     accession = context.case.accession_number
-    header = [f"Accession: {accession}", *lab_lines]
+    header = [f"Accession: {accession}", *lab_lines,
+              f"Clinical version: {context.version_number} ({context.issuance.revision.value})",
+              f"Report findings authorized by {_author_display(context.clinical_author)} "
+              f"at {context.clinical_author.authorized_at.isoformat()}",
+              f"Issued: {issued}"]
+    if context.original_author != context.clinical_author:
+        header.append(f"Original report authorized by {_author_display(context.original_author)} "
+                      f"at {context.original_author.authorized_at.isoformat()}")
     header.extend(f"{label}: {value}" for label, value in (
         ("Report date", context.report_date), ("Received", context.case.date_received),
         ("Requesting physician", context.case.requesting_physician), ("Requesting service", context.case.requesting_service),
@@ -146,7 +177,7 @@ def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
                  f"Authorized: {item.author.authorized_at.isoformat()}", f"Issued: {item.issued_at.isoformat()}"]
         if item.reason:
             lines.append(f"Reason: {item.reason}")
-        supplements.append({"title": title, "text": _narrative(lines), "entry": [_author(graph, item.author)]})
+        supplements.append({"title": title, "text": _narrative(lines), "author": [_author(graph, item.author)]})
     report = graph.add(Resource.REPORT, context.report_id, status=context.statuses.diagnostic_report,
                        code=_concept(Context.REPORT_CODE), subject=subject, issued=issued, specimen=specimens,
                        identifier=[namespaces.business_identifier(IdentifierKind.REPORT, accession)],
@@ -158,23 +189,29 @@ def _build_document(context: DocumentContext, namespaces: Namespaces) -> dict:
     relationships = [{"code": "appends" if context.statuses.diagnostic_report == "appended" else "replaces",
                       "targetIdentifier": namespaces.business_identifier(IdentifierKind.DOCUMENT, str(bundle_id(predecessor)))}
                      ] if predecessor else None
+    appended = context.statuses.diagnostic_report == "appended"
     composition = graph.add(
         Resource.COMPOSITION, context.composition_id, status=context.statuses.composition,
-        type=_concept(Context.REPORT_CODE), subject=subject, date=authorized, author=[author] if author == signer else [author, signer],
-        title="Pathology report", attester=[{"mode": "professional", "time": authorized, "party": signer}],
+        type=_concept(Context.REPORT_CODE), subject=subject, date=authorized, author=[author],
+        title="Pathology report", text=_narrative(header),
         section=[{"title": "Pathology report", "code": _concept(Context.COMPOSITION_REPORT_SECTION),
-                  "text": _narrative(header), "entry": [report, *referral], "section": [*clinical, *sections, *supplements]}],
-        **_present(relatesTo=relationships, custodian=laboratory),
+                  "entry": [report, *referral], "section": [*clinical, *sections, *supplements]}],
+        **_present(relatesTo=relationships, custodian=laboratory,
+                   attester=None if appended else [{"mode": "professional", "time": authorized, "party": signer}]),
     )
-    original = _author(graph, context.original_author)
-    issuance_actor = signer if context.issuance.issued_by == context.revision_author.actor_id else graph.add(
-        Resource.PRACTITIONER, context.issuance.issued_by)
-    for event, time, actor in (("Clinical authorization", authorized, signer), ("Issuance", issued, issuance_actor),
-                               ("Original clinical attribution", context.original_author.authorized_at.isoformat(), original)):
-        # Provenance activity is independent of the export actor.
+    if context.issuance.issued_by == context.revision_author.actor_id:
+        issuance_actor = signer
+    else:
+        issuance_actor = graph.reference(Resource.PRACTITIONER, context.issuance.issued_by)
+        if issuance_actor["reference"] not in graph.entries:
+            graph.add(Resource.PRACTITIONER, context.issuance.issued_by)
+    activities = [("Issuance", issued, issuance_actor)]
+    if not appended:
+        activities.append(("Clinical authorization", authorized, signer))
+    for event, time, actor in activities:
         graph.add(Resource.PROVENANCE, uuid5(context.composition_id, event),
                   target=[composition, report], recorded=time, activity={"text": event}, agent=[{"who": actor}])
     first = graph.entries.pop(composition["reference"])
-    return {"resourceType": "Bundle", "id": str(identity), "type": "document",
+    return {"resourceType": "Bundle", "id": str(identity), "type": "document", "meta": {"lastUpdated": issued},
             "identifier": namespaces.business_identifier(IdentifierKind.DOCUMENT, str(identity)),
             "timestamp": issued, "entry": [first, *graph.entries.values()]}

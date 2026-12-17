@@ -117,3 +117,5 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **12.2 · Implemented.** [Clinical terminology values, catalogue and R4 datatypes](clinical-terminology.md).
 - **12.3 ? Implemented.** [Authorized synthetic base R4 document export](fhir-r4-export.md).
 - **12.4?12.5 ? Planned.** Secured REST exchange and official conformance verification.
+
+Phase 12.3 corrective verification and remaining Phase 12.4 prerequisites are documented in the [FHIR export contract](fhir-r4-export.md).

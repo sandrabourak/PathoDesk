@@ -30,3 +30,5 @@ Open **Audit log** in Administration to view administrative and security events.
 Migration `0012_audit_access` adds history indexes and grants the capabilities through the existing role catalogue. It leaves historical event rows intact. Use the [Windows updater](gui.md#update-and-restart) to back up, migrate and reconcile grants. The configured local Development Superadmin can use both audit endpoints. Ordinary Administrators receive administrative and security history. External clinicians cannot retrieve internal history.
 
 The [FHIR document service](fhir-r4-export.md) records report.export in its generation transaction. An event records representation and outcome without storing the payload. Generation does not establish delivery or acknowledgement.
+
+The final [FHIR export authorization decision](fhir-r4-export.md) precedes audit commit. A denied or failed export never returns clinical bytes and audit details omit the session lookup digest.

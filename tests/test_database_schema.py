@@ -1553,6 +1553,7 @@ class PostgreSQLSchemaTests(TestCase):
                 final_path = f"/reports/{final_case['report_id']}"
                 final_case_path = f"/cases/{final_case['id']}"
                 call("accession", "POST", final_case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
+                call("accession", "POST", final_case_path + "/specimens", 201, json={"specimen_name": "Synthetic excision"})
                 call("accession", "PUT", final_case_path + "/assignment", 200, json={
                     "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
                 })
@@ -1565,6 +1566,11 @@ class PostgreSQLSchemaTests(TestCase):
                 verify_fresh("second")
                 call("second", "POST", final_path + "/finalize", 422, json=finalize_command)
                 pending["draft"]["sections"]["diagnosis"] = "Synthetic diagnosis for authorization"
+                pending["draft"]["case"]["specimens"][0]["sections"].update(
+                    gross_description="Synthetic gross tissue < 4 mm & intact.",
+                    microscopic_description="Synthetische Schleimhaut mit \u00c4nderungen.",
+                )
+                pending["draft"]["case"]["specimens"][1]["sections"]["immunohistochemistry"] = "Synthetic stain narrative."
                 pending["draft"]["diagnosis_review_required"] = True
                 reviewed = call("second", "PUT", final_path + "/draft", 200, json={
                     **{key: finalize_command[key] for key in ("lease_id", "revision")}, "draft": pending["draft"],
@@ -1627,22 +1633,36 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(len({item.correlation_id for item in signed_events}), 1)
                     self.assertCountEqual([item.action for item in signed_events],
                                           ["report.finalize", "report.authorize", "report.issue", "report.status_change"])
-                from pathodesk.authentication import Principal
                 from pathodesk.interoperability.fhir.r4.export import (
                     ExportOutcome, ExportPurpose, Representation, VersionSelection, export_document,
                 )
-                from pathodesk.interoperability.fhir.r4.identity import Namespaces
 
-                def fhir(actor, version, representation=Representation.BASE_R4, *, report_id=None):
-                    principal = Principal(identities[actor], "Synthetic test principal", (), frozenset({"report.read"}))
-                    return export_document(app.state.database, principal, UUID(report_id or final_case["report_id"]),
-                                           version if isinstance(version, VersionSelection) else UUID(version),
-                                           purpose=ExportPurpose.SYNTHETIC_CLINICAL_REVIEW,
-                                           namespaces=Namespaces("https://pathodesk.example"), representation=representation)
+                def fhir_principal(actor):
+                    request = Request({"type": "http", "method": "GET", "app": app, "path": "/",
+                                       "headers": [(b"cookie", actor_headers[actor]["cookie"].encode())]})
+                    return authenticated(request, auth)
+
+                def fhir(actor, version, representation=Representation.BASE_R4, *, report_id=None, principal=None):
+                    principal = principal or fhir_principal(actor)
+                    with patch.dict(os.environ, {"PATHODESK_ENVIRONMENT": "development"}):
+                        return export_document(app.state.database, principal, UUID(report_id or final_case["report_id"]),
+                                               version if isinstance(version, VersionSelection) else UUID(version),
+                                               purpose=ExportPurpose.SYNTHETIC_CLINICAL_REVIEW,
+                                               representation=representation)
 
                 exported = fhir("first", signed["version_id"])
                 self.assertEqual(exported.outcome, ExportOutcome.VALID_BASE_R4, exported.code)
-                self.assertEqual(json.loads(exported.payload)["entry"][0]["resource"]["resourceType"], "Composition")
+                def validator_fixture(label, result):
+                    if os.environ.get("PATHODESK_TEST_FHIR_ARTIFACTS") == "1":
+                        fixtures = Path("local-data/fhir-validation/live")
+                        fixtures.mkdir(exist_ok=True, parents=True)
+                        (fixtures / f"{label}.json").write_bytes(result.payload)
+
+                validator_fixture("original", exported)
+                exported_resources = [entry["resource"] for entry in json.loads(exported.payload)["entry"]]
+                self.assertEqual(exported_resources[0]["resourceType"], "Composition")
+                self.assertEqual(sum(resource["resourceType"] == "Specimen" for resource in exported_resources), 2)
+                self.assertEqual(sum(resource["resourceType"] == "Observation" for resource in exported_resources), 3)
                 self.assertIn(b"Synthetic second", exported.payload)
                 self.assertNotIn(b"Changed synthetic", exported.payload)
                 self.assertEqual(exported.payload, fhir("second", VersionSelection.LATEST_ISSUED).payload)
@@ -1661,11 +1681,82 @@ class PostgreSQLSchemaTests(TestCase):
                     connection.execute(insert(tables["issued_report_access"]).values(
                         version_id=UUID(signed["version_id"]), user_id=identities["external"]))
                 self.assertEqual(fhir("external", signed["version_id"]).payload, exported.payload)
-                with owner() as connection:
-                    grants = tables["issued_report_access"]
-                    connection.execute(delete(grants).where(grants.c.version_id == UUID(signed["version_id"]),
-                                                            grants.c.user_id == identities["external"]))
+                self.assertEqual(fhir("external", VersionSelection.LATEST_ISSUED).outcome, ExportOutcome.UNAUTHORIZED)
+                from pathodesk.interoperability.fhir.r4 import export as fhir_export
+
+                def revoke_during_construction(context, namespaces):
+                    bundle = build_document(context, namespaces)
+                    with self.assertRaises(DBAPIError) as busy, owner() as connection:
+                        reports = tables["reports"]
+                        connection.execute(select(reports.c.id).where(reports.c.id == context.report_id)
+                                           .with_for_update(nowait=True))
+                    self.assertEqual(busy.exception.orig.sqlstate, "55P03")
+                    with owner() as connection:
+                        grants = tables["issued_report_access"]
+                        connection.execute(delete(grants).where(grants.c.version_id == UUID(signed["version_id"]),
+                                                                grants.c.user_id == identities["external"]))
+                    return bundle
+
+                build_document = fhir_export._build_document
+                with patch.object(fhir_export, "_build_document", side_effect=revoke_during_construction):
+                    revoked = fhir("external", signed["version_id"])
+                self.assertEqual(revoked.outcome, ExportOutcome.UNAUTHORIZED)
+                self.assertIsNone(revoked.payload)
                 self.assertEqual(fhir("external", signed["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
+
+                def invalidate_during_construction(context, namespaces):
+                    bundle = build_document(context, namespaces)
+                    with owner() as connection:
+                        users = tables["users"]
+                        connection.execute(update(users).where(users.c.id == identities["first"])
+                                           .values(session_generation=1))
+                    return bundle
+
+                with patch.object(fhir_export, "_build_document", side_effect=invalidate_during_construction):
+                    invalidated = fhir("first", signed["version_id"])
+                self.assertEqual(invalidated.code, "export_session_invalid")
+                self.assertIsNone(invalidated.payload)
+                fresh_cookie = token_urlsafe(32)
+                auth.store.put("session", fresh_cookie, {"user_id": str(identities["first"]), "subject": "first",
+                               "access_token": "fixture-token", "csrf": "fixture-csrf", "generation": 1}, time() + 120)
+                actor_headers["first"]["cookie"] = f"{COOKIE}={fresh_cookie}"
+
+                def deactivate_role_during_construction(context, namespaces):
+                    bundle = build_document(context, namespaces)
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=False))
+                    return bundle
+
+                try:
+                    with patch.object(fhir_export, "_build_document", side_effect=deactivate_role_during_construction):
+                        deactivated = fhir("first", signed["version_id"])
+                    self.assertEqual(deactivated.outcome, ExportOutcome.UNAUTHORIZED)
+                    self.assertIsNone(deactivated.payload)
+                finally:
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=True))
+
+                write_audit = fhir_export.audit
+
+                def revoke_after_final_decision(*args, **kwargs):
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=False))
+                    write_audit(*args, **kwargs)
+
+                try:
+                    prior_principal = fhir_principal("first")
+                    with patch.object(fhir_export, "audit", side_effect=revoke_after_final_decision):
+                        ordered_export = fhir("first", signed["version_id"], principal=prior_principal)
+                    self.assertEqual(ordered_export.payload, exported.payload)
+                    self.assertEqual(fhir("first", signed["version_id"], principal=prior_principal).outcome,
+                                     ExportOutcome.UNAUTHORIZED)
+                finally:
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=True))
                 with owner() as connection:
                     connection.exec_driver_sql("""
                         CREATE FUNCTION fixture_block_fhir_export() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1793,10 +1884,13 @@ class PostgreSQLSchemaTests(TestCase):
                                "information": "Synthetic issuance notification", "outcome": "successful"}
                     call("first", "POST", final_path + "/revision-notifications", 204,
                          json={**attempt, "notification_kind": "issued_revision"})
+                validator_fixture("addendum", fhir("first", appended["version_id"]))
+                validator_fixture("amendment-carried", fhir("first", amended["version_id"]))
                 issued_revision = fhir("first", later["version_id"])
                 self.assertEqual(issued_revision.outcome, ExportOutcome.VALID_BASE_R4, issued_revision.code)
                 self.assertIn(b"Synthetic corrected supplementary finding", issued_revision.payload)
                 self.assertIn(b"Second synthetic supplementary finding", issued_revision.payload)
+                validator_fixture("addendum-after-amendment", issued_revision)
                 self.assertEqual(fhir("first", signed["version_id"]).payload, exported.payload)
                 from pathodesk import db_models
                 from pathodesk.clinical_finalization import issued_snapshot
@@ -1879,7 +1973,19 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(len(notification["attempts"]), 3)
                 self.assertEqual(notification["attempts"][0]["recorded_by"], "Synthetic first")
                 self.assertEqual(fhir("first", later["version_id"]).outcome, ExportOutcome.UNSAFE)
-                self.assertEqual(fhir("first", replacement["version_id"]).outcome, ExportOutcome.VALID_BASE_R4)
+                self.assertEqual(fhir("first", signed["version_id"]).outcome, ExportOutcome.UNSAFE)
+                corrected_export = fhir("first", replacement["version_id"])
+                self.assertEqual(corrected_export.outcome, ExportOutcome.VALID_BASE_R4, corrected_export.code)
+                validator_fixture("corrective-amendment", corrected_export)
+                with owner() as connection:
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="user", actor_id=identities["first"], action="report.notification_attempt",
+                        resource_type="report_version", resource_id=UUID(replacement["version_id"]),
+                        report_id=UUID(final_case["report_id"]), outcome="success", details={"revision_id": str(uuid4())},
+                    ))
+                malformed_history = fhir("first", replacement["version_id"])
+                self.assertEqual(malformed_history.code, "exchange_safety_state_unknown")
+                self.assertIsNone(malformed_history.payload)
                 version_history = call("first", "GET", final_path + "/issued-versions?history=true", 200)
                 self.assertEqual([row["revision_type"] for row in version_history],
                                  ["amendment", "addendum", "amendment", "addendum", "original"])

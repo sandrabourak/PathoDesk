@@ -2,10 +2,12 @@
 
 from datetime import datetime
 from uuid import UUID
+from xml.etree import ElementTree
 
 from . import MappingError
-from .document import MAX_ENTRIES
-from .identity import Resource, bundle_id, document_entry_id, document_reference, observation_id, source_uuid
+from .document import MAX_ENTRIES, _author_display
+from .identity import (IdentifierKind, Namespaces, Resource, bundle_id, document_entry_id, document_reference,
+                       observation_id, source_uuid)
 from .snapshot import DocumentContext
 
 _REQUIRED = {
@@ -49,18 +51,72 @@ def _references(node: object, key: str, targets: dict[str, dict], depth: int = 0
             yield from _references(child, key, targets, depth + 1)
 
 
-def validate_document(bundle: dict, context: DocumentContext) -> None:
+def validate_document(bundle: dict, context: DocumentContext, namespaces: Namespaces) -> None:
     """Check graph structure and associations against the immutable source."""
     try:
-        _validate(bundle, context)
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        _validate(bundle, context, namespaces)
+    except (AttributeError, ElementTree.ParseError, IndexError, KeyError, TypeError, ValueError):
         raise MappingError("invalid_fhir_document_graph") from None
 
 
-def _validate(bundle: dict, context: DocumentContext) -> None:
+def _narrative_text(resource: dict) -> str:
+    narrative = resource["text"]["div"]
+    _require(narrative.startswith('<div xmlns="http://www.w3.org/1999/xhtml"><pre>') and
+             narrative.endswith("</pre></div>") and "<!" not in narrative and "<?" not in narrative)
+    root = ElementTree.fromstring(narrative)
+    _require(len(root) == 1 and not root[0].attrib and len(root[0]) == 0 and not root.attrib)
+    return root[0].text or ""
+
+
+def _presentation(composition, context, patient, namespaces):
+    _require(all(value in _narrative_text(patient) for value in (context.patient.given_names,
+             context.patient.family_name, *(identifier.value for identifier in context.patient.identifiers))))
+    header = _narrative_text(composition)
+    _require(context.case.accession_number in header and context.clinical_author.name in header)
+    sections = composition["section"][0]["section"]
+    expected = [(title, [value]) for title, value in (
+        ("Diagnosis", context.diagnosis), ("Clinical information", context.clinical_information),
+        ("Comments", context.comments), ("Revision reason", context.revision_reason),
+    ) if value and value.strip()]
+    expected.extend((f"Specimen {item.identifier}", [item.name, *(
+        str(value) for value in (item.anatomical_source, item.collection_date, item.preservation) if value
+    ), *(value for _, value in item.findings if value and value.strip())]) for item in context.specimens)
+    expected.extend((f"Supplementary findings {item.number}", [item.text, item.author.name, item.author.title or ""])
+                    for item in sorted((*context.carried_findings, *context.addenda), key=lambda row: row.number))
+    _require([section["title"] for section in sections] == [title for title, _ in expected])
+    for section, (_, values) in zip(sections, expected):
+        actual = _narrative_text(section)
+        _require(all(value in actual for value in values))
+    predecessor = context.issuance.predecessor_id
+    appended = context.statuses.diagnostic_report == "appended"
+    expected_relationship = [{"code": "appends" if appended else "replaces",
+                              "targetIdentifier": namespaces.business_identifier(
+                                  IdentifierKind.DOCUMENT, str(bundle_id(predecessor)))}] if predecessor else None
+    _require(composition.get("relatesTo") == expected_relationship)
+    signer = context.revision_author
+    signer_url = document_reference(document_entry_id(context.version_id, Resource.PRACTITIONER, signer.actor_id))
+    author_url = document_reference(document_entry_id(context.version_id, Resource.PRACTITIONER,
+                                                        context.clinical_author.actor_id))
+    _require(composition["author"] == [{"reference": author_url, "display": _author_display(context.clinical_author)}])
+    for item, section in zip(sorted((*context.carried_findings, *context.addenda), key=lambda row: row.number),
+                             sections[len(sections) - len(context.carried_findings) - len(context.addenda):]):
+        author_url = document_reference(document_entry_id(context.version_id, Resource.PRACTITIONER,
+                                                            item.author.actor_id))
+        _require(section["author"] == [{"reference": author_url, "display": _author_display(item.author)}])
+    if appended:
+        _require("attester" not in composition)
+    else:
+        attester, = composition["attester"]
+        _require(attester["party"]["reference"] == signer_url and
+                 attester["party"]["display"] == _author_display(signer) and
+                 datetime.fromisoformat(attester["time"]) == signer.authorized_at)
+
+
+def _validate(bundle: dict, context: DocumentContext, namespaces: Namespaces) -> None:
     _require(bundle["resourceType"] == "Bundle" and bundle["type"] == "document")
     identity = str(bundle_id(context.version_id))
-    _require(bundle["id"] == bundle["identifier"]["value"] == identity and bool(bundle["identifier"]["system"]))
+    _require(bundle["id"] == identity and
+             bundle["identifier"] == namespaces.business_identifier(IdentifierKind.DOCUMENT, identity))
     _require(datetime.fromisoformat(bundle["timestamp"]) == context.issuance.issued_at)
     entries = bundle["entry"]
     _require(isinstance(entries, list) and 1 <= len(entries) <= MAX_ENTRIES)
@@ -79,6 +135,7 @@ def _validate(bundle: dict, context: DocumentContext) -> None:
     _require(first["resourceType"] == Resource.COMPOSITION and first["id"] == str(context.composition_id)
              and first["status"] == context.statuses.composition)
     expected_patient = document_reference(document_entry_id(context.version_id, Resource.PATIENT, context.patient.id))
+    _presentation(first, context, targets[expected_patient], namespaces)
     expected_specimens = [document_reference(document_entry_id(context.version_id, Resource.SPECIMEN, row.id))
                           for row in context.specimens]
     observations = {}
@@ -92,6 +149,12 @@ def _validate(bundle: dict, context: DocumentContext) -> None:
     roots = [first_url]
     edges = {}
     report_count = 0
+    expected_activities = {
+        "Issuance": (context.issuance.issued_by, context.issuance.issued_at),
+    }
+    if context.statuses.diagnostic_report != "appended":
+        expected_activities["Clinical authorization"] = (context.revision_author.actor_id,
+                                                          context.revision_author.authorized_at)
     for url, resource in targets.items():
         kind = Resource(resource["resourceType"])
         edges[url] = set(_references(resource, "", targets))
@@ -114,7 +177,13 @@ def _validate(bundle: dict, context: DocumentContext) -> None:
         elif kind == Resource.COMPOSITION:
             _require(resource is first)
         elif kind == Resource.PROVENANCE:
-            _require(first_url in {item["reference"] for item in resource["target"]})
+            actor_id, recorded = expected_activities.pop(resource["activity"]["text"])
+            who, = resource["agent"]
+            report_url = document_reference(document_entry_id(context.version_id, Resource.REPORT, context.report_id))
+            _require({item["reference"] for item in resource["target"]} == {first_url, report_url}
+                     and who["who"]["reference"] == document_reference(
+                         document_entry_id(context.version_id, Resource.PRACTITIONER, actor_id))
+                     and datetime.fromisoformat(resource["recorded"]) == recorded)
             roots.append(url)
     linked = set()
     while roots:
@@ -122,4 +191,4 @@ def _validate(bundle: dict, context: DocumentContext) -> None:
         if url not in linked:
             linked.add(url)
             roots.extend(edges[url] - linked)
-    _require(report_count == 1 and linked == set(targets))
+    _require(report_count == 1 and linked == set(targets) and not expected_activities)

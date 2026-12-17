@@ -98,6 +98,39 @@ def _revision_events(session, report_id, limit=None):
     ).order_by(db.AuditEvent.occurred_at, db.AuditEvent.id).limit(limit)))
 
 
+def _check_exchange_event(action, context, items):
+    """Reject ambiguous transitions before applying the shared follow-up projection."""
+    if not isinstance(context, dict) or not isinstance(context.get("revision_id"), str):
+        raise ClinicalError(409, "exchange_safety_state_unknown")
+    identity = context["revision_id"]
+    item = items.get(identity)
+    if action == "report.revision_start":
+        concern = items.get(context.get("concern_id"))
+        valid = (item is None and isinstance(context.get("base_version_id"), str)
+                 and isinstance(context.get("reason"), str) and bool(context["reason"].strip())
+                 and context.get("impact") in ("none", "potential", "urgent")
+                 and context.get("revision_type") in ("amendment", "addendum")
+                 and (not context.get("concern_id") or concern and concern["urgent_pending"]))
+    elif item is None:
+        valid = False
+    elif action == "report.urgent_concern_resolved":
+        valid = item["urgent_pending"] and isinstance(context.get("reason"), str) and bool(context["reason"].strip())
+    elif action in ("report.amend", "report.addendum"):
+        valid = (item["issued_version_id"] is None and isinstance(context.get("version_id"), str)
+                 and context.get("base_version_id") == item["base_version_id"]
+                 and context.get("concern_id") == item.get("concern_id")
+                 and item["revision_type"] == ("amendment" if action == "report.amend" else "addendum"))
+    else:
+        kind = context.get("notification_kind")
+        # A legacy warning could target the resumed revision, even if its audit
+        # row appeared after the related resolution. It cannot resolve a concern.
+        valid = (context.get("outcome") in ("successful", "failed_contact", "acknowledgment_pending", "acknowledged")
+                 and (kind == "issued_revision" and item["issued_version_id"] is not None
+                      or kind == "error_warning" and (item["impact"] == "urgent" or item.get("concern_id"))))
+    if not valid:
+        raise ClinicalError(409, "exchange_safety_state_unknown")
+
+
 def revision_followup(session, report_id, *, safety_event_limit=None):
     items = {}
     report = record(session, db.Report, report_id)
@@ -116,6 +149,8 @@ def revision_followup(session, report_id, *, safety_event_limit=None):
         raise ClinicalError(409, "exchange_safety_history_limit")
     for event in events:
         context = event.details or {}
+        if safety_event_limit is not None:
+            _check_exchange_event(event.action, context, items)
         identity = context.get("revision_id")
         if not identity:
             continue
@@ -146,9 +181,19 @@ def revision_followup(session, report_id, *, safety_event_limit=None):
                     item["notification_outstanding"] = False
                 if context["notification_kind"] == "error_warning" and context["outcome"] in {"successful", "acknowledged"}:
                     item["warning_outstanding"] = False
+    for item in items.values():
+        if item.get("concern_id") in items:
+            original = items[item["concern_id"]]
+            item["warning_outstanding"] = original["warning_outstanding"]
+            if safety_event_limit is not None and original.get("resolved_at"):
+                item["resolved_at"] = original["resolved_at"]
     if safety_event_limit is not None:
-        if report.status in REVISION_STATUSES and active.get("revision_id") not in items:
-            raise ClinicalError(409, "exchange_safety_state_unknown")
+        if report.status in REVISION_STATUSES:
+            current = items.get(active.get("revision_id"))
+            if not current or current["issued_version_id"] or any(
+                active.get(key) != current.get(key) for key in ("base_version_id", "revision_type", "impact", "concern_id")
+            ):
+                raise ClinicalError(409, "exchange_safety_state_unknown")
         for identity, item in items.items():
             item["active_revision"] = active.get("revision_id") == identity
         return list(items.values())
@@ -156,8 +201,6 @@ def revision_followup(session, report_id, *, safety_event_limit=None):
     staff = {row.id: f"{row.first_name} {row.last_name}".strip() for row in session.scalars(
         select(db.User).where(db.User.id.in_(actor_ids)))}
     for identity, item in items.items():
-        if item.get("concern_id") in items:
-            item["warning_outstanding"] = items[item["concern_id"]]["warning_outstanding"]
         item["correction_in_progress"] = item["urgent_pending"] and active.get("revision_type") == "amendment" and (
             active.get("concern_id") or active.get("revision_id")) == identity
         selected = versions.get(item["issued_version_id"] or item["base_version_id"])

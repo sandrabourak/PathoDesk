@@ -37,3 +37,5 @@ Provenance is immutable attribution. Current supersession, correction warnings a
 ## Phase 12.3 export
 
 The [authorized document service](fhir-r4-export.md) constructs and validates historical base R4 documents. Secured REST exchange and official conformance verification remain in Phases 12.4 and 12.5.
+
+The [Phase 12.3 corrective contract](fhir-r4-export.md) defines the trusted browser principal, final PostgreSQL authorization snapshot, immutable synthetic namespace and conservative lineage safety policy.

@@ -1,7 +1,7 @@
 ﻿"""Keycloak browser authentication. Provider credentials and tokens stay server-side."""
 
 from base64 import b64decode
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import logging
 import os
@@ -93,6 +93,7 @@ class Principal:
     roles: tuple[str, ...]
     permissions: frozenset[str] = frozenset()
     session_generation: int = 0
+    session_digest: bytes | None = field(default=None, repr=False)
 
     def has_role(self, role: str) -> bool:
         return role in self.roles or has_development_override(self.id, self.roles)
@@ -245,7 +246,7 @@ def authenticated(request: Request, auth: Authentication = Depends(configured)) 
     request.state.session_deadlines = deadlines
     request.state.csrf = session["csrf"]
     request.state.auth_time = session.get("auth_time")
-    return principal
+    return replace(principal, session_digest=auth.store.session_digest(key))
 
 
 def cookie(response: Response, key: str, value: str, age: int):

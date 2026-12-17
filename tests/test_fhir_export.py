@@ -1,12 +1,15 @@
 """Synthetic historical document and serialization regressions."""
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 import json
+import os
+from pathlib import Path
 from unittest import TestCase
 from uuid import UUID
+from xml.etree import ElementTree
 
 from pathodesk.db_models import Report, ReportVersion, ReportVersionAuthorization, SpecimenFindings
 from pathodesk.interoperability.fhir.r4 import MappingError
@@ -21,7 +24,7 @@ def identity(number):
     return UUID(int=number)
 
 
-def synthetic_context(revision="addendum"):
+def synthetic_context(revision="addendum", *, enriched=True):
     stamp = datetime(2026, 12, 1, tzinfo=timezone.utc)
     report = Report(id=identity(1), case_id=identity(2), status="appended")
     author = {"actor_id": str(identity(8)), "name": "Synthetic original", "authorized_at": stamp.isoformat()}
@@ -35,11 +38,12 @@ def synthetic_context(revision="addendum"):
         review = {}
     if revision == "addendum":
         review["addenda"] = [supplement]
-    review["operating_laboratory_id"] = str(identity(11))
-    review["historical_referral_identity"] = {
-        "referring_organization_id": str(identity(12)), "requesting_physician_id": str(identity(13)),
-        "recorded_referral_affiliation": True,
-    }
+    if enriched:
+        review["operating_laboratory_id"] = str(identity(11))
+        review["historical_referral_identity"] = {
+            "referring_organization_id": str(identity(12)), "requesting_physician_id": str(identity(13)),
+            "recorded_referral_affiliation": True,
+        }
     signer = identity(9) if revision == "addendum" else identity(8)
     version = ReportVersion(
         id=identity(3), report_id=report.id, case_id=report.case_id, version_number=2 if revision else 1,
@@ -72,7 +76,7 @@ class FhirExportTests(TestCase):
             with self.subTest(revision=revision):
                 context, _ = synthetic_context(revision)
                 bundle = _build_document(context, self.namespaces)
-                validate_document(bundle, context)
+                validate_document(bundle, context, self.namespaces)
                 payload = fhir_json(bundle)
                 contents = [entry["resource"] for entry in bundle["entry"]]
                 self.assertEqual(contents[0]["resourceType"], "Composition")
@@ -90,6 +94,61 @@ class FhirExportTests(TestCase):
                 if revision == "addendum":
                     self.assertIn(b"Supplementary finding", payload)
                     self.assertEqual(contents[0]["relatesTo"][0]["code"], "appends")
+                    self.assertNotIn("attester", contents[0])
+                    self.assertEqual([author["display"] for author in contents[0]["author"]], ["Synthetic original"])
+                    self.assertEqual([item["activity"]["text"] for item in contents
+                                      if item["resourceType"] == "Provenance"], ["Issuance"])
+                else:
+                    self.assertEqual(contents[0]["attester"][0]["party"]["display"], "Synthetic original")
+
+    def test_collated_narrative_and_multiple_historical_author_displays(self):
+        context, _ = synthetic_context(enriched=False)
+        historic = replace(context.addenda[0].author, actor_id=context.clinical_author.actor_id,
+                           name="Synthetische Autorin \u00c4", title="Dr. <Fach\u00e4rztin>")
+        context = replace(context, addenda=(replace(context.addenda[0], author=historic),),
+                          revision_author=historic)
+        bundle = _build_document(context, self.namespaces)
+        validate_document(bundle, context, self.namespaces)
+        resources = [entry["resource"] for entry in bundle["entry"]]
+        composition = resources[0]
+        patient = next(resource for resource in resources if resource["resourceType"] == "Patient")
+        sections = composition["section"][0]["section"]
+        rendered = ["".join(ElementTree.fromstring(node["text"]["div"]).itertext())
+                    for node in (patient, composition, *sections)]
+        self.assertIn("Identifier (urn:fixture:lab): 001", rendered[0])
+        self.assertIn("Historical laboratory", rendered[1])
+        self.assertIn("Synthetic <script>alert(1)</script>", rendered[2])
+        self.assertIn("Dr. <Fach\u00e4rztin> Synthetische Autorin \u00c4", rendered[-1])
+        self.assertEqual(sections[-1]["author"][0]["reference"], composition["author"][0]["reference"])
+        self.assertNotEqual(sections[-1]["author"][0]["display"], composition["author"][0]["display"])
+
+    def test_rejects_lost_narrative_and_incorrect_attestation(self):
+        context, _ = synthetic_context()
+        bundle = _build_document(context, self.namespaces)
+        composition = bundle["entry"][0]["resource"]
+        section = composition["section"][0]["section"]
+        section[0]["text"] = section[1]["text"]
+        with self.assertRaises(MappingError):
+            validate_document(bundle, context, self.namespaces)
+        bundle = _build_document(context, self.namespaces)
+        bundle["entry"][0]["resource"]["attester"] = [{"mode": "professional"}]
+        with self.assertRaises(MappingError):
+            validate_document(bundle, context, self.namespaces)
+
+    def test_legacy_codec1_uses_recorded_narrative_without_directory_identity(self):
+        context, _ = synthetic_context(enriched=False)
+        context = replace(context, diagnosis="Synthetische Schleimhaut: \u00c4 < > &",
+                          clinical_information=None, comments=None)
+        bundle = _build_document(context, self.namespaces)
+        validate_document(bundle, context, self.namespaces)
+        payload = fhir_json(bundle)
+        self.assertIn(b"Historical referrer", payload)
+        self.assertIn(b"&lt; &gt; &amp;", payload)
+        self.assertFalse(any(entry["resource"]["resourceType"] == "Organization" for entry in bundle["entry"]))
+        if os.environ.get("PATHODESK_TEST_FHIR_ARTIFACTS") == "1":
+            directory = Path("local-data/fhir-validation/live")
+            directory.mkdir(exist_ok=True, parents=True)
+            (directory / "legacy-codec1-escaped.json").write_bytes(payload)
 
     def test_context_isolated_and_parallel_construction(self):
         context, source = synthetic_context()
@@ -117,7 +176,7 @@ class FhirExportTests(TestCase):
                         bundle["entry"][-1]["fullUrl"] if corruption == "wrong_type" else "urn:uuid:" + str(identity(100))
                     )
                 with self.assertRaises(MappingError):
-                    validate_document(bundle, context)
+                    validate_document(bundle, context, self.namespaces)
 
     def test_exact_json_and_limits(self):
         self.assertEqual(fhir_json({"nested": [{"value": Decimal("0.0012300"), "confirmed": False, "empty": None}]}),
