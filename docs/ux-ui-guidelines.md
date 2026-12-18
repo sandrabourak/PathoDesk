@@ -120,8 +120,7 @@ the approved appearance direction and baseline palette. The
 [technical baseline](PHASE_13_BASELINE.md) maps the current implementation and migration risks.
 The [visual baseline](PHASE_13_VISUAL_BASELINE.md) indexes the approved references and
 representative current workspaces.
-Phase 13 decisions still open include navigation structure and state restoration, density and token
-scales, accessibility-driven palette adjustments, keyboard shortcut scope, calendar implementation, shared
-component boundaries, and screen versus print typography and pagination. Evaluate the existing
-Phase 10 usability backlog alongside these choices. Defer the template builder and unrelated
-clinical features to their approved phases.
+The [approved Phase 13 specification](PHASE_13_DESIGN_SPECIFICATION.md) governs shell,
+component and workflow decisions specific to the redesign. Use its dependency register
+for implementation decisions still open and its linked backlog for owner observations,
+including the Phase 10 findings. The template builder remains separately scoped.

@@ -65,7 +65,8 @@ The approved future shell has a compact header, collapsible vertical navigation 
 surfaces and restrained selection, contextual page actions, compact patient/case context,
 clear specimen selection, authoritative save feedback and appearance selection in settings.
 Clinical content leads the hierarchy. Detailed destinations, placement, dimensions, responsive
-behavior and page hierarchy are deferred to later design approval. See the [technical baseline](docs/PHASE_13_BASELINE.md).
+behavior and page hierarchy follow the [approved Phase 13 design specification](docs/PHASE_13_DESIGN_SPECIFICATION.md).
+See the [technical baseline](docs/PHASE_13_BASELINE.md) for existing behavior.
 
 ## Typography
 Use the self-hosted Atkinson Hyperlegible Next font in `frontend/public/fonts/`. The application uses Noto Sans Greek and system sans-serif fallbacks when needed. Set the wordmark at weight 700, with Patho in navy and Desk in cornflower. On midnight navy, use white and periwinkle.

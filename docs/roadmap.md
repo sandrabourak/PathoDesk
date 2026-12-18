@@ -128,7 +128,7 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
 - **13.1 — Baseline and architecture audit**
   - **13.1A — Technical inventory and architecture audit complete.** [Technical baseline](PHASE_13_BASELINE.md).
   - **13.1B — Visual and functional inventory complete.** [Observed baseline and owner review](PHASE_13_VISUAL_BASELINE.md).
-  - **13.1C — Finalization of design specifications.** Planned.
+  - **13.1C — Finalization of design specifications complete.** [Approved design](PHASE_13_DESIGN_SPECIFICATION.md), [functional dependencies](PHASE_13_FUNCTIONAL_DEPENDENCIES.md) and [owner UX backlog](PHASE_13_UX_BACKLOG.md).
 - **13.2 — Design system and theme engine.**
 - **13.3 — Reusable UI components and development-only component playground.**
 - **13.4 — Application shell and navigation.**
@@ -140,4 +140,4 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
 - **13.10 — Comprehensive validation.**
 - **13.11 — Cleanup and consolidation.**
 
-The [UX/UI guidelines](ux-ui-guidelines.md) and [approved visual direction](../BRAND_GUIDELINES.md#approved-phase-13-appearance-direction) govern future work. Roadmap approval sets the sequence. Each later milestone requires explicit scope approval before work begins.
+The [UX/UI guidelines](ux-ui-guidelines.md) and [approved visual direction](../BRAND_GUIDELINES.md#approved-phase-13-appearance-direction) govern future work. 13.2 is next after explicit scope approval. Separately approve the operational worklist, slide readiness and shared notes prerequisites before enabling dependent runtime surfaces in 13.6. Roadmap approval sets the sequence. Each later milestone requires explicit scope approval before work begins.

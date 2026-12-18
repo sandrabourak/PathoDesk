@@ -1,0 +1,347 @@
+# Phase 13 UX/UI design specification
+
+Phase 13.1C records the owner-approved design. Implementation remains subject to each
+milestone's scope approval. The [technical baseline](PHASE_13_BASELINE.md) and
+[visual baseline](PHASE_13_VISUAL_BASELINE.md) describe the application at the start of
+redesign. The [dependency register](PHASE_13_FUNCTIONAL_DEPENDENCIES.md) identifies
+capabilities requiring separately approved contracts. The [UX backlog](PHASE_13_UX_BACKLOG.md)
+records observations and acceptance evidence.
+
+## Visual identity and theme
+
+**Visual simplicity. Functional sophistication.** Keep the clinical workspace quiet
+until action or attention is needed. Use alignment, spacing, type, proximity and subtle
+neutral surfaces for hierarchy. Preserve high information density with clear orientation
+and efficient repetitive work. Avoid decorative gradients, glass, ornamental banners,
+oversized headings or cards, needless outlines or shadows, large decorative gaps and
+gratuitous motion. Clinical writing surfaces stay neutral.
+
+The [approved palette](../BRAND_GUIDELINES.md#approved-phase-13-appearance-direction)
+defines Hematoxylin Light, Hematoxylin Dark, Eosin Light and Eosin Dark. Maintain all four.
+Light appearances share the neutral foundation. Hematoxylin Dark stays midnight blue.
+Eosin Dark stays charcoal with the Azalea accent. Accent denotes interaction and selection.
+Status colors have independent semantic meaning and non-color cues. Preserve the official
+cell master, wordmark, logo proportions and original colors, existing lockup variants,
+local Atkinson Hyperlegible Next and Noto Sans Greek and established fallbacks.
+
+Use semantic roles for workspace, secondary, elevated and dialog surfaces, writable
+fields, read-only content, primary/secondary/muted/placeholder text, functional and
+decorative boundaries, primary and secondary actions, hover/pressed/selected/focus/disabled
+states, table stripes, navigation selection, specimen context, and error/warning/success/
+informational/destructive feedback. Components consume those roles across appearances.
+Keep print roles separate. Check actual pairs in context. A decorative reference border
+may need a distinct functional boundary. Document material contrast-driven palette
+changes for owner approval before adoption.
+
+The initial contrast calculation uses the approved hex values and WCAG relative
+luminance. The reference border is suitable as a decorative divider. These ratios
+do not establish contrast for focus rings, functional boundaries or other component states.
+
+| Appearance | Primary/workspace | Secondary/workspace | Action label/fill | Reference border/workspace |
+|---|---:|---:|---:|---:|
+| Hematoxylin Light | 17.90 | 5.77 | 5.92 | 1.29 |
+| Hematoxylin Dark | 15.32 | 8.90 | 8.40 | 1.64 |
+| Eosin Light | 17.90 | 5.77 | 5.54 | 1.29 |
+| Eosin Dark | 14.39 | 7.82 | 8.93 | 1.46 |
+
+### Reference precedence
+
+The four appearance PNGs and the [component reference index](design/approved-references/ui-components/README.md)
+govern proportions, density, hierarchy, composition and surface treatment. Exact colors
+come from the palette above. Preserve canonical data and the requirements where illustrations
+differ. The desktop and mobile editor illustrations place Diagnosis after specimen findings.
+The implemented design keeps **Diagnosis first**. An illustrative Reports item or
+Interoperability settings item neither reverses approved navigation nor authorizes new
+functionality. Illustrative author names, readiness, timestamps and counts require real
+authorized source data. The appearance illustration's Standard label maps to the existing
+**Comfortable** preset identity. Existing screenshots are regression evidence only.
+
+## Typography, spacing and density
+
+Comfortable is the nominal reference. Use hierarchy through weight and readable line
+height, and use tabular figures for dates, identifiers and numeric tables where supported.
+
+| Role | Nominal Comfortable size |
+|---|---:|
+| Page heading where needed | 22 px |
+| Section heading | 16 px |
+| Interface, writing, button, field label and table body | 14 px |
+| Table column heading, secondary metadata and help | 12 px |
+| Action icon | 18 px |
+| Status icon | 20 px |
+| Icon to label, closely related elements | 8 px |
+| Field label to input | 6 px |
+| Between fields | 12 px |
+| Section separation | 16–24 px |
+| Workspace padding | 24 px |
+| Control radius, dialog radius | 6 px, approximately 8 px |
+| Table row, header minimum target | approximately 32 px, 28 px |
+
+Preserve Compact, Comfortable, Large and Extra large, including stored keys and
+Comfortable default. Map Compact below, and Large and Extra large progressively above
+the Comfortable reference across navigation, labels, tables, dialogs, metadata and
+writing. Use relative text and content sizing so the presets work with browser zoom.
+Confirm exact mapping and line heights in the theme and playground review. Do not
+relabel stored preferences or apply the scale to printed or issued documents.
+
+## Components and states
+
+Reuse `Field`, `Modal`, `Icon`, `DecisionDialog`, `ErrorText` and specialized controls
+where contracts match. Keep native controls and dialog containment and restore focus to
+the initiating control or a logical next location when it disappears. Use a central
+semantic outline-icon registry so replacing an icon changes all uses. Align icon
+containers and adjoining lines optically in the vertical center, with 18 px action
+icons and 20 px status icons. Keep the registry developer-facing.
+
+| Family | Implementation contract |
+|---|---|
+| Actions | Filled accent for the contextual principal action. Understated predominantly borderless secondary and tertiary buttons. Use outlines where they signal a functional boundary or differentiation. Separate destructive actions from routine controls. Familiar low-risk icons have accessible names and hover/focus tooltips. Use visible text for ambiguous or consequential actions. |
+| Fields | Persistent labels and explicit required semantics before submit. Writable controls have a perceptible boundary. Render read-only facts as aligned labels and values with authorized edit/correction actions. Distinguish genuinely disabled controls by semantics and appearance. |
+| Selects and choice controls | Compact dropdowns, native checkbox/radio where appropriate, searchable lists for sufficiently large option sets. Preserve keyboard selection, permitted custom entries and explicit directory/catalogue identity selection. |
+| Menus, tabs and dialogs | Semantic controls, logical keyboard behavior, managed focus and dismiss/cancel without side effects. Keep an identifiable active selection and use bounded scrolling for long dialogs. |
+| Tables and lists | Compact neutral zebra rows, minimal borders and no prominent vertical grid. Hover on both stripes, visible focus, distinct selection, tabular identifiers, sortable accessible headings with direction. Provide semantic single-click and keyboard opening, isolate row actions, and expose full values where truncation is used. Use selection checkboxes only for a real bulk action. Sort server-paginated data over the authorized dataset. |
+| Status | Optically centered icon and concise authoritative label, generally neutral. Preserve distinct lifecycle, lease, save, assignment, readiness, issued version, amendments/addenda, supersession, warnings and restrictions. Strong semantics for urgent and destructive states. |
+| Loading, empty and error | Reserve space for expected content. Differentiate loading, no records, no matches, unavailable service and denied access. Failed requests cannot imply zero counts. Errors identify the failed operation, known safe cause, known preservation outcome, recovery action and sanitized diagnostic reference if useful. Keep important feedback visible and preserve editable input. |
+
+| State | Shared behavior |
+|---|---|
+| Rest, hover, pressed | Stable dimensions, subtle neutral hover and discernible pressed feedback. |
+| Focus, selection | Visible unobscured focus, independent of selected styling. Selection uses accent selectively plus a label, shape or other non-color cue. |
+| Disabled, pending | Explain restrictions where actionable. Prevent repeated submissions, distinguish pending from disabled, keep unrelated controls usable where safe. |
+| Invalid, failed, succeeded | Associate inline errors to fields and announce actionable status at suitable urgency. Show successful persistence, signing and authorization only after authoritative confirmation. |
+
+Aim for 32–40 CSS px ordinary desktop targets and roughly 44 px for touch, with
+sufficient separation. Tooltips support keyboard focus and pointer hover, include
+available shortcuts, and carry no essential validation or clinical context. Maintain
+discoverable shortcuts with safe activation and browser/OS conflict checks.
+
+In 13.3 the development-only playground uses the actual reusable production components
+with synthetic examples across appearances, typography, spacing, buttons, icons,
+fields, dates, dropdowns, tables, tabs, dialogs, focus, validation, read-only, empty,
+loading and failure states, narrow layouts and enlarged type. Keep privileged operations,
+clinical data and debug surfaces outside production. Owner review precedes wide adoption.
+
+## Forms and dates
+
+Use persistent labels and accessible required and invalid semantics. Explain invalid values
+when definitive, preserve partial entry and input after errors, and retain unavailable-
+demographic exceptions and their recorded reasons. Keep backend validation authoritative.
+
+Use the shared [calendar-date contract](ux-ui-guidelines.md#forms-and-calendar-dates).
+Guided `DD.MM.YYYY` entry includes paste, segment navigation and replacement, selection,
+arrows, Tab, Backspace and Delete, and a calendar with direct month/year navigation,
+efficient decade access, bounds, selection and dismissal without mutation. Segment-defined
+`2122007` yields `21.02.2007`. Ambiguous unsegmented input requires clarification.
+Validate Gregorian dates, leap years, four-digit years and existing field restrictions.
+Empty optional values differ from incomplete or invalid values. Serialize calendar dates
+without timezone conversion. Preserve FHIR precision and separate laboratory-zone and
+audit timestamp controls. Partial birth-date search affects search criteria only.
+
+## Shell, navigation and responsive layout
+
+Ordinary authorized workspace destinations are **Home, Patients, Cases, Templates,
+Settings**, plus capability-scoped administration. Remove the redundant top-level Reports
+destination by routing report work through its canonical case and preserving all existing
+report routes, direct links, permanent report identities, retrieval, lifecycle, history,
+preview and print. External clinicians retain their authorized issued-report destination
+without ordinary Home, Patients or Cases access. Preserve activation, fresh verification
+and authentication entry paths. Use contextual breadcrumbs with compact page labels.
+Keep patient, case and specimen identity available independently of breadcrumbs.
+
+Start with approximately 216 px expanded sidebar, 56 px collapsed, 48 px header, 36 px
+navigation rows and 24 px workspace padding. Collapsed controls retain names, icon
+tooltips and appropriate logo variant. Remember expansion per approved preference
+contract. Use compact navigation at intermediate widths and an accessible mobile drawer.
+Global search uses an icon and shortcut only when the authorized 13.8 feature is ready.
+
+Extract presentation around `App` and the existing guarded `navigation.ts` History API.
+Retain direct links, back/forward, cancelled transitions, save-before-transition, lease and
+same-user recovery behavior, authoritative route resolution and relevant list state. Theme,
+reading size and sidebar changes keep the editor mounted. Test 1920 × 1080 and 1440 × 900,
+and choose reflow breakpoints from available content width, zoom and text scale. Stack
+context and form columns, contain table overflow and dialog scrolling, keep actions and
+identity reachable and avoid rigid clipping. Keep the UX13-06 assertion for 320 CSS px,
+200% root text and Extra large after template dismissal. Resolve the 335 px overflow at its
+source while preserving focus return and clinical content.
+
+## Home and worklists
+
+```text
+                  Newly assigned     Recently opened
+Sidebar + header  Slides ready       (narrow column)
+                  Ready for review
+```
+
+Use compact tables, neutral separators and approximately 78/22 of usable workspace
+width after sidebar, padding and gaps. Start with a 232–256 px recent column when space
+permits and move it below queues if tables become constrained.
+
+| Queue | Membership and guard |
+|---|---|
+| Newly assigned | Assigned cases awaiting the first successful meaningful saved report change. Opening, viewing, previewing, failed or unchanged saves and unrelated administration do not qualify. This indicates work started. It never certifies gross examination or adds a Gross complete button. Requires FD13-02. |
+| Slides ready | Authorized staff record readiness per specimen. Group by case, disclose which specimens are ready and whether readiness is partial or complete. Distinguish unrecorded and pending. Exclude cases in completed review stages or finalized from the ordinary queue. Never infer readiness from creation, time, assignment, viewing, report content or lifecycle. Requires FD13-01/04. |
+| Ready for review | Existing authoritative lifecycle. Remove finalized cases. A persisted clinical change resets a ready draft to Draft. Preserve authorized review, signing and issuance. |
+| Recently opened | Existing per-user, bounded, permission-checked server history including clear-history. Keep it separate from task queues and investigate intermittent emptiness before changing persistence. |
+
+No separate Pending queue. Older ongoing cases are found under My cases by received
+date. Shared notes are sensitive, editable operational coordination from authorized
+worklist and case context with space to read and edit the full note. They require
+FD13-03 and remain separate from clinical narrative, urgent communication and
+formal safety follow-up. Omit runtime controls for unavailable contracts.
+
+## Patients and cases
+
+| Table | Approved columns in order |
+|---|---|
+| Patients | Patient ID · Last name · First name · Date of birth · Sex · Number of cases · Most recent case date |
+| Cases | Case ID · Patient name · Date received · Material/specimen summary · Reporting pathologist · Report status · Slide readiness · Shared notes |
+
+Use canonical demographics and structured names, exact identifiers with namespaces and
+leading zeros, and authorized case summaries without disclosing inaccessible cases.
+Patient search is compact with progressively disclosed structured filters. Preserve exact
+search and canonical registration, Unicode spelling, duplicate review, explicit distinct
+confirmation, exceptions, optional contact fields and authorized external identifiers.
+Register and correct patients in dialogs. Collapsed groups preserve entered data.
+Patient records are compact read-only facts and case history with contextual authorized
+correction and case creation. Retain correction reason, audit, identifier integrity and
+active-draft synchronization.
+
+Cases offers authorized My cases / All cases. Allocate more width to material and notes.
+Filter by report status, readiness, received range and pathologist where All cases
+permits, with predictable reset and received-date sorting. Label the pathologist column
+according to the authoritative source approved for FD13-04. Assignee, editor and signatory
+are separate. Requires FD13-01/03/04/05 for new data contracts.
+
+Case creation is a dedicated workspace with confirmed patient identity, case metadata,
+applicable collection and receipt, referral/service, supplied clinical information and
+specimen preparation and summary. Distinguish unsaved preparation from registered data.
+Compact specimen add/edit dialogs support explicit **Add specimen** and **Add & next**
+where appropriate, with fresh clinical fields and the next valid label from existing
+allocation rules. Preserve canonical UUIDs, order, relationships, correction and
+validation. Investigate preservation presentation against recorded data and available
+choices before changing the control.
+
+## Clinical editor, revisions and history
+
+Keep compact patient and case context near the top and current identifiers visible.
+Show read-only labels and values with dedicated authorized corrections. Use a compact
+upper action area for Preview, History and appropriate contextual actions. Preserve the
+section hierarchy **Diagnosis → Clinical information → specimen-specific findings →
+Comments**, including specimen-specific optional Immunohistochemistry, Special stains
+and Molecular studies.
+
+Notebook tabs use canonical short labels including beyond Z, accessible full names,
+non-color selected cues and an attached contextual header showing full specimen identity,
+material, site and preservation where recorded. Restrained contextual color aids
+orientation. Writing fields stay neutral. Use UUIDs for routing and operations. Selecting
+another specimen preserves unsaved text, form contributions and clinical ownership.
+
+Narrative controls preserve a small native bottom-right vertical resize affordance,
+appropriate growth and manual height retention, caret/selection and predictable scroll.
+Provide an alternate accessible resize interaction without intrusive plus/minus controls.
+When editing, place the contextual toolbar in reserved label-row space or another
+stable location. Keep it available on toolbar focus. Approved actions are undo, redo,
+bullets, numbering, bold, italic and underline. Continue lists on Enter and end on an
+empty item. Support familiar safe shortcuts only in comparable narrative fields.
+Formatting requires FD13-08. Names, identifiers, dates and structured values remain
+ordinary inputs.
+
+The sticky footer shows authoritative save feedback on the left and permitted routine
+and clinical actions on the right, consistently in drafts and revisions. Distinguish
+unsaved, saving, saved, failure, conflict/uncertain and lease-restricted/read-only states.
+Preserve autosave, retry, reconciliation and recovery. Keep focused fields, errors and
+last report lines visible beneath or above the footer at narrow widths and large text.
+
+Amendments use the usual editor with an unmistakable revision context and the exact
+approved baseline. Preserve predecessor, reason/impact, correction rules and retained
+supplementary findings. Addenda use a dedicated editable **report-level** supplementary
+section inside the editor. Prior reports and addenda stay read-only, and specimen tabs
+remain for consultation. Tab switches never alter addendum ownership. Keep authorization,
+issuance and notification obligations. History retains filters, before/after, exact
+version access and prominent urgent warnings. Opening or closing history and preview
+preserves draft and lease. Distinguish safety warning communication from notification
+of issued corrections.
+
+## Templates, settings and administration
+
+Templates becomes a compact searchable filterable table with authoritative names,
+types, applicability, organ/system and versions where available. Preserve definition and
+archive identities, clinical review and licensing, validation, deterministic generation,
+editable preview, explicit insert/replace/append, confirmed contributions and isolation.
+Section dialogs show current specimen and section and keep Available elements internally
+bounded so generated text remains reachable. Graphical authoring/publication stays
+outside Phase 13. No inert creation or publishing controls.
+
+Settings groups Account, Appearance, Keyboard shortcuts and Security where supported.
+Show four recognizable previews and reading-size preview, applying selected appearance
+live without reload or workspace remount. Default theme, first paint, system-following,
+per-user persistence, sidebar state, failures and account switching require FD13-06.
+An OS setting never silently overrides an explicit choice.
+
+Administration uses compact aligned forms, tables and contextual actions. Preserve
+user/role management, invitations/recovery, activation/deactivation, fresh authentication,
+laboratory profile/preferences, referral directories, audit and scoped development
+maintenance. Separate technical administration and clinical authority. FHIR provisioning
+remains owner CLI work. Track Phase 10 profile, referral, preferences and navigation
+issues in the [UX backlog](PHASE_13_UX_BACKLOG.md).
+
+## Protected boundaries and verification
+
+Preserve PostgreSQL relational canonical data and lossless JSON drafts, patient→case
+→permanent report, case→specimens, report→draft/versions and exact specimen findings
+ownership. Keep UUIDs, business identifiers, numbering, relationships and issued
+snapshots. Reuse typed React/Vite modules with centralized tokens and scoped migration.
+Guard authorization, CSRF, session/Keycloak/MFA and fresh authentication, actual actor
+attribution, stale-response cancellation, edit leases and transactional saves, and exact
+version rechecks on preview and print. Development override remains off by default,
+synthetic, explicitly enabled, loopback-only and rejected in production. Keep clinical
+content, credentials and drafts outside preference storage, URLs, telemetry and diagnostic
+logs. Use synthetic fixtures, local fonts and local assets.
+
+Use bounded authorized server sorting/filtering and summary queries, preserve pagination
+and avoid leaking counts. Prevent N+1 and unrelated requests on local appearance and
+layout changes. Measure requests, renders, serialization and task times with realistic
+volumes before introducing heavy abstractions, caching or virtualization. Keep legacy
+aliases scoped and remove them only after their last consumer and regression verification.
+
+13.9 owns A4 portrait and print design. Preserve configured laboratory identity,
+historical letterhead, canonical data, report/specimen hierarchy, long narratives,
+pagination, NON-FINAL, clinical warnings, amendments/addenda, supersession, recorded
+signatory/timestamps and exact version selection. Keep the independent FHIR contract
+and immutable clinical meaning. Print presentation has its own owner approval.
+
+| Surface | Required acceptance evidence |
+|---|---|
+| Theme and primitives | Compare all four appearances and accepted references for type, density, icon alignment, states, neutral/accent balance, long values and scaling. Check first paint, per-user boundaries and no workspace remount. |
+| Navigation and tables | Verify authorized destinations, direct/history links, dirty guards, list state, no unauthorized counts and no control duplication. Test sort, pagination, keyboard row actions, narrow reflow and contained overflow. |
+| Forms and editor | Verify dates and duplicate review, draft recovery and failure states, UUID isolation, canonical allocation, explicit template updates, lease/assignment, acknowledgement and no premature success. |
+| Lifecycle, administration and output | Verify role gates, fresh MFA, current/exact historical views, immutable issuance, warnings and revision follow-up, preview and PDF isolation, audit attribution, and protected FHIR behavior. |
+| Accessibility | Target WCAG 2.2 AA with semantic native controls, names, focus order and restoration, unobscured focus, keyboard menus/tabs/comboboxes, error association and meaningful announcements. Check contrast on actual pairs, zoom, reflow, touch, reduced motion and non-hover/non-drag alternatives. Use automated checks and manual screen-reader and keyboard review. |
+
+Use deterministic synthetic captures and behavior-oriented tests without weakening
+existing assertions. Obtain owner visual acceptance by component/page milestone.
+The [13.1B verification](PHASE_13_VISUAL_BASELINE.md#executed-checks-and-reproduction)
+records the 136 passing browser cases, reflow failure, one fixture-suite skip, four
+passing captures, 188 passing backend cases and one demo skip, live browser persistence,
+and A4/long-narrative PDF checks. It is baseline evidence, with broader accessibility,
+performance, live MFA and role combinations still requiring verification.
+
+## Milestone gates
+
+| Milestone | Scope and handoff |
+|---|---|
+| 13.1C | Approved specifications, dependency contracts to approve and owner backlog. Documentation only. |
+| 13.2 | Semantic theme roles, typography and approved preference contract. |
+| 13.3 | Reusable controls, shared calendar and owner-reviewed development playground. |
+| 13.4 | Guarded shell and navigation consolidation. No invented operational data. |
+| 13.5 | Approved representative page with visual and protected-behavior parity. |
+| 13.6 | Clinical migration with separately approved operational prerequisites before enabling dependent queues or notes. |
+| 13.7 | Administrative migration under existing role and fresh-authentication boundaries. |
+| 13.8 | Advanced workflow/search and separately approved narrative-formatting contract. |
+| 13.9 | Approved print redesign and any explicitly approved formatting output integration. |
+| 13.10 | Full role, accessibility, responsive, regression and document acceptance. |
+| 13.11 | Consolidation after usage inventory and parity checks. |
+
+Scope approval is required at each gate. The approved visual direction and sequence
+are settled. Ask only for genuinely open implementation decisions identified here
+and in the dependency register.
