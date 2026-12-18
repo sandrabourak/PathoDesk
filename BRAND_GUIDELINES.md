@@ -7,6 +7,12 @@ PathoDesk is a professional pathology reporting workspace. Calm, approachable, p
 Use horizontal for navigation/login; cell alone for collapsed navigation; stacked for centered layouts; wordmark where the cell is unnecessary. Use dark variant on midnight navy, monochrome for single-color printing on white. The favicon is deliberately simplified for small sizes. Keep clear space at least 1/4 of the cell height; preserve proportions. Suggested minimums: horizontal 160 CSS px wide, cell 32 px, favicon 16 px. Do not stretch, rotate, add shadows or recolor the master. Avoid busy backgrounds. Check readability in context.
 
 ## Colors
+
+The table below records established logo colors and the legacy interface palette. For
+Phase 13 interface work, the approved appearance roles and values in the next section
+supersede legacy prescriptions for lavender workspaces, routine navy text and decorative
+dusty-pink surfaces. The current implementation retains its legacy styling until migrated.
+
 | Token | Hex | Role |
 |---|---|---|
 | Cornflower | #6281DC | Desk wordmark, primary accent |
@@ -22,7 +28,44 @@ Use horizontal for navigation/login; cell alone for collapsed navigation; stacke
 | Nuclear highlight | #E2E8F7 | Cell highlight |
 | Accessible action | #4C60A8 | Primary buttons, focus rings and active indicators |
 
-Use black or navy on pale backgrounds. Do not assume brand colors pass contrast for text. Cornflower on white is suitable for the large wordmark, not ordinary small text. Verify WCAG AA: 4.5:1 normal text, 3:1 qualifying large text and relevant non-text controls. Never encode clinical status by color alone.
+The legacy interface uses black or navy on pale backgrounds. Do not assume brand colors pass contrast for text. Reserve cornflower on white for the large wordmark and verify small-text colors separately. Verify WCAG AA: 4.5:1 normal text, 3:1 qualifying large text and relevant non-text controls. Never encode clinical status by color alone.
+
+## Approved Phase 13 appearance direction
+
+Adopt a restrained clinical workspace inspired by the simplicity and functional sophistication
+of ChatGPT. Use predominantly neutral surfaces, near-black or near-white primary text,
+restrained secondary text and functional accents for actions, selection and active navigation.
+Favor compact, readable layouts, recognizable icons, contextual actions, progressive
+disclosure, accessible tooltips and discoverable shortcuts. Avoid decorative gradients,
+glass effects, heavy shadows, oversized cards, excessive rounding, decorative banners and
+gratuitous motion. Retain all clinically relevant information and functionality.
+
+Maintain all four appearances equally. Eosin uses the Azalea accent family.
+
+| Semantic role | Hematoxylin Light | Hematoxylin Dark | Eosin Light | Eosin Dark |
+|---|---|---|---|---|
+| Workspace | #FFFFFF | #161C28 | #FFFFFF | #202124 |
+| Secondary surface | #F7F7F8 | #202939 | #F7F7F8 | #191A1D |
+| Primary text | #171719 | #F4F2F4 | #171719 | #F2F2F3 |
+| Secondary text | #65656E | #C0B9C2 | #65656E | #B4B4BD |
+| Primary action/accent | #4C60A8 | #9FB0E8 | #A94282 | #ED9FD0 |
+| Selection surface | #E2E8F7 | #303E5B | #F9E6F2 | #402C3C |
+| Reference border | #E2E2E6 | #354057 | #E2E2E6 | #3B3C42 |
+| Primary action foreground | #FFFFFF | #171719 | #FFFFFF | #171719 |
+
+These are approved baseline roles. Complete token specifications and accessibility
+verification follow in later milestones. Both light appearances share the neutral foundation.
+Hematoxylin Dark uses midnight blue and Eosin Dark uses neutral charcoal. Clinical and
+system status, including destructive actions, retain independently identifiable semantic
+colors. Document and obtain owner approval for accessibility-driven palette adjustments.
+Preserve official cell, wordmark and light/dark logo colors, local typography and fallbacks,
+and reading-size personalization.
+
+The approved future shell has a compact header, collapsible vertical navigation with neutral
+surfaces and restrained selection, contextual page actions, compact patient/case context,
+clear specimen selection, authoritative save feedback and appearance selection in settings.
+Clinical content leads the hierarchy. Detailed destinations, placement, dimensions, responsive
+behavior and page hierarchy are deferred to later design approval. See the [technical baseline](docs/PHASE_13_BASELINE.md).
 
 ## Typography
 Use the self-hosted Atkinson Hyperlegible Next font in `frontend/public/fonts/`. The application uses Noto Sans Greek and system sans-serif fallbacks when needed. Set the wordmark at weight 700, with Patho in navy and Desk in cornflower. On midnight navy, use white and periwinkle.
@@ -49,6 +92,9 @@ The favicon uses the supplied simplified SVG with an ICO fallback. The web manif
 Use rem units, body line height 1.4–1.5, reports 1.5–1.6, and headings 1.2–1.3. Left-align text, use natural tracking and keep weights at 400 or above. Use tabular numbers where supported. Verify German, Greek and medical symbol coverage. Keep the four local reading presets at 14, 16, 19 and 22 px equivalents, with 16 px as the default. Apply them to on-screen report text while keeping print and export typography independent.
 
 ## Spacing and surfaces
+
+These describe the current interface. The approved Phase 13 appearance direction takes
+precedence over the legacy surface and accent prescriptions during migration.
 
 - Use the 4, 8, 12, 16, 24 and 32 px spacing scale, with 20 px card padding on desktop. Use 12 px card corners and 8 px control corners. Keep mobile targets at least 44 px where practical.
 - Use white cards with a `#DFE4EE` boundary on the `#F3F5FA` workspace. Use `#E1E5EF` for decorative group dividers and stronger boundaries where users need to identify an input.
