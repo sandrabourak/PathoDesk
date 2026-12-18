@@ -116,8 +116,11 @@ def main():
                        "PATHODESK_TEST_FHIR_TOKEN": token,
                        "PATHODESK_TEST_FHIR_INTROSPECTION_SECRET": introspection_secret,
                        "PATHODESK_TEST_FHIR_PEER_SUBJECT": peer_subject, "PATHODESK_TEST_FHIR_PEER_TOKEN": peer_token}
+                scenarios = ["-k", "test_live_clinical_access_and_handover"]
+                if env.get("PATHODESK_TEST_FHIR_JAVA_JAR"):
+                    scenarios += ["-k", "test_fhir_report_pages_are_bounded_and_recheck_grants"]
                 completed = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests",
-                                            "-k", "test_live_clinical_access_and_handover", "-v"], env=env)
+                                            *scenarios, "-v"], env=env)
                 return completed.returncode
             finally:
                 if process.poll() is None:

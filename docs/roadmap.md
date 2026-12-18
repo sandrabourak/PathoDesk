@@ -117,8 +117,8 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **12.2 · Implemented.** [Clinical terminology values, catalogue and R4 datatypes](clinical-terminology.md).
 - **12.3 ? Implemented.** [Authorized synthetic base R4 document export](fhir-r4-export.md).
 - **12.4 ? Implemented.** [Synthetic FHIR R4 exchange](fhir-r4-api.md).
-- **12.5 ? Next.** Independent interoperability and official conformance verification.
+- **12.5 · Complete within synthetic R4 scope.** [Independent interoperability and conformance evidence](fhir-r4-verification.md).
 
 The [FHIR export contract](fhir-r4-export.md) describes the Phase 12.3 export and how Phase 12.4 represents recorded examination requests.
 
-The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. The [final corrective pass](fhir-r4-api.md#phase-124-final-corrective-hardening) covers canonical audit associations, report search consistency, provisioning integrity and machine attribution. The [Phase 12.4 closure record](fhir-r4-api.md#phase-124-closure) covers protected grant history, post-lock refresh, correlated machine registration and inbound validation. Phase 12.5 remains the independent verification milestone.
+The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. The [final corrective pass](fhir-r4-api.md#phase-124-final-corrective-hardening) covers canonical audit associations, report search consistency, provisioning integrity and machine attribution. The [Phase 12.4 closure record](fhir-r4-api.md#phase-124-closure) covers protected grant history, post-lock refresh, correlated machine registration and inbound validation. Phase 12.5 verified the supported synthetic exchange through the independent HL7 Java R4 client and official base validation. Dependency-complete MII profile validation and authoritative terminology verification remain deferred.

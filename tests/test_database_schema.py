@@ -1337,6 +1337,10 @@ class PostgreSQLSchemaTests(TestCase):
             integration_id = uuid4()
             instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
             principal = MachinePrincipal("synthetic-issuer", "page-sender", "page-subject", int(time()) + 200)
+            independent = os.environ.get("PATHODESK_TEST_FHIR_JAVA_JAR")
+            if independent:
+                principal = MachinePrincipal(os.environ["PATHODESK_TEST_FHIR_ISSUER"], "pathodesk-fhir-sender",
+                                             os.environ["PATHODESK_TEST_FHIR_SUBJECT"], int(time()) + 200)
             granted = {}
             with owner() as connection:
                 patient = self.synthetic_patient(connection)
@@ -1386,6 +1390,26 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     event.remove(runtime.engine, "before_cursor_execute", collect)
                 return result, len(queries)
+
+            if independent:
+                from fhir_independent_fixture import verify_independent_exchange
+
+                peer = UUID(os.environ["PATHODESK_TEST_FHIR_PEER_SUBJECT"])
+                with owner() as connection:
+                    connection.execute(insert(tables["users"]).values(
+                        id=peer, username="page-peer", first_name="Synthetic", last_name="Peer", is_active=False))
+                    connection.execute(insert(tables["fhir_integrations"]).values(
+                        id=peer, issuer=principal.issuer, client_id="pathodesk-fhir-peer", subject=str(peer),
+                        label="Synthetic peer", laboratory_id=OPERATING_LAB, active=True, synthetic_access=True,
+                        identifier_systems=[], permissions=[REPORT_SEARCH]))
+                verify_independent_exchange(app, {
+                    "PATHODESK_ENVIRONMENT": "development", "PATHODESK_FHIR_ENABLED": "1",
+                    "PATHODESK_FHIR_ISSUER": principal.issuer, "PATHODESK_FHIR_AUDIENCE": "pathodesk-fhir-api",
+                    "PATHODESK_FHIR_INTROSPECTION_CLIENT": "pathodesk-fhir-api",
+                    "PATHODESK_FHIR_INTROSPECTION_SECRET": os.environ["PATHODESK_TEST_FHIR_INTROSPECTION_SECRET"],
+                    "PATHODESK_FHIR_CURSOR_KEY": "ab" * 32,
+                }, os.environ["PATHODESK_TEST_FHIR_TOKEN"], os.environ["PATHODESK_TEST_FHIR_PEER_TOKEN"],
+                    "pages", str(patient), ",".join(map(str, granted)))
 
             expected = sorted(granted)
             (_, small_queries) = page(1)
@@ -2132,6 +2156,13 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertTrue(any(item["resource"]["resourceType"] == "ServiceRequest" and
                                     item["resource"]["id"] == fhir_order["id"] for item in exchange_bundle["entry"]))
                 self.assertIn("Request information", exchange_bundle["entry"][0]["resource"]["text"]["div"])
+                if os.environ.get("PATHODESK_TEST_FHIR_JAVA_JAR"):
+                    from fhir_independent_fixture import verify_independent_exchange
+
+                    verify_independent_exchange(app, fhir_config, machine_token, peer_token,
+                                                patient["id"], final_case["report_id"])
+                    with owner() as connection:
+                        connection.execute(delete(tables["fhir_rate_windows"]))
                 with owner() as connection:
                     integration_row = tables["fhir_integrations"]
                     connection.execute(update(integration_row).where(integration_row.c.id == machine_id)
