@@ -1,5 +1,8 @@
 # Phase 13.1A frontend technical baseline
 
+The [Phase 13.1B visual baseline](PHASE_13_VISUAL_BASELINE.md) records later browser evidence
+and updates the narrow-view reflow risk.
+
 Source reviewed at `b1a6d3db6c7c2403a808d345f5be1cf8df7d2f8c` on `codex-dev`. An existing
 local change to `docs/gui.md` is outside the audit. The [requirements](requirements.md),
 [UX/UI standards](ux-ui-guidelines.md), and [brand guide](../BRAND_GUIDELINES.md) define the

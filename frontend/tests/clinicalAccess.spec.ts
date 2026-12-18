@@ -1,4 +1,5 @@
 ﻿import { expect, test } from "@playwright/test";
+import { captureVisualBaseline } from "./captureVisualBaseline";
 
 const account = "12000000-0000-4000-8000-000000000001";
 const patient = "12000000-0000-4000-8000-000000000002";
@@ -583,6 +584,7 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   expect(leases).toBe(0);
   await prompt.getByRole("button", { name: "Open read-only" }).click();
   await expect(page.getByText("Read-only. You chose to open this report without editing.")).toBeVisible();
+  await captureVisualBaseline(page, "assigned-report-read-only");
   await page.reload();
   await expect(page.getByText("Read-only. You chose to open this report without editing.")).toBeVisible();
   await expect(prompt).toBeHidden();
@@ -598,6 +600,7 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   const signing = page.getByRole("dialog", { name: "Finalize & sign" });
   await expect(signing).toContainText("Assigned pathologist: Synthetic Colleague");
   await expect(signing).toContainText("Authorizing pathologist: Synthetic editor");
+  await captureVisualBaseline(page, "finalize-confirmation");
   await signing.getByRole("button", { name: "Cancel" }).click();
   expect(finalizations).toBe(0);
   await page.getByRole("button", { name: "Finalize & sign" }).click();
@@ -610,6 +613,7 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await page.getByRole("button", { name: "History", exact: true }).click();
   const history = page.getByRole("dialog", { name: "Report history" });
   await expect(history).toContainText("Previous synthetic diagnosis");
+  await captureVisualBaseline(page, "report-history-comparison");
   await expect(history).toContainText("11:00:00.123456");
   await history.getByText("Show full value").click();
   await expect(history.getByText(syntheticText.trim(), { exact: true })).toBeVisible();
@@ -630,6 +634,7 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview).toContainText("Synthetic historical diagnosis");
   await expect(preview).toContainText("SUPERSEDED VERSION");
+  await captureVisualBaseline(page, "historical-issued-preview");
   await preview.getByRole("button", { name: "Print / Save PDF" }).click();
   await expect.poll(() => exportedVersion).toBe(version);
   await preview.getByRole("button", { name: "Back to report" }).click();

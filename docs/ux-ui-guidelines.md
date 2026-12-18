@@ -118,6 +118,8 @@ synthetic records for both.
 The [brand guidelines](../BRAND_GUIDELINES.md#approved-phase-13-appearance-direction) record
 the approved appearance direction and baseline palette. The
 [technical baseline](PHASE_13_BASELINE.md) maps the current implementation and migration risks.
+The [visual baseline](PHASE_13_VISUAL_BASELINE.md) indexes the approved references and
+representative current workspaces.
 Phase 13 decisions still open include navigation structure and state restoration, density and token
 scales, accessibility-driven palette adjustments, keyboard shortcut scope, calendar implementation, shared
 component boundaries, and screen versus print typography and pagination. Evaluate the existing

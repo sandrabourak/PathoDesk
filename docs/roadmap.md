@@ -127,7 +127,7 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
 
 - **13.1 — Baseline and architecture audit**
   - **13.1A — Technical inventory and architecture audit complete.** [Technical baseline](PHASE_13_BASELINE.md).
-  - **13.1B — Visual and functional inventory.** Awaiting scope approval.
+  - **13.1B — Visual and functional inventory complete.** [Observed baseline and owner review](PHASE_13_VISUAL_BASELINE.md).
   - **13.1C — Finalization of design specifications.** Planned.
 - **13.2 — Design system and theme engine.**
 - **13.3 — Reusable UI components and development-only component playground.**
