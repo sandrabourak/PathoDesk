@@ -79,7 +79,7 @@ Remove-Item Env:PATHODESK_TEST_FHIR_ARTIFACTS
 
 The test registers and conditionally reuses a synthetic patient, imports and reuses an order, accessions the actual receipt, authorizes a report as a human clinician, and requires an explicit grant before machine summary and document retrieval. It checks refusal after grant revocation and on a subsequently issued ungranted version. Test JSON is written only on opt-in to the ignored `local-data/fhir-validation/phase124` directory. Run the pinned HL7 Validator CLI described in the [export verification procedure](fhir-r4-export.md) against that directory with `-version 4.0.1 -tx n/a`. Remove generated clinical fixture JSON after validation.
 
-The integration supports R4 synthetic exchange. Complete external system interoperability, production institutional identity, licensed terminology verification and full MII conformance remain Phase 12.5 work.
+The integration supports R4 synthetic exchange. Phase 12.5 is the independent interoperability verification milestone. Production institutional identity, licensed terminology evidence and full MII profile validation remain unresolved and require separate evidence and scope.
 
 The official HL7 Validator CLI 6.5.26 validated ten actual synthetic API responses as R4 4.0.1 with zero errors and zero notes. The cohort included the CapabilityStatement, OperationDefinition, OperationOutcome, Patient, ServiceRequest, DiagnosticReport, three search Bundles and the authorized document Bundle. The 43 warnings covered optional supporting-resource narrative, Observation performer and examination time, preferred Provenance activity coding and unavailable offline LOINC evidence. The CapabilityStatement advertises the R4 `json` shorthand. HTTP responses use `application/fhir+json`. [R4 CapabilityStatement format](https://hl7.org/fhir/R4/capabilitystatement-definitions.html#CapabilityStatement.format)
 
@@ -166,3 +166,59 @@ disposable schemas remaining. The frontend build and the focused Playwright audi
 passed. The audit fallback itself was exercised by injecting a database failure at the audit
 boundary. The provisioning checks do not replace administrative inspection of migration history
 and trigger definitions.
+
+## Phase 12.4 closure
+
+The provisioning transaction preserves the canonical grant target in the immutable audit event,
+including effective revocation and idempotent creation. A revoke with no matching grant records
+neither an opaque grant ID nor a verified target. Both cursor and offset audit API views exclude
+the storage-only target. Older events may lack this data and are preserved as recorded.
+
+For a local historical investigation, the authorized migration owner may use their existing
+approved loopback database connection. Start a read-only transaction and select only the
+relevant integration by UUID. Keep the output inside this trusted maintenance boundary.
+
+```sql
+BEGIN READ ONLY;
+SELECT occurred_at, correlation_id, outcome, details->>'operation' AS operation,
+       details->>'grant_id' AS grant_id, details->>'grant_kind' AS grant_kind,
+       details->>'verified_grant_target' AS verified_target, details->>'changed' AS changed
+FROM pathodesk.audit_events
+WHERE action = 'fhir.integration_manage'
+  AND resource_id = CAST(:integration_uuid AS uuid)
+ORDER BY occurred_at, id;
+ROLLBACK;
+```
+
+Bind `integration_uuid` using the local client. This procedure uses existing database-owner
+access and grants no additional application or administrative audit permissions.
+
+DiagnosticReport search captures its original report/version membership as scalar keys, refreshes
+the selected ORM objects after locking the page, and compares the serialized scope against the
+final authorization statement. Machine Patient creation supplies a trusted integration label and
+one correlation UUID to both the native registration audit and the exchange audit. Conditional
+reuse records only its own exchange event.
+
+The inbound authored date accepts a complete calendar date or a zoned timestamp with seconds.
+The offset cannot exceed ±14:00, and individual time and offset components must be in range.
+Partial dates and leap seconds remain outside the supported inbound subset. Accepted text retains
+its original offset and precision. Exact search, conditional criteria and imported identifiers use
+the same bounded token grammar. PathoDesk's general issuing-authority directory and historical
+export retain their broader domain; new FHIR integration namespaces must fit the exact-token
+subset. Previously recorded identifiers retain their original spelling. [HL7 R4 dateTime definition](https://hl7.org/fhir/R4/datatypes.html#dateTime)
+
+Closure verification ran the FHIR unittest discovery suite (21 passed), the terminology suite
+(11 passed), the complete disposable PostgreSQL backend suite (188 passed and one skipped without
+a separate disposable demo database), and its live Chromium regression (one passed). The
+independent Keycloak 26.8.2 run passed with two machine service accounts. The PostgreSQL tests
+covered a permitted revision committed between the initial query and page lock, pre-decision
+grant revocation, mandatory import and grant audit rollback, and durable grant target redaction.
+The inbound transport test confirmed malformed orders produced sanitized outcomes and no order.
+
+HL7 Validator CLI 6.5.26 with R4 4.0.1 and `-tx n/a` reported zero errors across ten actual API
+responses and five historical document exports. The API responses had 42 warnings and one
+informational note because this run captured an empty ServiceRequest search. Its populated
+search is separately exercised by the integration test. The historical exports had 149 warnings
+and no notes. Warnings cover offline LOINC evidence and recommendations for supporting-resource
+narrative, Observation performer and examination time, and Provenance activity coding. Both
+generated fixture sets and the created disposable infrastructure were cleaned up.

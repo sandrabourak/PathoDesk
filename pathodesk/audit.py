@@ -37,13 +37,20 @@ integration_label grant_id grant_kind changed
 
 
 def audit(session, actor, action, resource_type, resource_id, *, patient=None, report=None,
-          details=None, outcome="success", correlation=None):
+          details=None, outcome="success", correlation=None, verified_grant_target=None):
     if action not in CLINICAL_ACTIONS | ADMINISTRATIVE_ACTIONS:
         raise ValueError(f"Unregistered audit action: {action}")
     if patient is None and report is not None:
         with session.no_autoflush:
             patient = session.scalar(select(db.Case.patient_id).join(db.Report).where(db.Report.id == report))
     payload = {key: value for key, value in (details or {}).items() if key in CONTEXT_FIELDS}
+    if actor is not None and session.info.get("integration_actor") == actor:
+        payload["integration_label"] = session.info.get("integration_label")
+    if verified_grant_target is not None:
+        if action != "fhir.integration_manage" or actor is not None or resource_type != "FHIRIntegration":
+            raise ValueError("Protected grant targets require system provisioning attribution")
+        # Storage only. This field is deliberately outside both public allowlists.
+        payload["verified_grant_target"] = verified_grant_target
     event = db.AuditEvent(
         actor_type=("integration" if session.info.get("integration_actor") == actor else "user")
         if actor is not None else "system", actor_id=actor, action=action,

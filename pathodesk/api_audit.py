@@ -79,7 +79,12 @@ def query_events(session, query, filters):
         query = query.where(tuple_(event.occurred_at, event.id) < filters.boundary)
     query = query.order_by(event.occurred_at.desc(), event.id.desc())
     query = query.limit(filters.limit + 1) if filters.paged else query.limit(filters.limit).offset(filters.offset)
-    return [fields(row) for row in session.scalars(query)]
+    results = [fields(row) for row in session.scalars(query)]
+    for row in results:
+        if isinstance(row["details"], dict) and "verified_grant_target" in row["details"]:
+            row["details"] = {key: value for key, value in row["details"].items()
+                              if key != "verified_grant_target"}
+    return results
 
 
 def _uuid(value):

@@ -24,8 +24,8 @@ from ....terminology.values import TerminologyError
 from . import FHIR_VERSION, MappingError
 from . import exchange
 from .export import ExportOutcome, ExportPurpose, Representation, VersionSelection, export_document
-from .identity import identifier, source_uuid
-from .inbound import PatientInput, RequestInput
+from .identity import source_uuid
+from .inbound import PatientInput, RequestInput, exact_identifier
 from .machine import IntegrationSettings, MachinePrincipal, authenticate_machine, integration_query, throttle
 from .serialization import fhir_json
 
@@ -121,10 +121,12 @@ def _pairs(text: str):
 
 def _token(value: str):
     system, bar, token = value.partition("|")
-    if (not bar or not token or len(system) > 512 or len(token) > 256 or token.strip() != token
-        or any(char in value for char in "\\,$") or "|" in token):
-        raise ClinicalError(400, "invalid_identifier_token")
-    parsed = identifier(system, token)
+    try:
+        if not bar:
+            raise ValueError("Missing identifier separator")
+        parsed = exact_identifier(system, token)
+    except ValueError:
+        raise ClinicalError(400, "invalid_identifier_token") from None
     return parsed["system"], parsed["value"]
 
 

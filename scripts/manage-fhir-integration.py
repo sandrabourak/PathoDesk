@@ -23,7 +23,8 @@ from pathodesk.db_config import DatabaseConfigurationError, _database_url, datab
 from pathodesk.db_runtime import DatabaseFailure, _privileges_match, _triggers_match
 from pathodesk.clinical_repository import ClinicalError
 from pathodesk.interoperability.fhir.r4 import exchange
-from pathodesk.interoperability.fhir.r4.exchange import operation_audit
+from pathodesk.interoperability.fhir.r4.inbound import exact_identifier
+from pathodesk.audit import audit
 from pathodesk.issuing_authorities import issuing_authorities
 from pathodesk.permissions import OPERATING_LAB
 
@@ -133,16 +134,20 @@ def change_grant(session, args):
     columns = {"patient": grant.patient_id, "request": grant.request_id, "version": grant.version_id}
     column = columns[args.kind]
     predicate = (grant.integration_id == args.integration, column == args.resource)
-    existing = session.scalar(select(grant.id).where(*predicate))
+    existing = session.execute(select(grant.id, column).where(*predicate)).one_or_none()
     if args.command == "revoke":
         if existing:
-            session.execute(delete(grant).where(grant.id == existing))
-        return {"grant_id": existing, "grant_kind": args.kind, "changed": existing is not None}
+            session.execute(delete(grant).where(grant.id == existing[0]))
+        return (existing[1] if existing else None,
+                {"grant_id": existing[0] if existing else None, "grant_kind": args.kind,
+                 "changed": existing is not None})
     if args.kind == "patient":
         patient = session.get(db.Patient, args.resource)
+        target = patient.id if patient else None
     elif args.kind == "request":
         request = session.get(db.ExaminationRequest, args.resource)
         patient = session.get(db.Patient, request.patient_id) if request else None
+        target = request.id if request else None
     else:
         version = session.get(db.ReportVersion, args.resource)
         signature = session.get(db.ReportVersionAuthorization, args.resource)
@@ -150,12 +155,13 @@ def change_grant(session, args):
             raise ValueError("An issued version is required")
         case = session.get(db.Case, version.case_id)
         patient = session.get(db.Patient, case.patient_id)
+        target = version.id
     if patient is None or patient.laboratory_id != OPERATING_LAB:
         raise ValueError("The resource is outside the synthetic operating laboratory")
-    identity = existing or uuid4()
+    identity = existing[0] if existing else uuid4()
     if existing is None:
-        session.execute(insert(grant).values(id=identity, integration_id=args.integration, **{column.key: args.resource}))
-    return {"grant_id": identity, "grant_kind": args.kind, "changed": existing is None}
+        session.execute(insert(grant).values(id=identity, integration_id=args.integration, **{column.key: target}))
+    return target, {"grant_id": identity, "grant_kind": args.kind, "changed": existing is None}
 
 
 def main():
@@ -192,13 +198,15 @@ def main():
 def execute(engine, url, schema, args):
     with Session(engine) as session, session.begin():
         verify_owner(session, url, schema)
-        trace = None
+        target, trace = None, {}
         if args.command == "create":
             issuer = os.environ.get("PATHODESK_FHIR_ISSUER", "")
             validate_sender(issuer, args.client, args.label, args.subject)
             approved = {entry.system for entry in issuing_authorities()}
             if set(args.identifier_system) - approved:
                 raise DatabaseConfigurationError("Configure each external issuing authority first")
+            for system in args.identifier_system:
+                exact_identifier(system, "namespace-check")
             identity = uuid4()
             session.add(db.User(id=identity, username=f"integration-{identity}", first_name="FHIR",
                                 last_name=args.label, is_active=False))
@@ -216,9 +224,9 @@ def execute(engine, url, schema, args):
                 session.execute(update(db.FhirIntegration).where(db.FhirIntegration.id == identity)
                                 .values(active=args.command == "enable", modified_at=func.clock_timestamp()))
             else:
-                trace = change_grant(session, args)
-        operation_audit(session, None, args.command, "FHIRIntegration", identity,
-                        action="fhir.integration_manage", trace=trace)
+                target, trace = change_grant(session, args)
+        audit(session, None, "fhir.integration_manage", "FHIRIntegration", identity,
+              details={"operation": args.command, **trace}, verified_grant_target=target)
     print(identity)
     return 0
 

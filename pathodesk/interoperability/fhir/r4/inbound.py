@@ -4,7 +4,7 @@ from datetime import date, datetime
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, StringConstraints, model_validator
 
 from ....clinical_repository import ClinicalError
 from ....clinical_commands import RegisterPersistentPatient
@@ -18,6 +18,14 @@ Short = Annotated[StrictStr, StringConstraints(min_length=1, max_length=256)]
 _CATALOGUE = pathology_catalogue()
 
 
+def exact_identifier(system: str, value: str):
+    """Validate the shared import and exact-search subset without changing stored identifiers."""
+    if (len(system) > 512 or len(value) > 256 or value.strip() != value
+        or any(char in "|\\$," or ord(char) == 127 for char in system + value)):
+        raise ValueError("Unsupported identifier token")
+    return identifier(system, value)
+
+
 class Inbound(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -26,12 +34,10 @@ class IdentifierInput(Inbound):
     system: Annotated[StrictStr, StringConstraints(min_length=1, max_length=512)]
     value: Short
 
-    @field_validator("value")
-    @classmethod
-    def exact_value(cls, value):
-        if value.strip() != value or any(char in value for char in "|\\$," ):
-            raise ValueError("Unsupported identifier token")
-        return value
+    @model_validator(mode="after")
+    def validate_token(self):
+        exact_identifier(self.system, self.value)
+        return self
 
 
 class HumanNameInput(Inbound):
@@ -122,7 +128,10 @@ class RequestInput(Inbound):
 
 
 _date = re.compile(r"\d{4}-\d{2}-\d{2}")
-_instant = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+_instant = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+    r"(?:\.[0-9]+)?(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))"
+)
 
 
 def re_date(value: str) -> bool:

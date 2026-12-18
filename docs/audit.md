@@ -36,3 +36,5 @@ The final [FHIR export authorization decision](fhir-r4-export.md) precedes audit
 FHIR operations write protected exchange events with integration attribution. See [FHIR audit and release boundaries](fhir-r4-api.md).
 
 Phase 12.4 corrective hardening records exchange releases with verified patient and report-version associations. Integration administration, empty searches and security denials appear under administrative audit permissions. Earlier records keep their original associations. [Exchange audit policy](fhir-r4-api.md#phase-124-corrective-hardening)
+
+FHIR provisioning events keep verified grant targets in storage-only audit metadata. Both audit APIs redact this field. The migration owner's [read-only investigation procedure](fhir-r4-api.md#phase-124-closure) applies to new events. Native machine patient registration and its exchange event share one correlation and the recorded integration label.

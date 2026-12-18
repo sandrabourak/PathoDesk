@@ -1773,9 +1773,13 @@ class PostgreSQLSchemaTests(TestCase):
                     """)
                 try:
                     manage("disable", machine_id, expected=1)
+                    manage("revoke", machine_id, "patient", patient["id"], expected=1)
                     with owner() as connection:
                         self.assertTrue(connection.scalar(select(tables["fhir_integrations"].c.active)
                                                           .where(tables["fhir_integrations"].c.id == machine_id)))
+                        grant = tables["fhir_grants"]
+                        self.assertIsNotNone(connection.scalar(select(grant.c.id).where(
+                            grant.c.integration_id == machine_id, grant.c.patient_id == UUID(patient["id"]))))
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_integration_audit ON audit_events")
@@ -1824,6 +1828,18 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(len({row["details"]["grant_id"] for row in grants}), 1)
                 self.assertEqual({row["details"]["changed"] for row in grants}, {False, True})
                 self.assertTrue(all(row["actor_type"] == "system" and row["patient_id"] is None for row in grants))
+                for suffix in ("", "&pagination=cursor"):
+                    response = exchange_audit("admin", "administrative?action=fhir.integration_manage" + suffix)
+                    self.assertNotIn("verified_grant_target", json.dumps(response))
+                manage("revoke", machine_id, "patient", uuid4())
+                with owner() as connection:
+                    audit_table = tables["audit_events"]
+                    latest = connection.scalar(select(audit_table.c.details).where(
+                        audit_table.c.resource_id == machine_id, audit_table.c.action == "fhir.integration_manage"
+                    ).order_by(audit_table.c.occurred_at.desc()).limit(1))
+                    self.assertFalse(latest["changed"])
+                    self.assertIsNone(latest["grant_id"])
+                    self.assertNotIn("verified_grant_target", latest)
                 machine("GET", "Patient", 400)
                 machine("GET", f"Patient/{other_patient}", 404)
                 machine("GET", f"Patient/{patient['id']}", 401, headers={"authorization": ""})
@@ -1953,6 +1969,13 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(fhir_order, machine("GET", "ServiceRequest/" + fhir_order["id"], 200))
                 self.assertEqual(len(machine("GET", "ServiceRequest?identifier=urn%3Aone%7CORDER-001", 200)["entry"]), 1)
                 machine("POST", "ServiceRequest", 422, json={**order, "status": "completed"}, headers=order_condition)
+                for authored in ("2025-01-01T10:00:00+12:60", "2025-01-01T10:00:00-14:01",
+                                 "2025-01-01T24:00:00Z", "2025-02-30", "2025-01-01T10:00:00"):
+                    rejected = {**order, "authoredOn": authored,
+                                "identifier": [{"system": "urn:one", "value": "ORDER-BAD-TIME"}]}
+                    outcome = machine("POST", "ServiceRequest", 422, json=rejected)
+                    self.assertNotIn(authored, json.dumps(outcome))
+                self.assertFalse(machine("GET", "ServiceRequest?identifier=urn%3Aone%7CORDER-BAD-TIME", 200).get("entry"))
 
                 def verify_fresh(name):
                     key = actor_headers[name]["cookie"].split("=", 1)[1]
@@ -2158,8 +2181,27 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(raced["resourceType"], "OperationOutcome")
                 with owner() as connection:
                     a = tables["audit_events"]
-                    self.assertEqual(connection.scalar(select(a.c.actor_type).where(
-                        a.c.action == "patient.register", a.c.actor_id == machine_id)), "integration")
+                    registration = connection.execute(select(a).where(
+                        a.c.action == "patient.register", a.c.actor_id == machine_id,
+                        a.c.patient_id == UUID(fhir_patient["id"]))).one()
+                    self.assertEqual(registration.actor_type, "integration")
+                    self.assertEqual(registration.details["integration_label"], "Synthetic exchange")
+                    correlated = connection.execute(select(a).where(
+                        a.c.correlation_id == registration.correlation_id)).all()
+                    self.assertCountEqual([row.action for row in correlated], ["patient.register", "fhir.exchange"])
+                    self.assertTrue(all(row.actor_id == machine_id and
+                                        row.details["integration_label"] == "Synthetic exchange" for row in correlated))
+                    grant_history = connection.execute(select(a.c.details).where(
+                        a.c.action == "fhir.integration_manage", a.c.resource_id == machine_id)).scalars().all()
+                    targets = {item["grant_kind"]: item["verified_grant_target"]
+                               for item in grant_history if "verified_grant_target" in item}
+                    self.assertEqual(targets, {"patient": patient["id"], "request": fhir_order["id"],
+                                               "version": signed["version_id"]})
+                    version_grants = {item["grant_id"] for item in grant_history
+                                      if item.get("grant_kind") == "version" and item["operation"] == "grant"}
+                    self.assertGreaterEqual(len(version_grants), 2)
+                    self.assertTrue(any(item["operation"] == "revoke" and
+                                        item.get("verified_grant_target") == signed["version_id"] for item in grant_history))
                     connection.execute(insert(tables["fhir_grants"]).values(
                         id=uuid4(), integration_id=machine_id, version_id=UUID(signed["version_id"])))
                     connection.exec_driver_sql("""
@@ -2178,10 +2220,16 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(blocked["resourceType"], "OperationOutcome")
                     unsaved = {**order, "identifier": [{"system": "urn:one", "value": "ORDER-BLOCKED"}]}
                     machine("POST", "ServiceRequest", 503, json=unsaved)
+                    blocked_patient = {**imported, "identifier": [{"system": "urn:one", "value": "PATIENT-BLOCKED"}],
+                                       "name": [{"given": ["Synthetic"], "family": "Blocked Import"}]}
+                    machine("POST", "Patient", 503, json=blocked_patient)
                     with owner() as connection:
                         persisted = tables["examination_requests"]
                         self.assertIsNone(connection.scalar(select(persisted.c.id).where(
                             persisted.c.system == "urn:one", persisted.c.value == "ORDER-BLOCKED")))
+                        identifiers = tables["patient_identifiers"]
+                        self.assertIsNone(connection.scalar(select(identifiers.c.id).where(
+                            identifiers.c.system == "urn:one", identifiers.c.value == "PATIENT-BLOCKED")))
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_machine_release ON audit_events")
@@ -2335,12 +2383,37 @@ class PostgreSQLSchemaTests(TestCase):
                         connection.exec_driver_sql("DROP FUNCTION fixture_block_fhir_export()")
                 for intent in ("preview", "export"):
                     self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
+                # Start the independent revision scenarios in a fresh test window.
+                # The shared rate limits are exercised by their own concurrency test.
+                with owner() as connection:
+                    connection.execute(delete(tables["fhir_rate_windows"]))
                 revisions_path = final_path + "/revisions"
                 version_path = final_path + "/versions/" + signed["version_id"]
                 start = {"base_version_id": signed["version_id"], "kind": "addendum",
                          "reason": "Synthetic pending urgent clarification", "impact": "urgent"}
                 call("admin", "POST", revisions_path, 403, json=start)
                 call("first", "POST", f"/reports/{other_report}/revisions", 404, json=start)
+                # Commit a non-blocking revision through the normal workflow after the
+                # search has populated its identity map and before it locks its page.
+                execute = Session.execute
+                revision_during_search = None
+
+                def start_before_page_lock(session, statement, *args, **kwargs):
+                    nonlocal revision_during_search
+                    if (revision_during_search is None and getattr(statement, "_for_update_arg", None) is not None
+                        and "ORDER BY reports.id FOR UPDATE" in str(statement)):
+                        revision_during_search = call("first", "POST", revisions_path, 201,
+                                                      json={**start, "impact": "none"})
+                    return execute(session, statement, *args, **kwargs)
+
+                with patch.object(Session, "execute", start_before_page_lock):
+                    refreshed = machine("GET", f"DiagnosticReport?patient={patient['id']}", 200)
+                self.assertIsNotNone(revision_during_search)
+                self.assertEqual(refreshed["entry"][0]["resource"]["id"], final_case["report_id"])
+                call("first", "DELETE", revisions_path, 204, json={
+                    "lease_id": revision_during_search["lease"]["lease_id"],
+                    "revision": revision_during_search["revision"],
+                })
                 working = call("first", "POST", revisions_path, 201, json=start)
                 self.assertEqual(working["report_status"], "addendum_in_progress")
                 self.assertEqual(fhir("first", signed["version_id"]).outcome, ExportOutcome.UNSAFE)
@@ -2361,7 +2434,9 @@ class PostgreSQLSchemaTests(TestCase):
                     "method": "Telephone", "communicated_at": datetime.now(timezone.utc).isoformat(),
                     "information": "Synthetic safety warning", "outcome": "failed_contact", "notification_kind": "error_warning",
                 })
-                self.assertEqual(len(call("first", "GET", followup_path, 200)[0]["attempts"]), 1)
+                urgent_followup = next(item for item in call("first", "GET", followup_path, 200)
+                                       if item["revision_id"] == concern)
+                self.assertEqual(len(urgent_followup["attempts"]), 1)
                 call("first", "POST", final_path + "/resolve-urgent-concern", 204,
                      json={"revision_id": concern, "reason": "Synthetic resolution"})
                 working = call("first", "POST", revisions_path, 201, json={**start, "impact": "potential"})

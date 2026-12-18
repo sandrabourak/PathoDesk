@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from pathodesk.clinical_repository import ClinicalError
 from pathodesk.interoperability.fhir.r4.api import _cursor, _pairs, _token, capability, operation_definition
 from pathodesk.interoperability.fhir.r4.identity import bundle_id
-from pathodesk.interoperability.fhir.r4.inbound import PatientInput, RequestInput
+from pathodesk.interoperability.fhir.r4.inbound import IdentifierInput, PatientInput, RequestInput
 from pathodesk.interoperability.fhir.r4.machine import IntegrationSettings, authenticate_machine
 
 
@@ -85,6 +85,32 @@ class FhirApiBoundaryTests(TestCase):
         with self.assertRaises(ClinicalError):
             _pairs("identifier=one&identifier=two")
         self.assertEqual(_token("urn:fixture|001"), ("urn:fixture", "001"))
+
+    def test_authored_date_time_preserves_supported_precision(self):
+        order = {"resourceType": "ServiceRequest", "identifier": [{"system": "urn:fixture", "value": "001"}],
+                 "subject": {"reference": "Patient/" + str(uuid4())}, "status": "active", "intent": "order",
+                 "code": {"text": "Pathology examination"}}
+        for value in ("2024-02-29", "2024-02-29T10:20:30Z", "2024-02-29T10:20:30.123456789-04:00",
+                      "2024-02-29T10:20:30+14:00", "2024-02-29T10:20:30-14:00"):
+            with self.subTest(value=value):
+                self.assertEqual(RequestInput.model_validate({**order, "authoredOn": value}).fields()["authoredOn"], value)
+        for value in ("2023-02-29", "2024-02", "2024-02-29T24:00:00Z", "2024-02-29T10:60:00Z",
+                      "2024-02-29T10:20:60Z", "2024-02-29T10:20:30+12:60", "2024-02-29T10:20:30-14:01",
+                      "2024-02-29T10:20:30+15:00", "2024-02-29T10:20:30+0200",
+                      "2024-02-29T10:20:30", "2024-02-29T10:20Z"):
+            with self.subTest(value=value), self.assertRaises((ValueError, ClinicalError)):
+                RequestInput.model_validate({**order, "authoredOn": value}).fields()
+
+    def test_identifier_input_and_exact_search_share_the_supported_grammar(self):
+        pair = IdentifierInput(system="urn:Fixture", value="00Ab")
+        self.assertEqual(_token("urn:Fixture|00Ab"), (pair.system, pair.value))
+        for system, value in (("relative/path", "001"), ("urn:fi$xture", "001"), ("urn:fixture", " 001"),
+                              ("urn:fixture", "00|1"), ("urn:fixture", "00\x011"), ("urn:fixture", "00\x7f1")):
+            with self.subTest(system=system, value=value):
+                with self.assertRaises((ValueError, ValidationError)):
+                    IdentifierInput(system=system, value=value)
+                with self.assertRaises(ClinicalError):
+                    _token(f"{system}|{value}")
 
     def test_operation_discovery_and_representation_version(self):
         resources = capability()["rest"][0]["resource"]

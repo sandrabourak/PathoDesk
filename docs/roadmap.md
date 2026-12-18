@@ -119,6 +119,6 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **12.4 ? Implemented.** [Synthetic FHIR R4 exchange](fhir-r4-api.md).
 - **12.5 ? Next.** Independent interoperability and official conformance verification.
 
-Phase 12.3 corrective verification and remaining Phase 12.4 prerequisites are documented in the [FHIR export contract](fhir-r4-export.md).
+The [FHIR export contract](fhir-r4-export.md) describes the Phase 12.3 export and how Phase 12.4 represents recorded examination requests.
 
-The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. The [final corrective pass](fhir-r4-api.md#phase-124-final-corrective-hardening) covers canonical audit associations, report search consistency, provisioning integrity and machine attribution. Phase 12.5 remains the independent verification milestone.
+The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. The [final corrective pass](fhir-r4-api.md#phase-124-final-corrective-hardening) covers canonical audit associations, report search consistency, provisioning integrity and machine attribution. The [Phase 12.4 closure record](fhir-r4-api.md#phase-124-closure) covers protected grant history, post-lock refresh, correlated machine registration and inbound validation. Phase 12.5 remains the independent verification milestone.

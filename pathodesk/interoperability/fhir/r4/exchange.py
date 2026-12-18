@@ -66,8 +66,7 @@ def _request_filter(actor_id):
 
 
 def operation_audit(session, actor_id, operation, kind, identity=None, *, status="success", classification=None,
-                    report_id=None, patient_id=None, version_id=None, action="fhir.exchange", flush=True,
-                    trace=None):
+                    report_id=None, patient_id=None, version_id=None, action="fhir.exchange", flush=True):
     if actor_id is not None:
         session.info["integration_actor"] = actor_id
         if "integration_label" not in session.info:
@@ -75,9 +74,8 @@ def operation_audit(session, actor_id, operation, kind, identity=None, *, status
                 db.FhirIntegration.id == actor_id, db.FhirIntegration.laboratory_id == OPERATING_LAB))
         if action == "fhir.exchange" and (not session.info["integration_label"] or patient_id is None):
             raise ClinicalError(409, "exchange_scope_changed")
-        trace = {**(trace or {}), "integration_label": session.info["integration_label"]}
     event = audit(session, actor_id, action, kind, identity, report=report_id, patient=patient_id, outcome=status,
-                  details={"operation": operation, "result": classification, "version_id": version_id, **(trace or {})})
+                  details={"operation": operation, "result": classification, "version_id": version_id})
     if flush:
         _flush_audits(session, [event] if action == "fhir.exchange" else [])
     return event
@@ -225,6 +223,8 @@ def import_patient(runtime, principal: MachinePrincipal, body: PatientInput, con
         patient_id = _identifier_match(session, pairs)
         created = patient_id is None
         session.info["integration_actor"] = actor.id
+        session.info["integration_label"] = actor.label
+        session.info["audit_correlation"] = uuid4()
         if created:
             output = register_patient_in_transaction(
                 session, command, actor.id, local_date(session, runtime.settings.lab_timezone))
@@ -369,13 +369,15 @@ def reports(runtime, principal, *, identity=None, patient=None, after=None, coun
         if after is not None:
             query = query.where(db.Report.id > after)
         query = query.order_by(db.Report.id).limit(count + 1)
-        initial = session.execute(query).all()
-        locked_ids = [report.id for _, report, _, _, _ in initial[:count]]
+        initial_rows = session.execute(query).all()
+        # Refresh mutates ORM instances held by both result sets.
+        initial = [(report.id, selected.id) for _, report, selected, _, _ in initial_rows]
+        locked_ids = [report_id for report_id, _ in initial[:count]]
         if locked_ids:
             session.execute(select(db.Report.id).where(db.Report.id.in_(locked_ids))
                             .order_by(db.Report.id).with_for_update()).all()
-        rows = session.execute(query).all()
-        if [(r.id, v.id) for _, r, v, _, _ in initial] != [(r.id, v.id) for _, r, v, _, _ in rows]:
+        rows = session.execute(query.execution_options(populate_existing=True)).all()
+        if initial != [(report.id, selected.id) for _, report, selected, _, _ in rows]:
             raise ClinicalError(409, "exchange_scope_changed")
         if identity and not rows:
             raise ClinicalError(404, "not_found")
