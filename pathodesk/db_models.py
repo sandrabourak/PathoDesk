@@ -148,12 +148,16 @@ class AccessionCounter(Base):
 class Case(Base):
     __tablename__ = "cases"
     __table_args__ = (
+        UniqueConstraint("examination_request_id"),
+        ForeignKeyConstraint(("examination_request_id", "patient_id"),
+                             ("examination_requests.id", "examination_requests.patient_id"), ondelete="RESTRICT"),
         CheckConstraint("btrim(accession_number) <> ''", name="accession_present"),
         CheckConstraint("last_specimen_sequence >= 0", name="specimen_sequence_nonnegative"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     patient_id: Mapped[UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"), index=True)
+    examination_request_id: Mapped[UUID | None] = mapped_column()
     organization_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id", ondelete="RESTRICT"))
     accession_number: Mapped[str] = mapped_column(String, unique=True)
     last_specimen_sequence: Mapped[int] = mapped_column(Integer, server_default="0")
@@ -397,7 +401,7 @@ class AuditEvent(Base):
         Index("ix_audit_events_chronology", "occurred_at", "id"),
         Index("ix_audit_events_report_chronology", "report_id", "occurred_at", "id"),
         Index("ix_audit_events_patient_chronology", "patient_id", "occurred_at", "id"),
-        CheckConstraint("(actor_type = 'user' AND actor_id IS NOT NULL) OR "
+        CheckConstraint("(actor_type IN ('user', 'integration') AND actor_id IS NOT NULL) OR "
                         "(actor_type = 'system' AND actor_id IS NULL)", name="audit_actor"),
     )
 
@@ -587,3 +591,58 @@ class DemoMaintenanceApproval(Base):
     operation: Mapped[str] = mapped_column(String)
     fingerprint: Mapped[str] = mapped_column(String)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class FhirIntegration(Base):
+    __tablename__ = "fhir_integrations"
+    __table_args__ = (UniqueConstraint("issuer", "client_id", "subject"),)
+
+    id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
+    label: Mapped[str] = mapped_column(String(160))
+    issuer: Mapped[str] = mapped_column(String(512))
+    client_id: Mapped[str] = mapped_column(String(160))
+    subject: Mapped[str] = mapped_column(String(160))
+    laboratory_id: Mapped[UUID] = mapped_column(ForeignKey("laboratories.id", ondelete="RESTRICT"))
+    active: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    synthetic_access: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    permissions: Mapped[list[str]] = mapped_column(JSONB)
+    identifier_systems: Mapped[list[str]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExaminationRequest(Base):
+    __tablename__ = "examination_requests"
+    __table_args__ = (UniqueConstraint("system", "value"), UniqueConstraint("id", "patient_id"))
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    patient_id: Mapped[UUID] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
+    integration_id: Mapped[UUID] = mapped_column(ForeignKey("fhir_integrations.id", ondelete="RESTRICT"))
+    system: Mapped[str] = mapped_column(String(512))
+    value: Mapped[str] = mapped_column(String(256))
+    clinical_facts: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FhirGrant(Base):
+    __tablename__ = "fhir_grants"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(patient_id, request_id, version_id) = 1", name="single_resource"),
+        UniqueConstraint("integration_id", "patient_id"),
+        UniqueConstraint("integration_id", "request_id"),
+        UniqueConstraint("integration_id", "version_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    integration_id: Mapped[UUID] = mapped_column(ForeignKey("fhir_integrations.id", ondelete="RESTRICT"))
+    patient_id: Mapped[UUID | None] = mapped_column(ForeignKey("patients.id", ondelete="RESTRICT"))
+    request_id: Mapped[UUID | None] = mapped_column(ForeignKey("examination_requests.id", ondelete="RESTRICT"))
+    version_id: Mapped[UUID | None] = mapped_column(ForeignKey("report_versions.id", ondelete="RESTRICT"))
+
+
+class FhirRateWindow(Base):
+    __tablename__ = "fhir_rate_windows"
+
+    bucket: Mapped[str] = mapped_column(String(80), primary_key=True)
+    minute: Mapped[int] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer)

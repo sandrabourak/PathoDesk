@@ -45,7 +45,7 @@ from pathodesk.templates import Template
 class SchemaMetadataTests(TestCase):
     def test_mappers_and_postgresql_ddl_compile(self):
         configure_mappers()
-        self.assertEqual(len(Base.registry.mappers), 31)
+        self.assertEqual(len(Base.registry.mappers), 35)
         dialect = postgresql.dialect()
         for table in Base.metadata.sorted_tables:
             with self.subTest(table=table.name):
@@ -311,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0014_report_revisions")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0015_fhir_interoperability")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -323,7 +323,7 @@ class PostgreSQLSchemaTests(TestCase):
         triggers = trigger_definitions()
         self.assertGreater(len(triggers), 40)
         expected_functions = functions()
-        self.assertEqual(len(expected_functions), 7)
+        self.assertEqual(len(expected_functions), 8)
         self.assertTrue(all(
             config == [f'search_path="{self.schema}", pg_catalog, pg_temp']
             for _, config in expected_functions
@@ -1300,6 +1300,170 @@ class PostgreSQLSchemaTests(TestCase):
                     connection.execute(update(users).where(users.c.id == actor).values(is_active=False))
                 self.assertEqual(client.get("/api/auth/session", headers=headers).status_code, 401)
 
+    def test_fhir_rate_limit_is_shared_between_database_workers(self):
+        from pathodesk.interoperability.fhir.r4.machine import throttle
+
+        with self.persistent_environment(), TestClient(app):
+            settings = app.state.database.settings
+            workers = [DatabaseRuntime(settings), DatabaseRuntime(settings)]
+            barrier = Barrier(2)
+            bucket = "test:" + str(uuid4())
+
+            def request(runtime):
+                barrier.wait(timeout=10)
+                try:
+                    throttle(runtime, bucket, 1)
+                    return 200
+                except ClinicalError as error:
+                    return error.status
+
+            try:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(request, workers))
+                self.assertCountEqual(results, [200, 429])
+            finally:
+                for worker in workers:
+                    worker.close()
+
+    def test_fhir_report_pages_are_bounded_and_recheck_grants(self):
+        from sqlalchemy import event
+        from time import time
+        from pathodesk.interoperability.fhir.r4.exchange import REPORT_SEARCH, reports
+        from pathodesk.interoperability.fhir.r4.machine import MachinePrincipal
+        from pathodesk.permissions import OPERATING_LAB
+
+        with self.persistent_environment() as (owner, signer), TestClient(app):
+            tables = Base.metadata.tables
+            integration_id = uuid4()
+            instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            principal = MachinePrincipal("synthetic-issuer", "page-sender", "page-subject", int(time()) + 200)
+            independent = os.environ.get("PATHODESK_TEST_FHIR_JAVA_JAR")
+            if independent:
+                principal = MachinePrincipal(os.environ["PATHODESK_TEST_FHIR_ISSUER"], "pathodesk-fhir-sender",
+                                             os.environ["PATHODESK_TEST_FHIR_SUBJECT"], int(time()) + 200)
+            granted = {}
+            with owner() as connection:
+                patient = self.synthetic_patient(connection)
+                connection.execute(insert(tables["users"]).values(
+                    id=integration_id, username="page-integration", first_name="Synthetic", last_name="Machine", is_active=False))
+                connection.execute(insert(tables["fhir_integrations"]).values(
+                    id=integration_id, issuer=principal.issuer, client_id=principal.client, subject=principal.subject,
+                    label="Synthetic pagination", laboratory_id=OPERATING_LAB, active=True, synthetic_access=True,
+                    identifier_systems=[], permissions=[REPORT_SEARCH]))
+                connection.execute(insert(tables["fhir_grants"]).values(
+                    id=uuid4(), integration_id=integration_id, patient_id=patient))
+                for number in range(24):
+                    case, report, specimen, version = (uuid4() for _ in range(4))
+                    connection.execute(insert(tables["cases"]).values(
+                        id=case, patient_id=patient, accession_number=f"SYN-PAGE-{number}"))
+                    connection.execute(insert(tables["reports"]).values(id=report, case_id=case, status="finalized"))
+                    connection.execute(insert(tables["specimens"]).values(
+                        id=specimen, case_id=case, identifier="A", position=0))
+                    versions = tables["report_versions"]
+                    connection.execute(insert(versions).values(
+                        id=version, case_id=case, report_id=report, version_number=1, completed_at=instant,
+                        completed_by=signer, reporting_pathologist_name="Synthetic Pathologist",
+                        patient_snapshot={"id": str(patient)}, case_snapshot={"id": str(case)},
+                        letterhead_snapshot={"codec": 1}, review_state_snapshot={}, template_contributions_snapshot=[]))
+                    connection.execute(insert(tables["specimen_findings"]).values(
+                        report_version_id=version, case_id=case, specimen_id=specimen,
+                        specimen_identifier="A", specimen_name="Synthetic biopsy", position=0))
+                    connection.execute(update(versions).where(versions.c.id == version).values(sealed_at=instant))
+                    connection.execute(insert(tables["report_version_authorizations"]).values(
+                        report_version_id=version, authorized_at=instant, authorized_by=signer,
+                        issued_at=instant, issued_by=signer))
+                    if number % 2 == 0:
+                        connection.execute(insert(tables["fhir_grants"]).values(
+                            id=uuid4(), integration_id=integration_id, version_id=version))
+                        granted[report] = version
+
+            runtime = app.state.database
+            def page(count, after=None):
+                queries = []
+                def collect(_connection, _cursor, statement, *_):
+                    if statement.lstrip().upper().startswith("SELECT"):
+                        queries.append(statement)
+                event.listen(runtime.engine, "before_cursor_execute", collect)
+                try:
+                    result = reports(runtime, principal, patient=patient, after=after, count=count,
+                                     prepare=lambda rows, following: ([UUID(row["id"]) for row in rows], following))
+                finally:
+                    event.remove(runtime.engine, "before_cursor_execute", collect)
+                return result, len(queries)
+
+            if independent:
+                from fhir_independent_fixture import verify_independent_exchange
+
+                peer = UUID(os.environ["PATHODESK_TEST_FHIR_PEER_SUBJECT"])
+                with owner() as connection:
+                    connection.execute(insert(tables["users"]).values(
+                        id=peer, username="page-peer", first_name="Synthetic", last_name="Peer", is_active=False))
+                    connection.execute(insert(tables["fhir_integrations"]).values(
+                        id=peer, issuer=principal.issuer, client_id="pathodesk-fhir-peer", subject=str(peer),
+                        label="Synthetic peer", laboratory_id=OPERATING_LAB, active=True, synthetic_access=True,
+                        identifier_systems=[], permissions=[REPORT_SEARCH]))
+                verify_independent_exchange(app, {
+                    "PATHODESK_ENVIRONMENT": "development", "PATHODESK_FHIR_ENABLED": "1",
+                    "PATHODESK_FHIR_ISSUER": principal.issuer, "PATHODESK_FHIR_AUDIENCE": "pathodesk-fhir-api",
+                    "PATHODESK_FHIR_INTROSPECTION_CLIENT": "pathodesk-fhir-api",
+                    "PATHODESK_FHIR_INTROSPECTION_SECRET": os.environ["PATHODESK_TEST_FHIR_INTROSPECTION_SECRET"],
+                    "PATHODESK_FHIR_CURSOR_KEY": "ab" * 32,
+                }, os.environ["PATHODESK_TEST_FHIR_TOKEN"], os.environ["PATHODESK_TEST_FHIR_PEER_TOKEN"],
+                    "pages", str(patient), ",".join(map(str, granted)))
+
+            expected = sorted(granted)
+            (_, small_queries) = page(1)
+            ((first, cursor), large_queries) = page(5)
+            self.assertEqual(first, expected[:5])
+            self.assertEqual(large_queries, small_queries)
+            revoked = expected.pop(5)
+            with owner() as connection:
+                grants = tables["fhir_grants"]
+                connection.execute(delete(grants).where(grants.c.version_id == granted[revoked],
+                                                        grants.c.integration_id == integration_id))
+            ((second, following), _) = page(5, cursor)
+            ((last, end), _) = page(5, following)
+            self.assertEqual(first + second + last, expected)
+            self.assertIsNone(end)
+
+    def test_fhir_uvicorn_access_log_redacts_request_path_and_query(self):
+        from contextlib import closing
+        import socket
+        import subprocess
+        import sys
+        from time import monotonic, sleep
+        import httpx2 as httpx
+
+        with closing(socket.socket()) as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        env = {**os.environ, "PATHODESK_DATABASE_ENABLED": "0", "PATHODESK_FHIR_ENABLED": "0"}
+        server = subprocess.Popen([sys.executable, "-m", "uvicorn", "pathodesk.api:app", "--host", "127.0.0.1",
+                                   "--port", str(port)], env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+        try:
+            with httpx.Client(timeout=2, trust_env=False) as client:
+                deadline = monotonic() + 15
+                while True:
+                    try:
+                        client.get(base + "/normal-access-sentinel")
+                        break
+                    except httpx.TransportError:
+                        if server.poll() is not None or monotonic() >= deadline:
+                            raise
+                        sleep(0.1)
+                denied = client.post(base + "/fhir/R4/Patient?identifier=urn:fixture%7Cquery-sensitive",
+                                     headers={"Authorization": "Bearer credential-sensitive"},
+                                     content='{"text":"body-sensitive"}')
+                self.assertEqual(denied.status_code, 404)
+        finally:
+            server.terminate()
+            logs, _ = server.communicate(timeout=10)
+        self.assertIn("normal-access-sentinel", logs)
+        for value in ("query-sensitive", "credential-sensitive", "body-sensitive", "/fhir/R4/Patient"):
+            self.assertNotIn(value, logs)
+
     def test_live_clinical_access_and_handover(self):
         from pathodesk.permissions import OPERATING_LAB
         from secrets import token_urlsafe
@@ -1307,7 +1471,7 @@ class PostgreSQLSchemaTests(TestCase):
         from pathodesk.api_persistent import clinical_session
         from pathodesk.authentication import COOKIE, authenticated
 
-        with self.persistent_environment() as (owner, _), TestClient(app) as client:
+        with self.persistent_environment() as (owner, _), TestClient(app, client=("127.0.0.1", 50000)) as client:
             tables = Base.metadata.tables
             auth = app.state.authentication
             actor_headers = {}
@@ -1531,6 +1695,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_save_audit ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_save_audit()")
                 call("first", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": str(identities["first"]), "pathologist_id": str(identities["second"]),
                     "reason": "Handover",
@@ -1543,16 +1708,315 @@ class PostgreSQLSchemaTests(TestCase):
                      json={"lease_id": active["lease_id"], "reason": "Synthetic intervention"})
                 call("developer", "POST", report + "/lease", 201)
 
+                from contextlib import nullcontext
+                from pathodesk.interoperability.fhir.r4 import exchange as fhir_exchange
+
+                machine_id = uuid4()
+                machine_issuer = os.environ.get("PATHODESK_TEST_FHIR_ISSUER", "http://127.0.0.1:8080/realms/synthetic-fhir")
+                machine_subject = os.environ.get("PATHODESK_TEST_FHIR_SUBJECT", str(uuid4()))
+                machine_token = os.environ.get("PATHODESK_TEST_FHIR_TOKEN")
+                fhir_config = {
+                    "PATHODESK_ENVIRONMENT": "development", "PATHODESK_FHIR_ENABLED": "1",
+                    "PATHODESK_FHIR_BASE_URL": "http://127.0.0.1:8000/fhir/R4", "PATHODESK_FHIR_ISSUER": machine_issuer,
+                    "PATHODESK_FHIR_AUDIENCE": "pathodesk-fhir-api", "PATHODESK_FHIR_INTROSPECTION_CLIENT": "pathodesk-fhir-api",
+                    "PATHODESK_FHIR_INTROSPECTION_SECRET": os.environ.get("PATHODESK_TEST_FHIR_INTROSPECTION_SECRET", "fixture"),
+                    "PATHODESK_FHIR_CURSOR_KEY": "ab" * 32,
+                }
+                fhir_permissions = sorted(value for value in vars(fhir_exchange).values()
+                                          if isinstance(value, str) and value.startswith("fhir."))
+                import subprocess
+                import sys
+
+                with owner() as connection:
+                    schema = connection.scalar(text("SELECT current_schema()"))
+                owner_settings = {**os.environ, **fhir_config,
+                                  "PATHODESK_DATABASE_URL": os.environ["PATHODESK_TEST_DATABASE_URL"],
+                                  "PATHODESK_DATABASE_SCHEMA": schema}
+
+                def exchange_audit(actor, path):
+                    response = client.get("/api/audit/" + path, headers=actor_headers[actor])
+                    self.assertEqual(response.status_code, 200, response.text)
+                    return response.json()
+
+                def manage(*args, expected=0, settings=None):
+                    result = subprocess.run([sys.executable, "scripts/manage-fhir-integration.py", *map(str, args)],
+                                            env=settings or owner_settings, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    return result.stdout.strip()
+
+                machine_id = UUID(manage("create", "--label", "Synthetic exchange",
+                                         "--client", "pathodesk-fhir-sender", "--subject", machine_subject,
+                                         *(item for permission in fhir_permissions for item in ("--permission", permission)),
+                                         "--identifier-system", "urn:one", "--identifier-system", "urn:two"))
+                with owner() as connection:
+                    self.assertFalse(connection.scalar(select(tables["fhir_integrations"].c.active)
+                                                       .where(tables["fhir_integrations"].c.id == machine_id)))
+                    user = connection.execute(select(tables["users"]).where(tables["users"].c.id == machine_id)).one()
+                    self.assertFalse(user.is_active)
+                    self.assertIsNone(user.oidc_subject)
+                manage("enable", machine_id)
+                for damage, repair in (
+                    ("ALTER TABLE audit_events DISABLE TRIGGER pathodesk_retain_rows",
+                     "ALTER TABLE audit_events ENABLE TRIGGER pathodesk_retain_rows"),
+                    ("GRANT DELETE ON fhir_grants TO pathodesk_test_app",
+                     "REVOKE DELETE ON fhir_grants FROM pathodesk_test_app"),
+                    ("ALTER TABLE fhir_grants DROP CONSTRAINT ck_fhir_grants_single_resource",
+                     "ALTER TABLE fhir_grants ADD CONSTRAINT ck_fhir_grants_single_resource "
+                     "CHECK (num_nonnulls(patient_id, request_id, version_id) = 1)"),
+                ):
+                    with owner() as connection:
+                        connection.exec_driver_sql(damage)
+                    try:
+                        manage("disable", machine_id, expected=1)
+                    finally:
+                        with owner() as connection:
+                            connection.exec_driver_sql(repair)
+                manage("grant", machine_id, "patient", patient["id"])
+                manage("grant", machine_id, "patient", patient["id"])
+                manage("grant", machine_id, "patient", other_patient, expected=1)
+                manage("grant", machine_id, "request", uuid4(), expected=1)
+                manage("enable", machine_id, expected=1,
+                       settings={**owner_settings, "PATHODESK_ENVIRONMENT": "production"})
+                manage("enable", machine_id, expected=1,
+                       settings={**owner_settings, "PATHODESK_DATABASE_SCHEMA": "wrong_target"})
+                restricted = make_url(owner_settings["PATHODESK_DATABASE_URL"]).set(username="pathodesk_test_app")
+                manage("enable", machine_id, expected=1,
+                       settings={**owner_settings, "PATHODESK_DATABASE_URL": restricted.render_as_string(hide_password=False)})
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_integration_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'fhir.integration_manage' THEN
+                                RAISE EXCEPTION 'fixture management audit failure' USING ERRCODE = '23514';
+                            END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_integration_audit BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_integration_audit();
+                        REVOKE ALL ON FUNCTION fixture_block_integration_audit() FROM PUBLIC
+                    """)
+                try:
+                    manage("disable", machine_id, expected=1)
+                    manage("revoke", machine_id, "patient", patient["id"], expected=1)
+                    with owner() as connection:
+                        self.assertTrue(connection.scalar(select(tables["fhir_integrations"].c.active)
+                                                          .where(tables["fhir_integrations"].c.id == machine_id)))
+                        grant = tables["fhir_grants"]
+                        self.assertIsNotNone(connection.scalar(select(grant.c.id).where(
+                            grant.c.integration_id == machine_id, grant.c.patient_id == UUID(patient["id"]))))
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_integration_audit ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_integration_audit()")
+                peer_subject = os.environ.get("PATHODESK_TEST_FHIR_PEER_SUBJECT", str(uuid4()))
+                peer_token = os.environ.get("PATHODESK_TEST_FHIR_PEER_TOKEN")
+                peer_id = UUID(manage("create", "--label", "Synthetic peer", "--client", "pathodesk-fhir-peer",
+                                      "--subject", peer_subject, "--permission", fhir_exchange.PATIENT_READ,
+                                      "--identifier-system", "urn:one"))
+                manage("enable", peer_id)
+
+                def machine(method, path, status, *, headers=None, peer=False, **kwargs):
+                    token = peer_token if peer else machine_token
+                    provider = nullcontext() if token else patch(
+                        "pathodesk.interoperability.fhir.r4.machine._claims", return_value={
+                            "active": True, "iss": machine_issuer, "typ": "Bearer", "aud": "pathodesk-fhir-api",
+                            "client_id": "pathodesk-fhir-peer" if peer else "pathodesk-fhir-sender",
+                            "sub": peer_subject if peer else machine_subject, "exp": int(time()) + 240,
+                            "scope": "pathodesk-fhir",
+                        })
+                    options = {"authorization": "Bearer " + (token or "synthetic-token"),
+                               "content-type": "application/fhir+json", **(headers or {})}
+                    with patch.dict(os.environ, fhir_config), provider:
+                        response = client.request(method, "/fhir/R4/" + path, headers=options, **kwargs)
+                    self.assertEqual(response.status_code, status, response.text if not response.is_success else "")
+                    self.assertEqual(response.headers["content-type"], "application/fhir+json")
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    if os.environ.get("PATHODESK_TEST_FHIR_ARTIFACTS") == "1" and method == "GET" and status in (200, 400):
+                        folder = Path("local-data/fhir-validation/phase124")
+                        folder.mkdir(parents=True, exist_ok=True)
+                        name = ("OperationOutcome" if status == 400 else "document" if path.endswith("/$document")
+                                else path.split("/")[0].split("?")[0])
+                        (folder / (name + ("-search" if "?" in path else "") + ".json")).write_bytes(response.content)
+                    return response.json()
+
+                self.assertEqual(client.get("/fhir/R4/metadata").status_code, 404)
+                self.assertEqual(machine("GET", "metadata", 200)["fhirVersion"], "4.0.1")
+                machine("GET", "OperationDefinition/pathology-document", 200)
+                manage("disable", machine_id)
+                machine("GET", f"Patient/{patient['id']}", 403)
+                manage("enable", machine_id)
+                admin_exchange = exchange_audit("admin", "administrative?action=fhir.integration_manage&pagination=cursor")
+                self.assertTrue(any(row["resource_id"] == str(machine_id) for row in admin_exchange["events"]))
+                grants = [row for row in admin_exchange["events"] if row["details"].get("grant_kind") == "patient"]
+                self.assertEqual(len(grants), 2)
+                self.assertEqual(len({row["details"]["grant_id"] for row in grants}), 1)
+                self.assertEqual({row["details"]["changed"] for row in grants}, {False, True})
+                self.assertTrue(all(row["actor_type"] == "system" and row["patient_id"] is None for row in grants))
+                for suffix in ("", "&pagination=cursor"):
+                    response = exchange_audit("admin", "administrative?action=fhir.integration_manage" + suffix)
+                    self.assertNotIn("verified_grant_target", json.dumps(response))
+                manage("revoke", machine_id, "patient", uuid4())
+                with owner() as connection:
+                    audit_table = tables["audit_events"]
+                    latest = connection.scalar(select(audit_table.c.details).where(
+                        audit_table.c.resource_id == machine_id, audit_table.c.action == "fhir.integration_manage"
+                    ).order_by(audit_table.c.occurred_at.desc()).limit(1))
+                    self.assertFalse(latest["changed"])
+                    self.assertIsNone(latest["grant_id"])
+                    self.assertNotIn("verified_grant_target", latest)
+                machine("GET", "Patient", 400)
+                machine("GET", f"Patient/{other_patient}", 404)
+                machine("GET", f"Patient/{patient['id']}", 401, headers={"authorization": ""})
+                imported = {"resourceType": "Patient", "identifier": [{"system": "urn:one", "value": "FHIR-001"}],
+                            "name": [{"given": ["Interop"], "family": "Synthetic"}],
+                            "birthDate": "1994-06-05", "gender": "unknown"}
+                condition = {"if-none-exist": "identifier=urn%3Aone%7CFHIR-001"}
+                from pathodesk.interoperability.fhir.r4 import MappingError
+                with patch.object(fhir_exchange, "fhir_json", side_effect=MappingError("fhir_payload_limit")):
+                    machine("POST", "Patient", 422, json=imported, headers=condition)
+                machine("GET", "Patient?identifier=urn%3Aone%7CFHIR-001", 200)
+                fhir_patient = machine("POST", "Patient", 201, json=imported, headers=condition)
+                self.assertEqual(fhir_patient, machine("POST", "Patient", 200, json=imported, headers=condition))
+                locked_wire = fhir_exchange._patient_wire
+
+                def verify_match_lock(session, clinical, namespaces):
+                    with self.assertRaises(DBAPIError) as busy, owner() as connection:
+                        canonical = tables["patients"]
+                        connection.execute(select(canonical.c.id).where(canonical.c.id == clinical.id)
+                                           .with_for_update(nowait=True))
+                    self.assertEqual(busy.exception.orig.sqlstate, "55P03")
+                    return locked_wire(session, clinical, namespaces)
+
+                with patch.object(fhir_exchange, "_patient_wire", side_effect=verify_match_lock):
+                    self.assertEqual(fhir_patient, machine("POST", "Patient", 200, json=imported, headers=condition))
+                machine("POST", "Patient", 409, json=imported)
+                self.assertEqual(fhir_patient, machine("GET", "Patient/" + fhir_patient["id"], 200))
+                machine("GET", "Patient/" + fhir_patient["id"], 404, peer=True)
+                manage("grant", peer_id, "patient", fhir_patient["id"])
+                self.assertEqual(machine("GET", "Patient/" + fhir_patient["id"], 200, peer=True), fhir_patient)
+                manage("revoke", peer_id, "patient", fhir_patient["id"])
+                machine("GET", "Patient/" + fhir_patient["id"], 404, peer=True)
+                self.assertEqual(len(machine("GET", "Patient?identifier=urn%3Aone%7CFHIR-001", 200)["entry"]), 1)
+                scoped_identifier = tables["patient_identifiers"]
+                with owner() as connection:
+                    connection.execute(insert(scoped_identifier).values(
+                        id=uuid4(), patient_id=UUID(fhir_patient["id"]), system="urn:two", value="SCOPED-002",
+                        created_by=identities["first"]))
+                original_wire = fhir_exchange._patient_wire
+
+                def revoke_namespace(session, clinical, namespaces):
+                    body = original_wire(session, clinical, namespaces)
+                    with owner() as connection:
+                        row = tables["fhir_integrations"]
+                        connection.execute(update(row).where(row.c.id == machine_id).values(identifier_systems=["urn:one"]))
+                    return body
+
+                with patch.object(fhir_exchange, "_patient_wire", side_effect=revoke_namespace):
+                    denied = machine("GET", "Patient?identifier=urn%3Aone%7CFHIR-001", 409)
+                    self.assertEqual(denied["resourceType"], "OperationOutcome")
+                with owner() as connection:
+                    row = tables["fhir_integrations"]
+                    connection.execute(update(row).where(row.c.id == machine_id).values(identifier_systems=["urn:one", "urn:two"]))
+                audit_prepared_search = fhir_exchange._audit_search
+
+                def revoke_after_search_decision(session, actor_id, kind, resources):
+                    with owner() as connection:
+                        integrations = tables["fhir_integrations"]
+                        connection.execute(update(integrations).where(integrations.c.id == machine_id).values(
+                            permissions=[permission for permission in fhir_permissions
+                                         if permission != fhir_exchange.PATIENT_SEARCH]))
+                    audit_prepared_search(session, actor_id, kind, resources)
+
+                try:
+                    with patch.object(fhir_exchange, "_audit_search", side_effect=revoke_after_search_decision):
+                        released = machine("GET", "Patient?identifier=urn%3Aone%7CFHIR-001", 200)
+                    self.assertEqual(len(released["entry"]), 1)
+                    machine("GET", "Patient?identifier=urn%3Aone%7CFHIR-001", 403)
+                finally:
+                    with owner() as connection:
+                        integrations = tables["fhir_integrations"]
+                        connection.execute(update(integrations).where(integrations.c.id == machine_id)
+                                           .values(permissions=fhir_permissions))
+                scoped = exchange_audit("first", f"clinical?patient_id={fhir_patient['id']}&category=access&action=fhir.exchange&pagination=cursor")
+                self.assertTrue(any(row["actor_id"] == str(machine_id) and row["actor_type"] == "integration"
+                                    for row in scoped["events"]))
+                denied_history = exchange_audit("admin", "administrative?action=fhir.security&pagination=cursor")
+                self.assertTrue(denied_history["events"])
+                self.assertTrue(all(row["patient_id"] is None for row in denied_history["events"]))
+                self.assertEqual(client.get("/api/audit/administrative?action=fhir.security",
+                                            headers=actor_headers["external"]).status_code, 403)
+                from pathodesk.interoperability.fhir.r4 import api as fhir_transport
+                original_search_bundle = fhir_transport._search_bundle
+
+                def disable_during_empty_search(base, kind, query, resources, next_cursor=None):
+                    self.assertEqual(resources, [])
+                    bundle = original_search_bundle(base, kind, query, resources, next_cursor)
+                    with owner() as connection:
+                        row = tables["fhir_integrations"]
+                        connection.execute(update(row).where(row.c.id == machine_id).values(active=False))
+                    return bundle
+
+                try:
+                    with patch.object(fhir_transport, "_search_bundle", side_effect=disable_during_empty_search):
+                        machine("GET", "Patient?identifier=urn%3Aone%7CMISSING", 409)
+                finally:
+                    manage("enable", machine_id)
+                machine("POST", "Patient", 400, content='{"resourceType":"Patient","resourceType":"Patient"}')
+                machine("GET", "Patient/" + fhir_patient["id"], 406, headers={"accept": "application/fhir+xml"})
+                race = {**imported, "identifier": [{"system": "urn:one", "value": "FHIR-RACE"}],
+                        "name": [{"given": ["Concurrent"], "family": "Synthetic"}], "birthDate": "1993-07-07"}
+                race_claims = {"active": True, "iss": machine_issuer, "typ": "Bearer", "aud": "pathodesk-fhir-api",
+                               "client_id": "pathodesk-fhir-sender", "sub": machine_subject, "exp": int(time()) + 240,
+                               "scope": "pathodesk-fhir"}
+                provider = nullcontext() if machine_token else patch(
+                    "pathodesk.interoperability.fhir.r4.machine._claims", return_value=race_claims)
+                race_headers = {"authorization": "Bearer " + (machine_token or "synthetic-token"),
+                                "if-none-exist": "identifier=urn%3Aone%7CFHIR-RACE"}
+                barrier = Barrier(2)
+
+                def concurrent_create():
+                    barrier.wait(timeout=10)
+                    return client.post("/fhir/R4/Patient", json=race, headers=race_headers)
+
+                with patch.dict(os.environ, fhir_config), provider, ThreadPoolExecutor(max_workers=2) as pool:
+                    calls = [pool.submit(concurrent_create) for _ in range(2)]
+                    requests = [item.result(timeout=20) for item in calls]
+                self.assertCountEqual([item.status_code for item in requests], [200, 201])
+                self.assertEqual(requests[0].json()["id"], requests[1].json()["id"])
+                order = {"resourceType": "ServiceRequest", "identifier": [{"system": "urn:one", "value": "ORDER-001"}],
+                         "subject": {"reference": f"Patient/{patient['id']}"}, "intent": "order", "status": "active",
+                         "code": {"text": "Synthetic histopathology examination"}, "authoredOn": "2025-01-01",
+                         "note": [{"text": "Synthetic request context"}]}
+                order_condition = {"if-none-exist": "identifier=urn%3Aone%7CORDER-001"}
+                fhir_order = machine("POST", "ServiceRequest", 201, json=order, headers=order_condition)
+                self.assertEqual(fhir_order, machine("POST", "ServiceRequest", 200, json=order, headers=order_condition))
+                self.assertEqual(fhir_order, machine("GET", "ServiceRequest/" + fhir_order["id"], 200))
+                self.assertEqual(len(machine("GET", "ServiceRequest?identifier=urn%3Aone%7CORDER-001", 200)["entry"]), 1)
+                machine("POST", "ServiceRequest", 422, json={**order, "status": "completed"}, headers=order_condition)
+                for authored in ("2025-01-01T10:00:00+12:60", "2025-01-01T10:00:00-14:01",
+                                 "2025-01-01T24:00:00Z", "2025-02-30", "2025-01-01T10:00:00"):
+                    rejected = {**order, "authoredOn": authored,
+                                "identifier": [{"system": "urn:one", "value": "ORDER-BAD-TIME"}]}
+                    outcome = machine("POST", "ServiceRequest", 422, json=rejected)
+                    self.assertNotIn(authored, json.dumps(outcome))
+                self.assertFalse(machine("GET", "ServiceRequest?identifier=urn%3Aone%7CORDER-BAD-TIME", 200).get("entry"))
+
                 def verify_fresh(name):
                     key = actor_headers[name]["cookie"].split("=", 1)[1]
                     auth.store.change_session(key, lambda current: {**current, "auth_time": time()})
 
+                with owner() as connection:
+                    connection.execute(insert(tables["patient_identifiers"]).values(
+                        id=uuid4(), patient_id=UUID(patient["id"]), system="urn:two", value="HISTORICAL-002",
+                        created_by=identities["first"]))
                 final_case = call("accession", "POST", f"/patients/{patient['id']}/cases", 201, json={
                     "date_received": "2025-01-02", "clinical_information": "Synthetic finalization referral.",
+                    "examination_request_id": fhir_order["id"],
                 })
                 final_path = f"/reports/{final_case['report_id']}"
                 final_case_path = f"/cases/{final_case['id']}"
                 call("accession", "POST", final_case_path + "/specimens", 201, json={"specimen_name": "Synthetic biopsy"})
+                call("accession", "POST", final_case_path + "/specimens", 201, json={"specimen_name": "Synthetic excision"})
                 call("accession", "PUT", final_case_path + "/assignment", 200, json={
                     "expected_pathologist_id": None, "pathologist_id": str(identities["first"]),
                 })
@@ -1565,6 +2029,11 @@ class PostgreSQLSchemaTests(TestCase):
                 verify_fresh("second")
                 call("second", "POST", final_path + "/finalize", 422, json=finalize_command)
                 pending["draft"]["sections"]["diagnosis"] = "Synthetic diagnosis for authorization"
+                pending["draft"]["case"]["specimens"][0]["sections"].update(
+                    gross_description="Synthetic gross tissue < 4 mm & intact.",
+                    microscopic_description="Synthetische Schleimhaut mit \u00c4nderungen.",
+                )
+                pending["draft"]["case"]["specimens"][1]["sections"]["immunohistochemistry"] = "Synthetic stain narrative."
                 pending["draft"]["diagnosis_review_required"] = True
                 reviewed = call("second", "PUT", final_path + "/draft", 200, json={
                     **{key: finalize_command[key] for key in ("lease_id", "revision")}, "draft": pending["draft"],
@@ -1597,6 +2066,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_issue ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_issue()")
 
                 def sign():
                     return client.post(prefix + final_path + "/finalize", headers=actor_headers["second"], json=finalize_command)
@@ -1627,16 +2097,357 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(len({item.correlation_id for item in signed_events}), 1)
                     self.assertCountEqual([item.action for item in signed_events],
                                           ["report.finalize", "report.authorize", "report.issue", "report.status_change"])
+                from pathodesk.interoperability.fhir.r4.export import (
+                    ExportOutcome, ExportPurpose, Representation, VersionSelection, export_document,
+                )
+
+                def fhir_principal(actor):
+                    request = Request({"type": "http", "method": "GET", "app": app, "path": "/",
+                                       "headers": [(b"cookie", actor_headers[actor]["cookie"].encode())]})
+                    return authenticated(request, auth)
+
+                def fhir(actor, version, representation=Representation.BASE_R4, *, report_id=None, principal=None):
+                    principal = principal or fhir_principal(actor)
+                    with patch.dict(os.environ, {"PATHODESK_ENVIRONMENT": "development"}):
+                        return export_document(app.state.database, principal, UUID(report_id or final_case["report_id"]),
+                                               version if isinstance(version, VersionSelection) else UUID(version),
+                                               purpose=ExportPurpose.SYNTHETIC_CLINICAL_REVIEW,
+                                               representation=representation)
+
+                machine("GET", "DiagnosticReport/" + final_case["report_id"], 404)
+                machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                manage("grant", machine_id, "version", signed["version_id"])
+                manage("grant", machine_id, "request", fhir_order["id"])
+                manage("revoke", machine_id, "version", signed["version_id"])
+                machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                with patch.object(fhir_exchange, "operation_audit",
+                                  side_effect=DatabaseFailure(DatabaseProblem.UNAVAILABLE)):
+                    with self.assertLogs("pathodesk.interoperability.fhir.r4.export", level="ERROR") as logged:
+                        machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                self.assertEqual(logged.records[0].getMessage(), "Could not persist a FHIR security audit event")
+                manage("grant", machine_id, "version", signed["version_id"])
+                standalone = machine("GET", "DiagnosticReport/" + final_case["report_id"], 200)
+                self.assertNotIn("urn:uuid:", json.dumps(standalone))
+                results = machine("GET", f"DiagnosticReport?patient={patient['id']}", 200)
+                self.assertEqual([item["resource"]["id"] for item in results["entry"]], [final_case["report_id"]])
+                with self.assertRaises(IntegrityError), owner() as connection:
+                    connection.execute(update(tables["cases"]).where(
+                        tables["cases"].c.id == UUID(final_case["id"])).values(patient_id=other_patient))
+                with self.assertRaises(IntegrityError), owner() as connection:
+                    connection.execute(update(tables["reports"]).where(
+                        tables["reports"].c.id == UUID(final_case["report_id"])).values(case_id=other_case))
+
+                report_wire = fhir_exchange._report_wire
+
+                def revoke_during_report_search(*args):
+                    output = report_wire(*args)
+                    with owner() as connection:
+                        grants = tables["fhir_grants"]
+                        connection.execute(delete(grants).where(
+                            grants.c.integration_id == machine_id, grants.c.version_id == UUID(signed["version_id"])))
+                    return output
+
+                try:
+                    with patch.object(fhir_exchange, "_report_wire", side_effect=revoke_during_report_search):
+                        machine("GET", f"DiagnosticReport?patient={patient['id']}", 409)
+                finally:
+                    manage("grant", machine_id, "version", signed["version_id"])
+                exchange_bundle = machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 200)
+                self.assertTrue(any(item["resource"]["resourceType"] == "ServiceRequest" and
+                                    item["resource"]["id"] == fhir_order["id"] for item in exchange_bundle["entry"]))
+                self.assertIn("Request information", exchange_bundle["entry"][0]["resource"]["text"]["div"])
+                if os.environ.get("PATHODESK_TEST_FHIR_JAVA_JAR"):
+                    from fhir_independent_fixture import verify_independent_exchange
+
+                    verify_independent_exchange(app, fhir_config, machine_token, peer_token,
+                                                patient["id"], final_case["report_id"])
+                    with owner() as connection:
+                        connection.execute(delete(tables["fhir_rate_windows"]))
+                with owner() as connection:
+                    integration_row = tables["fhir_integrations"]
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id)
+                                       .values(identifier_systems=["urn:one"]))
+                machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                with owner() as connection:
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id)
+                                       .values(identifier_systems=["urn:two"]))
+                machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                with owner() as connection:
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id)
+                                       .values(identifier_systems=["urn:one", "urn:two"]))
+                self.assertEqual(machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 200),
+                                 exchange_bundle)
+                report_exchange = exchange_audit("first", f"clinical?report_id={final_case['report_id']}&category=access&action=fhir.exchange&pagination=cursor")
+                self.assertTrue(any(row["details"].get("version_id") == signed["version_id"]
+                                    and row["version_number"] == signed["version_number"] for row in report_exchange["events"]))
+                with owner() as connection:
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id)
+                                       .values(label="Renamed synthetic integration", active=False))
+                    invalid_audit = uuid4()
+                    connection.execute(insert(tables["audit_events"]).values(
+                        id=invalid_audit, actor_type="integration", actor_id=machine_id, action="fhir.exchange",
+                        resource_type="DiagnosticReport", resource_id=UUID(final_case["report_id"]),
+                        report_id=UUID(final_case["report_id"]), patient_id=UUID(fhir_patient["id"]), outcome="success",
+                        details={"version_id": signed["version_id"]},
+                    ))
+                retrieved = exchange_audit("first", f"clinical?report_id={final_case['report_id']}&action=fhir.exchange&pagination=cursor")
+                self.assertEqual({item["actor_display_name"] for item in retrieved["events"]}, {"Synthetic exchange"})
+                self.assertTrue(all(item["actor_name_source"] == "recorded" for item in retrieved["events"]))
+                self.assertNotIn(str(invalid_audit), {item["id"] for item in retrieved["events"]})
+                with owner() as connection:
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id).values(active=True))
+                from pathodesk.interoperability.fhir.r4 import export as machine_export
+                build_exchange = machine_export._build_document
+
+                def revoke_machine_grant(context, namespaces, format_version=None):
+                    bundle = build_exchange(context, namespaces, format_version)
+                    with owner() as connection:
+                        grants = tables["fhir_grants"]
+                        connection.execute(delete(grants).where(grants.c.integration_id == machine_id,
+                                                                grants.c.version_id == UUID(signed["version_id"])))
+                    return bundle
+
+                with patch.object(machine_export, "_build_document", side_effect=revoke_machine_grant):
+                    raced = machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                self.assertEqual(raced["resourceType"], "OperationOutcome")
+                with owner() as connection:
+                    a = tables["audit_events"]
+                    registration = connection.execute(select(a).where(
+                        a.c.action == "patient.register", a.c.actor_id == machine_id,
+                        a.c.patient_id == UUID(fhir_patient["id"]))).one()
+                    self.assertEqual(registration.actor_type, "integration")
+                    self.assertEqual(registration.details["integration_label"], "Synthetic exchange")
+                    correlated = connection.execute(select(a).where(
+                        a.c.correlation_id == registration.correlation_id)).all()
+                    self.assertCountEqual([row.action for row in correlated], ["patient.register", "fhir.exchange"])
+                    self.assertTrue(all(row.actor_id == machine_id and
+                                        row.details["integration_label"] == "Synthetic exchange" for row in correlated))
+                    grant_history = connection.execute(select(a.c.details).where(
+                        a.c.action == "fhir.integration_manage", a.c.resource_id == machine_id)).scalars().all()
+                    targets = {item["grant_kind"]: item["verified_grant_target"]
+                               for item in grant_history if "verified_grant_target" in item}
+                    self.assertEqual(targets, {"patient": patient["id"], "request": fhir_order["id"],
+                                               "version": signed["version_id"]})
+                    version_grants = {item["grant_id"] for item in grant_history
+                                      if item.get("grant_kind") == "version" and item["operation"] == "grant"}
+                    self.assertGreaterEqual(len(version_grants), 2)
+                    self.assertTrue(any(item["operation"] == "revoke" and
+                                        item.get("verified_grant_target") == signed["version_id"] for item in grant_history))
+                    connection.execute(insert(tables["fhir_grants"]).values(
+                        id=uuid4(), integration_id=machine_id, version_id=UUID(signed["version_id"])))
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_machine_release() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'fhir.exchange' AND NEW.outcome = 'success' THEN
+                                RAISE EXCEPTION 'fixture FHIR exchange audit failure' USING ERRCODE = '23514';
+                            END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_machine_release BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_machine_release()
+                    """)
+                try:
+                    blocked = machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 503)
+                    self.assertEqual(blocked["resourceType"], "OperationOutcome")
+                    unsaved = {**order, "identifier": [{"system": "urn:one", "value": "ORDER-BLOCKED"}]}
+                    machine("POST", "ServiceRequest", 503, json=unsaved)
+                    blocked_patient = {**imported, "identifier": [{"system": "urn:one", "value": "PATIENT-BLOCKED"}],
+                                       "name": [{"given": ["Synthetic"], "family": "Blocked Import"}]}
+                    machine("POST", "Patient", 503, json=blocked_patient)
+                    with owner() as connection:
+                        persisted = tables["examination_requests"]
+                        self.assertIsNone(connection.scalar(select(persisted.c.id).where(
+                            persisted.c.system == "urn:one", persisted.c.value == "ORDER-BLOCKED")))
+                        identifiers = tables["patient_identifiers"]
+                        self.assertIsNone(connection.scalar(select(identifiers.c.id).where(
+                            identifiers.c.system == "urn:one", identifiers.c.value == "PATIENT-BLOCKED")))
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_machine_release ON audit_events")
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE CONSTRAINT TRIGGER fixture_block_machine_commit AFTER INSERT ON audit_events
+                        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fixture_block_machine_release()
+                    """)
+                try:
+                    failed = {**order, "identifier": [{"system": "urn:one", "value": "ORDER-COMMIT-FAILED"}]}
+                    self.assertEqual(machine("POST", "ServiceRequest", 409, json=failed)["resourceType"],
+                                     "OperationOutcome")
+                    with owner() as connection:
+                        persisted = tables["examination_requests"]
+                        self.assertIsNone(connection.scalar(select(persisted.c.id).where(
+                            persisted.c.system == "urn:one", persisted.c.value == "ORDER-COMMIT-FAILED")))
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_machine_commit ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_machine_release()")
+                exported = fhir("first", signed["version_id"])
+                self.assertEqual(exported.outcome, ExportOutcome.VALID_BASE_R4, exported.code)
+                from dataclasses import replace
+                self.assertEqual(fhir("second", signed["version_id"],
+                                      principal=replace(fhir_principal("first"), id=identities["second"])).outcome,
+                                 ExportOutcome.UNAUTHORIZED)
+                def validator_fixture(label, result):
+                    if os.environ.get("PATHODESK_TEST_FHIR_ARTIFACTS") == "1":
+                        fixtures = Path("local-data/fhir-validation/live")
+                        fixtures.mkdir(exist_ok=True, parents=True)
+                        (fixtures / f"{label}.json").write_bytes(result.payload)
+
+                validator_fixture("original", exported)
+                exported_resources = [entry["resource"] for entry in json.loads(exported.payload)["entry"]]
+                self.assertEqual(exported_resources[0]["resourceType"], "Composition")
+                self.assertEqual(sum(resource["resourceType"] == "Specimen" for resource in exported_resources), 2)
+                self.assertEqual(sum(resource["resourceType"] == "Observation" for resource in exported_resources), 3)
+                self.assertIn(b"Synthetic second", exported.payload)
+                self.assertNotIn(b"Changed synthetic", exported.payload)
+                self.assertEqual(exported.payload, fhir("second", VersionSelection.LATEST_ISSUED).payload)
+                self.assertEqual(fhir("external", signed["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
+                self.assertEqual(fhir("first", signed["version_id"], report_id=str(other_report)).outcome,
+                                 ExportOutcome.UNAUTHORIZED)
+                self.assertEqual(fhir("first", signed["version_id"], Representation.MII).outcome,
+                                 ExportOutcome.PROFILE_UNRESOLVED)
+                with owner() as connection:
+                    event = tables["audit_events"]
+                    details = connection.execute(select(event.c.details).where(
+                        event.c.report_id == UUID(final_case["report_id"]), event.c.action == "report.export",
+                        event.c.outcome == "success").limit(1)).scalar_one()
+                    self.assertEqual(details["version_id"], signed["version_id"])
+                    self.assertNotIn("Synthetic diagnosis", str(details))
+                    connection.execute(insert(tables["issued_report_access"]).values(
+                        version_id=UUID(signed["version_id"]), user_id=identities["external"]))
+                self.assertEqual(fhir("external", signed["version_id"]).payload, exported.payload)
+                self.assertEqual(fhir("external", VersionSelection.LATEST_ISSUED).outcome, ExportOutcome.UNAUTHORIZED)
+                from pathodesk.interoperability.fhir.r4 import export as fhir_export
+
+                def revoke_during_construction(context, namespaces):
+                    bundle = build_document(context, namespaces)
+                    with self.assertRaises(DBAPIError) as busy, owner() as connection:
+                        reports = tables["reports"]
+                        connection.execute(select(reports.c.id).where(reports.c.id == context.report_id)
+                                           .with_for_update(nowait=True))
+                    self.assertEqual(busy.exception.orig.sqlstate, "55P03")
+                    with owner() as connection:
+                        grants = tables["issued_report_access"]
+                        connection.execute(delete(grants).where(grants.c.version_id == UUID(signed["version_id"]),
+                                                                grants.c.user_id == identities["external"]))
+                    return bundle
+
+                build_document = fhir_export._build_document
+                with patch.object(fhir_export, "_build_document", side_effect=revoke_during_construction):
+                    revoked = fhir("external", signed["version_id"])
+                self.assertEqual(revoked.outcome, ExportOutcome.UNAUTHORIZED)
+                self.assertIsNone(revoked.payload)
+                self.assertEqual(fhir("external", signed["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
+
+                def invalidate_during_construction(context, namespaces):
+                    bundle = build_document(context, namespaces)
+                    with owner() as connection:
+                        users = tables["users"]
+                        connection.execute(update(users).where(users.c.id == identities["first"])
+                                           .values(session_generation=1))
+                    return bundle
+
+                with patch.object(fhir_export, "_build_document", side_effect=invalidate_during_construction):
+                    invalidated = fhir("first", signed["version_id"])
+                self.assertEqual(invalidated.code, "export_session_invalid")
+                self.assertIsNone(invalidated.payload)
+                fresh_cookie = token_urlsafe(32)
+                auth.store.put("session", fresh_cookie, {"user_id": str(identities["first"]), "subject": "first",
+                               "access_token": "fixture-token", "csrf": "fixture-csrf", "generation": 1}, time() + 120)
+                actor_headers["first"]["cookie"] = f"{COOKIE}={fresh_cookie}"
+
+                def deactivate_role_during_construction(context, namespaces):
+                    bundle = build_document(context, namespaces)
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=False))
+                    return bundle
+
+                try:
+                    with patch.object(fhir_export, "_build_document", side_effect=deactivate_role_during_construction):
+                        deactivated = fhir("first", signed["version_id"])
+                    self.assertEqual(deactivated.outcome, ExportOutcome.UNAUTHORIZED)
+                    self.assertIsNone(deactivated.payload)
+                finally:
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=True))
+
+                write_audit = fhir_export.audit
+
+                def revoke_after_final_decision(*args, **kwargs):
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=False))
+                    write_audit(*args, **kwargs)
+
+                try:
+                    prior_principal = fhir_principal("first")
+                    with patch.object(fhir_export, "audit", side_effect=revoke_after_final_decision):
+                        ordered_export = fhir("first", signed["version_id"], principal=prior_principal)
+                    self.assertEqual(ordered_export.payload, exported.payload)
+                    self.assertEqual(fhir("first", signed["version_id"], principal=prior_principal).outcome,
+                                     ExportOutcome.UNAUTHORIZED)
+                finally:
+                    with owner() as connection:
+                        roles = tables["roles"]
+                        connection.execute(update(roles).where(roles.c.name == "Pathologist").values(is_active=True))
+                with owner() as connection:
+                    connection.exec_driver_sql("""
+                        CREATE FUNCTION fixture_block_fhir_export() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.action = 'report.export' THEN
+                                RAISE EXCEPTION 'fixture FHIR audit failure' USING ERRCODE = '23514';
+                            END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fixture_block_fhir_export BEFORE INSERT ON audit_events
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_fhir_export()
+                    """)
+                try:
+                    denied_payload = fhir("first", signed["version_id"])
+                    self.assertEqual(denied_payload.outcome, ExportOutcome.UNAVAILABLE)
+                    self.assertIsNone(denied_payload.payload)
+                finally:
+                    with owner() as connection:
+                        connection.exec_driver_sql("DROP TRIGGER fixture_block_fhir_export ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_fhir_export()")
                 for intent in ("preview", "export"):
                     self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
+                # Start the independent revision scenarios in a fresh test window.
+                # The shared rate limits are exercised by their own concurrency test.
+                with owner() as connection:
+                    connection.execute(delete(tables["fhir_rate_windows"]))
                 revisions_path = final_path + "/revisions"
                 version_path = final_path + "/versions/" + signed["version_id"]
                 start = {"base_version_id": signed["version_id"], "kind": "addendum",
                          "reason": "Synthetic pending urgent clarification", "impact": "urgent"}
                 call("admin", "POST", revisions_path, 403, json=start)
                 call("first", "POST", f"/reports/{other_report}/revisions", 404, json=start)
+                # Commit a non-blocking revision through the normal workflow after the
+                # search has populated its identity map and before it locks its page.
+                execute = Session.execute
+                revision_during_search = None
+
+                def start_before_page_lock(session, statement, *args, **kwargs):
+                    nonlocal revision_during_search
+                    if (revision_during_search is None and getattr(statement, "_for_update_arg", None) is not None
+                        and "ORDER BY reports.id FOR UPDATE" in str(statement)):
+                        revision_during_search = call("first", "POST", revisions_path, 201,
+                                                      json={**start, "impact": "none"})
+                    return execute(session, statement, *args, **kwargs)
+
+                with patch.object(Session, "execute", start_before_page_lock):
+                    refreshed = machine("GET", f"DiagnosticReport?patient={patient['id']}", 200)
+                self.assertIsNotNone(revision_during_search)
+                self.assertEqual(refreshed["entry"][0]["resource"]["id"], final_case["report_id"])
+                call("first", "DELETE", revisions_path, 204, json={
+                    "lease_id": revision_during_search["lease"]["lease_id"],
+                    "revision": revision_during_search["revision"],
+                })
                 working = call("first", "POST", revisions_path, 201, json=start)
                 self.assertEqual(working["report_status"], "addendum_in_progress")
+                self.assertEqual(fhir("first", signed["version_id"]).outcome, ExportOutcome.UNSAFE)
                 call("second", "POST", revisions_path, 409, json=start)
                 self.assertEqual(call("second", "GET", final_path + "/finalized", 200)["version_id"], signed["version_id"])
                 self.assertIn("subject to an urgent correction", call("second", "GET", version_path + "?rendering=document", 200)["urgent_warning"])
@@ -1654,7 +2465,9 @@ class PostgreSQLSchemaTests(TestCase):
                     "method": "Telephone", "communicated_at": datetime.now(timezone.utc).isoformat(),
                     "information": "Synthetic safety warning", "outcome": "failed_contact", "notification_kind": "error_warning",
                 })
-                self.assertEqual(len(call("first", "GET", followup_path, 200)[0]["attempts"]), 1)
+                urgent_followup = next(item for item in call("first", "GET", followup_path, 200)
+                                       if item["revision_id"] == concern)
+                self.assertEqual(len(urgent_followup["attempts"]), 1)
                 call("first", "POST", final_path + "/resolve-urgent-concern", 204,
                      json={"revision_id": concern, "reason": "Synthetic resolution"})
                 working = call("first", "POST", revisions_path, 201, json={**start, "impact": "potential"})
@@ -1671,6 +2484,9 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(appended["clinical_authorization"]["name"], "Synthetic second")
                 self.assertEqual(appended["letterhead"], signed["letterhead"])
                 self.assertIsNone(appended["urgent_warning"])
+                self.assertEqual(fhir("first", appended["version_id"]).outcome, ExportOutcome.UNSAFE)
+                self.assertEqual(fhir("external", appended["version_id"]).outcome, ExportOutcome.UNAUTHORIZED)
+                machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
                 call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=false", 409)
                 historical_doc = call("first", "GET", version_path + "?rendering=document&intent=export&expected_superseded=true", 200)
                 self.assertTrue(historical_doc["superseded"])
@@ -1723,6 +2539,44 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertEqual(later["version_number"], 4)
                 self.assertEqual(later["addenda"][0]["number"], 2)
                 self.assertEqual(later["carried_findings"], amended["carried_findings"])
+                for revision in call("first", "GET", followup_path, 200):
+                    if not revision["issued_version_id"]:
+                        continue
+                    attempt = {"revision_id": revision["revision_id"], "recipient": "Synthetic referrer",
+                               "organization": "Synthetic organization", "method": "Telephone",
+                               "communicated_at": datetime.now(timezone.utc).isoformat(),
+                               "information": "Synthetic issuance notification", "outcome": "successful"}
+                    call("first", "POST", final_path + "/revision-notifications", 204,
+                         json={**attempt, "notification_kind": "issued_revision"})
+                validator_fixture("addendum", fhir("first", appended["version_id"]))
+                validator_fixture("amendment-carried", fhir("first", amended["version_id"]))
+                issued_revision = fhir("first", later["version_id"])
+                self.assertEqual(issued_revision.outcome, ExportOutcome.VALID_BASE_R4, issued_revision.code)
+                self.assertIn(b"Synthetic corrected supplementary finding", issued_revision.payload)
+                self.assertIn(b"Second synthetic supplementary finding", issued_revision.payload)
+                validator_fixture("addendum-after-amendment", issued_revision)
+                self.assertEqual(fhir("first", signed["version_id"]).payload, exported.payload)
+                from pathodesk import db_models
+                from pathodesk.clinical_finalization import issued_snapshot
+                from pathodesk.interoperability.fhir.r4.snapshot import document_context
+
+                with owner() as connection, Session(bind=connection) as session:
+                    report_row = session.get(db_models.Report, UUID(final_case["report_id"]))
+                    case_patient_id = session.get(db_models.Case, report_row.case_id).patient_id
+                    original, signature = issued_snapshot(session, report_row.id, version_id=UUID(signed["version_id"]))
+                    historical = document_context(report_row, original, signature, session.scalars(
+                        select(db_models.SpecimenFindings).where(db_models.SpecimenFindings.report_version_id == original.id)),
+                        case_patient_id=case_patient_id)
+                    self.assertEqual(historical.patient.given_names, signed["draft"]["patient"]["given_names"])
+                    self.assertEqual(historical.clinical_author.name, "Synthetic second")
+                    self.assertEqual(historical.statuses.diagnostic_report, "final")
+                    newest, signature = issued_snapshot(session, report_row.id)
+                    current = document_context(report_row, newest, signature, session.scalars(
+                        select(db_models.SpecimenFindings).where(db_models.SpecimenFindings.report_version_id == newest.id)),
+                        case_patient_id=case_patient_id)
+                    self.assertEqual(current.statuses.diagnostic_report, "appended")
+                    self.assertEqual(current.carried_findings[0].number, 1)
+                    self.assertEqual(current.addenda[0].number, 2)
                 urgent = {**amendment, "base_version_id": later["version_id"], "impact": "urgent"}
                 pending = call("first", "POST", revisions_path, 201, json=urgent)
                 concern_id = pending["revision_metadata"]["revision_id"]
@@ -1782,6 +2636,20 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertEqual(notification["notification_outstanding"], outcome != "successful")
                 self.assertEqual(len(notification["attempts"]), 3)
                 self.assertEqual(notification["attempts"][0]["recorded_by"], "Synthetic first")
+                self.assertEqual(fhir("first", later["version_id"]).outcome, ExportOutcome.UNSAFE)
+                self.assertEqual(fhir("first", signed["version_id"]).outcome, ExportOutcome.UNSAFE)
+                corrected_export = fhir("first", replacement["version_id"])
+                self.assertEqual(corrected_export.outcome, ExportOutcome.VALID_BASE_R4, corrected_export.code)
+                validator_fixture("corrective-amendment", corrected_export)
+                with owner() as connection:
+                    connection.execute(insert(tables["audit_events"]).values(
+                        actor_type="user", actor_id=identities["first"], action="report.notification_attempt",
+                        resource_type="report_version", resource_id=UUID(replacement["version_id"]),
+                        report_id=UUID(final_case["report_id"]), outcome="success", details={"revision_id": str(uuid4())},
+                    ))
+                malformed_history = fhir("first", replacement["version_id"])
+                self.assertEqual(malformed_history.code, "exchange_safety_state_unknown")
+                self.assertIsNone(malformed_history.payload)
                 version_history = call("first", "GET", final_path + "/issued-versions?history=true", 200)
                 self.assertEqual([row["revision_type"] for row in version_history],
                                  ["amendment", "addendum", "amendment", "addendum", "original"])
@@ -1817,6 +2685,7 @@ class PostgreSQLSchemaTests(TestCase):
                         tables["report_versions"].c.id == version).values(sealed_at=instant))
                 call("external", "GET", historical, 404)
                 call("external", "HEAD", historical, 404)
+                manage("grant", machine_id, "version", version, expected=1)
 
                 with patch.dict(os.environ, {"PATHODESK_ENVIRONMENT": "development",
                                              "PATHODESK_DEVELOPMENT_SUPERADMIN_ID": str(identities["developer"])}):

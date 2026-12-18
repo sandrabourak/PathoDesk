@@ -17,3 +17,5 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Update-P
 In a synthetic case, save a diagnosis and registered specimen, finalize with fresh MFA, and reopen the report. Verify the read-only editor, authorizing pathologist, and stable authorization date in preview and through the browser's Save as PDF action.
 
 The optional Development Superadmin override requires the permanent PathoDesk user UUID for the active mapped synthetic account. The startup warning identifies a saved UUID that fails that check. Sign in as the intended account, read its `id` from `/api/auth/session`, then use `scripts/Configure-PathoDesk.ps1 -Edit` to correct `PATHODESK_DEVELOPMENT_SUPERADMIN_ID` and restart. Additional Pathologist role assignment is unnecessary for that configured development identity.
+
+The [FHIR export context](fhir-r4-export.md) uses the existing codec-1 snapshot. New snapshots can carry the laboratory and established initial referral UUIDs. Historical versions retain their original contents.

@@ -21,10 +21,11 @@ WORKSPACE_TABLES = ("workspace_preferences", "recent_reports")
 DEMO_TABLES = ("disabled_demo_templates", "demo_maintenance_approvals")
 
 APPLICATION_TABLE_GRANTS = {
-    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE, *WORKSPACE_TABLES, "account_activations", *DEMO_TABLES, "referring_physicians"),
+    "SELECT": (*_INSERT, *_READ_ONLY, AUTH_TABLE, *WORKSPACE_TABLES, "account_activations", *DEMO_TABLES, "referring_physicians",
+               "fhir_integrations", "examination_requests", "fhir_grants", "fhir_rate_windows"),
     "INSERT": (*_INSERT, AUTH_TABLE, *WORKSPACE_TABLES, "users", "user_roles", "account_activations", *DEMO_TABLES,
-               "organizations", "referring_physicians"),
-    "UPDATE": _UPDATE,
+               "organizations", "referring_physicians", "examination_requests", "fhir_rate_windows"),
+    "UPDATE": (*_UPDATE, "fhir_rate_windows"),
     "DELETE": (*_DELETE, AUTH_TABLE, "recent_reports", "user_roles", "account_activations", "disabled_demo_templates"),
 }
 APPLICATION_COLUMN_UPDATES = {

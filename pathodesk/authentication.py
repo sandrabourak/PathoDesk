@@ -1,12 +1,13 @@
 ﻿"""Keycloak browser authentication. Provider credentials and tokens stay server-side."""
 
 from base64 import b64decode
-from dataclasses import dataclass, field
+from hmac import digest
+from dataclasses import dataclass, field, replace
 import json
 import logging
 import os
 import re
-from secrets import compare_digest, token_urlsafe
+from secrets import compare_digest, token_bytes, token_urlsafe
 from time import time
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
@@ -38,6 +39,7 @@ FLOW = "__Host-pathodesk-flow"
 ACR = "2"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 ROLES = tuple(ROLE_DEFAULTS)
+_REQUEST_ASSERTION_KEY = token_bytes(32)
 DESTINATION = re.compile(r"/(?:reports|patients)(?:/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?", re.I)
 
 
@@ -93,9 +95,23 @@ class Principal:
     roles: tuple[str, ...]
     permissions: frozenset[str] = frozenset()
     session_generation: int = 0
+    session_digest: bytes | None = field(default=None, repr=False)
+    request_assertion: bytes | None = field(default=None, repr=False)
 
     def has_role(self, role: str) -> bool:
         return role in self.roles or has_development_override(self.id, self.roles)
+
+
+def _request_assertion(principal: Principal) -> bytes:
+    message = principal.id.bytes + str(principal.session_generation).encode("ascii") + b":" + principal.session_digest
+    return digest(_REQUEST_ASSERTION_KEY, message, "sha256")
+
+
+def verified_browser_principal(principal: Principal) -> bool:
+    """Bind the account, generation and session to this worker's request authentication."""
+    return (isinstance(principal, Principal) and isinstance(principal.session_digest, bytes)
+            and len(principal.session_digest) == 32 and isinstance(principal.request_assertion, bytes)
+            and compare_digest(principal.request_assertion, _request_assertion(principal)))
 
 
 class Authentication:
@@ -245,7 +261,8 @@ def authenticated(request: Request, auth: Authentication = Depends(configured)) 
     request.state.session_deadlines = deadlines
     request.state.csrf = session["csrf"]
     request.state.auth_time = session.get("auth_time")
-    return principal
+    principal = replace(principal, session_digest=auth.store.session_digest(key))
+    return replace(principal, request_assertion=_request_assertion(principal))
 
 
 def cookie(response: Response, key: str, value: str, age: int):

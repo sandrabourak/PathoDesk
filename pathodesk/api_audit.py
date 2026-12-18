@@ -11,7 +11,7 @@ from sqlalchemy import and_, or_, select, tuple_
 
 from . import db_models as db
 from .api_persistent import Database, PersistentRoute, laboratory
-from .audit import ADMINISTRATIVE_ACTIONS, CLINICAL_ACTIONS, CONTEXT_FIELDS
+from .audit import ADMINISTRATIVE_ACTIONS, CLINICAL_ACTIONS, CONTEXT_FIELDS, fhir_clinical_associations
 from .authentication import Principal, authenticated
 from .authorization import guard
 from .clinical_repository import ClinicalError, fields
@@ -20,6 +20,7 @@ from .permissions import OPERATING_LAB
 router = APIRouter(prefix="/api/audit", route_class=PersistentRoute)
 ADMINISTRATIVE_DETAILS = frozenset("""
 development_only operation reason previous_roles roles counts enabled template_key fields result seed patients cases templates
+integration_label grant_id grant_kind changed
 """.split())
 DIRECTORY_FIELDS = frozenset("""
 name affiliated_institution street_address address_line_2 postal_code city region country telephone fax email
@@ -28,7 +29,7 @@ website director is_active given_name family_name professional_title organizatio
 HISTORY_ACTIONS = {
     "clinical": frozenset("patient.correct case.correct case.assign specimen.register specimen.correct specimen.reorder draft.create draft.save draft.discard draft.reset_specimen draft.acknowledge_diagnosis_review draft.restore".split()),
     "authorization": frozenset("report.status_change report.revision_start report.finalize report.sign report.amend report.addendum report.authorize report.issue".split()),
-    "access": frozenset("patient.access case.access report.access report.preview report.export auth.login auth.login_failed auth.logout auth.access_denied".split()),
+    "access": frozenset("patient.access case.access report.access report.preview report.export fhir.exchange fhir.integration_manage fhir.security fhir.search_empty auth.login auth.login_failed auth.logout auth.access_denied".split()),
     "communication": frozenset({"report.notification_attempt", "report.urgent_concern_resolved"}),
 }
 
@@ -78,7 +79,12 @@ def query_events(session, query, filters):
         query = query.where(tuple_(event.occurred_at, event.id) < filters.boundary)
     query = query.order_by(event.occurred_at.desc(), event.id.desc())
     query = query.limit(filters.limit + 1) if filters.paged else query.limit(filters.limit).offset(filters.offset)
-    return [fields(row) for row in session.scalars(query)]
+    results = [fields(row) for row in session.scalars(query)]
+    for row in results:
+        if isinstance(row["details"], dict) and "verified_grant_target" in row["details"]:
+            row["details"] = {key: value for key, value in row["details"].items()
+                              if key != "verified_grant_target"}
+    return results
 
 
 def _uuid(value):
@@ -113,7 +119,7 @@ def history_page(session, request, rows, filters, *, clinical=False):
     if not filters.paged:
         return rows
     page = rows[:filters.limit]
-    actors = {row["actor_id"] for row in page if row["actor_id"]}
+    actors = {row["actor_id"] for row in page if row["actor_type"] == "user" and row["actor_id"]}
     if clinical:
         for row in page:
             detail = row["details"] if isinstance(row["details"], dict) else {}
@@ -129,8 +135,17 @@ def history_page(session, request, rows, filters, *, clinical=False):
     version_ids = {}
     specimen_ids = {}
     for row in page:
-        row["actor_display_name"] = "System" if row["actor_type"] == "system" else names.get(row["actor_id"])
-        row["actor_name_source"] = "current_profile" if row["actor_id"] in names else None
+        actor_type = row["actor_type"]
+        row["actor_name_source"] = None
+        if actor_type == "integration":
+            label = (row["details"] or {}).get("integration_label")
+            row["actor_display_name"] = label if isinstance(label, str) else None
+            row["actor_name_source"] = "recorded" if row["actor_display_name"] else None
+        elif actor_type == "system":
+            row["actor_display_name"] = "System"
+        else:
+            row["actor_display_name"] = names.get(row["actor_id"]) if actor_type == "user" else None
+            row["actor_name_source"] = "current_profile" if row["actor_display_name"] else None
         if clinical:
             detail = row["details"] if isinstance(row["details"], dict) else {}
             version_ids[row["id"]] = _uuid(detail.get("version_id") or (
@@ -199,6 +214,7 @@ def clinical_events(session: Database, request: Request, filters: Annotated[Even
         and_(event.report_id.in_(reports), or_(event.patient_id.is_(None), event.patient_id.in_(patients))),
         and_(event.report_id.is_(None), event.patient_id.in_(patients)),
     ))
+    query = query.where(or_(event.action != "fhir.exchange", fhir_clinical_associations(event)))
     return history_page(session, request, query_events(session, query, filters), filters, clinical=True)
 
 

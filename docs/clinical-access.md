@@ -56,3 +56,9 @@ The deployment uses exclusively synthetic records. [Phase 9.3 account administra
 - The disposable PostgreSQL backend suite passed 132 tests with no skips. It exercised the authorization migration, all five roles, multiple-role grants, laboratory isolation, the accessioning-to-pathologist workflow, handover, clinical identity, lease release and recipient-specific issued-version access. Disposable schemas were removed.
 - The regular Playwright suite passed 121 tests, including the accessioning and external-clinician screens. The PostgreSQL-dependent browser workflow passed separately. TypeScript, the Vite build and Git whitespace checks passed.
 - A live local Keycloak and Edge run verified MFA, cross-worker sign-in, session continuity after worker restart, and that both workers denied clinical access after the same database permission was revoked. Temporary-workspace restart behavior was also verified.
+
+The [FHIR export service](fhir-r4-export.md) evaluates ownership, active identity, session validity, effective grants and exact-version access in a single final PostgreSQL statement. It excludes the Development Superadmin override.
+
+See [FHIR R4 API access policy](fhir-r4-api.md) for machine permissions, trusted operating laboratory ownership and explicit issued-version grants.
+
+A machine issued-version grant does not authorize an externally scoped identifier namespace. Historical Patient and ServiceRequest identifiers must all be permitted for release of the complete document. [Phase 12.4 corrective access policy](fhir-r4-api.md#phase-124-corrective-hardening)

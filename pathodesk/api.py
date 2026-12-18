@@ -10,6 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import Field, StrictStr
 
+from .interoperability.fhir.r4.api import mount_fhir
 from .__main__ import build_example_report
 from .api_database import database_error, database_lifespan, database_readiness
 from .authorization import can_edit, guard, require_declared_policy
@@ -415,3 +416,5 @@ app.include_router(accounts_router)
 app.include_router(audit_router)
 app.include_router(laboratory_router)
 app.include_router(demo_router)
+
+mount_fhir(app)

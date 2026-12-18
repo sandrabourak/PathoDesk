@@ -90,22 +90,59 @@ def apply_canonical_revision_metadata(session, report_id, command, actor, timezo
         return result
 
 
-def _revision_events(session, report_id):
+_FOLLOWUP_ACTIONS = ("report.revision_start", "report.amend", "report.addendum",
+                     "report.notification_attempt", "report.urgent_concern_resolved")
+
+
+def _revision_events(session, report_id, limit=None):
     return list(session.scalars(select(db.AuditEvent).where(
-        db.AuditEvent.report_id == report_id,
-        db.AuditEvent.action.in_(("report.revision_start", "report.amend", "report.addendum",
-                                  "report.notification_attempt", "report.urgent_concern_resolved")),
-    ).order_by(db.AuditEvent.occurred_at, db.AuditEvent.id)))
+        db.AuditEvent.report_id == report_id, db.AuditEvent.action.in_(_FOLLOWUP_ACTIONS),
+    ).order_by(db.AuditEvent.occurred_at, db.AuditEvent.id).limit(limit)))
 
 
-def revision_followup(session, report_id):
+def _check_exchange_event(action, context, items):
+    """Reject ambiguous transitions before applying the shared follow-up projection."""
+    if not isinstance(context, dict) or not isinstance(context.get("revision_id"), str):
+        raise ClinicalError(409, "exchange_safety_state_unknown")
+    identity = context["revision_id"]
+    item = items.get(identity)
+    if action == "report.revision_start":
+        concern = items.get(context.get("concern_id"))
+        valid = (item is None and isinstance(context.get("base_version_id"), str)
+                 and isinstance(context.get("reason"), str) and bool(context["reason"].strip())
+                 and context.get("impact") in ("none", "potential", "urgent")
+                 and context.get("revision_type") in ("amendment", "addendum")
+                 and (not context.get("concern_id") or concern and concern["urgent_pending"]))
+    elif item is None:
+        valid = False
+    elif action == "report.urgent_concern_resolved":
+        valid = item["urgent_pending"] and isinstance(context.get("reason"), str) and bool(context["reason"].strip())
+    elif action in ("report.amend", "report.addendum"):
+        valid = (item["issued_version_id"] is None and isinstance(context.get("version_id"), str)
+                 and context.get("base_version_id") == item["base_version_id"]
+                 and context.get("concern_id") == item.get("concern_id")
+                 and item["revision_type"] == ("amendment" if action == "report.amend" else "addendum"))
+    else:
+        kind = context.get("notification_kind")
+        # A legacy warning could target the resumed revision, even if its audit
+        # row appeared after the related resolution. It cannot resolve a concern.
+        valid = (context.get("outcome") in ("successful", "failed_contact", "acknowledgment_pending", "acknowledged")
+                 and (kind == "issued_revision" and item["issued_version_id"] is not None
+                      or kind == "error_warning" and (item["impact"] == "urgent" or item.get("concern_id"))))
+    if not valid:
+        raise ClinicalError(409, "exchange_safety_state_unknown")
+
+
+def project_revision_followup(status, active, events, *, safety_event_limit=None):
+    """Project ordered follow-up events using the same rules in both delivery paths."""
     items = {}
-    report = record(session, db.Report, report_id)
-    working = session.get(db.ReportDraft, report_id) if report.status in REVISION_STATUSES else None
-    active = working.payload.get("revision_metadata", {}) if working else {}
     actor_ids = set()
-    for event in _revision_events(session, report_id):
+    if safety_event_limit is not None and len(events) > safety_event_limit:
+        raise ClinicalError(409, "exchange_safety_history_limit")
+    for event in events:
         context = event.details or {}
+        if safety_event_limit is not None:
+            _check_exchange_event(event.action, context, items)
         identity = context.get("revision_id")
         if not identity:
             continue
@@ -136,12 +173,43 @@ def revision_followup(session, report_id):
                     item["notification_outstanding"] = False
                 if context["notification_kind"] == "error_warning" and context["outcome"] in {"successful", "acknowledged"}:
                     item["warning_outstanding"] = False
+    for item in items.values():
+        if item.get("concern_id") in items:
+            original = items[item["concern_id"]]
+            item["warning_outstanding"] = original["warning_outstanding"]
+            if safety_event_limit is not None and original.get("resolved_at"):
+                item["resolved_at"] = original["resolved_at"]
+    if safety_event_limit is not None:
+        if status in REVISION_STATUSES:
+            current = items.get(active.get("revision_id"))
+            if not current or current["issued_version_id"] or any(
+                active.get(key) != current.get(key) for key in ("base_version_id", "revision_type", "impact", "concern_id")
+            ):
+                raise ClinicalError(409, "exchange_safety_state_unknown")
+        for identity, item in items.items():
+            item["active_revision"] = active.get("revision_id") == identity
+    return items, actor_ids
+
+
+def revision_followup(session, report_id, *, safety_event_limit=None):
+    report = record(session, db.Report, report_id)
+    active = {}
+    if report.status in REVISION_STATUSES:
+        if safety_event_limit is not None:
+            active = session.scalar(select(db.ReportDraft.payload["revision_metadata"]).where(
+                db.ReportDraft.report_id == report_id,
+            )) or {}
+        else:
+            working = session.get(db.ReportDraft, report_id)
+            active = working.payload.get("revision_metadata", {}) if working else {}
+    events = _revision_events(session, report_id, None if safety_event_limit is None else safety_event_limit + 1)
+    items, actor_ids = project_revision_followup(report.status, active, events, safety_event_limit=safety_event_limit)
+    if safety_event_limit is not None:
+        return list(items.values())
     versions = {str(row.id): row for row in session.scalars(select(db.ReportVersion).where(db.ReportVersion.report_id == report_id))}
     staff = {row.id: f"{row.first_name} {row.last_name}".strip() for row in session.scalars(
         select(db.User).where(db.User.id.in_(actor_ids)))}
     for identity, item in items.items():
-        if item.get("concern_id") in items:
-            item["warning_outstanding"] = items[item["concern_id"]]["warning_outstanding"]
         item["correction_in_progress"] = item["urgent_pending"] and active.get("revision_type") == "amendment" and (
             active.get("concern_id") or active.get("revision_id")) == identity
         selected = versions.get(item["issued_version_id"] or item["base_version_id"])
@@ -158,16 +226,18 @@ def revision_followup(session, report_id):
     return list(items.values())
 
 
-def urgent_warning(session, report_id, version_id):
+def urgent_warning(session, report_id, version_id, *, followup=None):
+    items = revision_followup(session, report_id) if followup is None else followup
     if any(item["urgent_pending"] and item["base_version_id"] == str(version_id)
-           for item in revision_followup(session, report_id)):
+           for item in items):
         return URGENT_WARNING
     return None
 
 
-def correction_issued(session, report_id, version_id):
+def correction_issued(session, report_id, version_id, *, followup=None):
+    items = revision_followup(session, report_id) if followup is None else followup
     return any(item.get("correction_version_id") and item["base_version_id"] == str(version_id)
-               for item in revision_followup(session, report_id))
+               for item in items)
 
 
 def record_followup(session, report_id, command, actor, *, resolve=False):
@@ -401,6 +471,36 @@ def finalize(session, report_id, command, actor, timezone):
             review["carried_findings"] = [
                 {**provenance[item.number], "text": item.text} for item in current.carried_findings if item.removal_reason is None
             ]
+        # Bind referral identities to the same recorded referral facts as the snapshot.
+        # A reviewed revision can change those facts; never borrow a current directory
+        # identity for a historical referral with an unverified association.
+        referral_identity = {}
+        if base is None:
+            if case.organization_id and case.referring_organization_name:
+                referral_identity["referring_organization_id"] = str(case.organization_id)
+            if case.requesting_physician_id and case.requesting_physician:
+                referral_identity["requesting_physician_id"] = str(case.requesting_physician_id)
+                referrer = session.get(db.ReferringPhysician, case.requesting_physician_id)
+                if (referrer and case.organization_id and case.referring_organization_name
+                    and referrer.organization_id == case.organization_id):
+                    referral_identity["recorded_referral_affiliation"] = True
+        elif not metadata_changes or addendum:
+            referral_identity = previous_review.get("historical_referral_identity", {})
+        review["operating_laboratory_id"] = str(laboratory.id)
+        if addendum:
+            if "examination_request" in previous_review:
+                review["examination_request"] = previous_review["examination_request"]
+        elif case.examination_request_id:
+            request = record(session, db.ExaminationRequest, case.examination_request_id)
+            if request.patient_id != patient.id:
+                raise ClinicalError(409, "examination_request_patient_mismatch")
+            review["examination_request"] = {
+                "id": str(request.id), "system": request.system, "value": request.value,
+                "patient_id": str(request.patient_id), "clinical_facts": request.clinical_facts,
+            }
+
+        if referral_identity:
+            review["historical_referral_identity"] = referral_identity
         version = db.ReportVersion(
             id=version_id, report_id=report.id, case_id=case.id, version_number=base.version_number + 1 if base else 1,
             previous_version_id=base.id if base else None,

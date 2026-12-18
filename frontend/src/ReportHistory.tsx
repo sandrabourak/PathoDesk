@@ -7,6 +7,7 @@ type Change = { field?: string; previous?: unknown; new?: unknown; specimen_id?:
   template_label?: string; template_fields?: Record<string, { label?: string; unit?: string }> };
 type Event = {
   id: string; occurred_at: string; action: string; correlation_id?: string; outcome?: string;
+  actor_id?: string; actor_type?: string;
   actor_display_name?: string; actor_name_source?: string; accession_number?: string; version_number?: number;
   specimen_identifier?: string; specimen_identifiers?: Record<string, string>;
   assignment_names?: Record<string, string | null>;
@@ -31,12 +32,20 @@ const actionLabels: Record<string, string> = {
   "auth.login": "Signed in", "auth.logout": "Signed out", "auth.login_failed": "Sign-in failed", "auth.access_denied": "Access denied",
   "laboratory.profile_update": "Laboratory profile updated", "referral.create": "Referral directory entry created",
   "referral.correct": "Referral directory entry corrected",
+  "fhir.exchange": "FHIR integration access",
 };
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const human = (value: string) => value.replace(/[_.-]+/g, " ").replace(/^./, char => char.toUpperCase());
 const fieldLabel = (value: string) => value.startsWith("carried_finding_") ?
   `Supplementary findings from Addendum ${value.split("_").at(-1)}` : human(value);
-const actor = (event: Event) => event.actor_display_name ?? "Name not recorded";
+const actor = (event: Event) => {
+  if (event.actor_type === "integration") {
+    return `Machine integration · ${event.actor_display_name ?? event.actor_id ?? "Identity unavailable"}`;
+  }
+  if (event.actor_type === "system") return "System";
+  if (event.actor_type === "user" || !event.actor_type) return event.actor_display_name ?? "Name not recorded";
+  return "Attribution unavailable";
+};
 const text = (value: unknown) => typeof value === "string" ? value : undefined;
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;

@@ -28,3 +28,13 @@ Open **Audit log** in Administration to view administrative and security events.
 - The history interfaces request `pagination=cursor` with a page size of 30. The response provides `events`, `timezone` and `next_cursor`. Use the returned cursor to continue strictly before the prior page's last timestamp and UUID. New events appear on refresh without shifting continuation pages. Existing offset consumers still receive arrays. The clinical view supports the `clinical`, `authorization`, `access` and `communication` categories.
 
 Migration `0012_audit_access` adds history indexes and grants the capabilities through the existing role catalogue. It leaves historical event rows intact. Use the [Windows updater](gui.md#update-and-restart) to back up, migrate and reconcile grants. The configured local Development Superadmin can use both audit endpoints. Ordinary Administrators receive administrative and security history. External clinicians cannot retrieve internal history.
+
+The [FHIR document service](fhir-r4-export.md) records report.export in its generation transaction. An event records representation and outcome without storing the payload. Generation does not establish delivery or acknowledgement.
+
+The final [FHIR export authorization decision](fhir-r4-export.md) precedes audit commit. A denied or failed export never returns clinical bytes and audit details omit the session lookup digest.
+
+FHIR operations write protected exchange events with integration attribution. See [FHIR audit and release boundaries](fhir-r4-api.md).
+
+Phase 12.4 corrective hardening records exchange releases with verified patient and report-version associations. Integration administration, empty searches and security denials appear under administrative audit permissions. Earlier records keep their original associations. [Exchange audit policy](fhir-r4-api.md#phase-124-corrective-hardening)
+
+FHIR provisioning events keep verified grant targets in storage-only audit metadata. Both audit APIs redact this field. The migration owner's [read-only investigation procedure](fhir-r4-api.md#phase-124-closure) applies to new events. Native machine patient registration and its exchange event share one correlation and the recorded integration label.

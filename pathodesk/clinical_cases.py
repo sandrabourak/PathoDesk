@@ -58,6 +58,17 @@ def register_case(session, patient_id, command, actor, timezone):
             accession_source="allocate" if command.external_accession is None else "external",
         ))
         values = case_values(session, command, actor)
+        if command.examination_request_id:
+            # Serialize attempts to accession one immutable request. The
+            # composite FK also prevents linking it to another patient.
+            request_id = command.examination_request_id
+            session.execute(select(func.pg_advisory_xact_lock(int.from_bytes(request_id.bytes[:8], "big", signed=True))))
+            request = session.get(db.ExaminationRequest, request_id)
+            if request is None or request.patient_id != patient_id:
+                raise ClinicalError(404, "examination_request_not_found")
+            if session.scalar(select(db.Case.id).where(db.Case.examination_request_id == request_id)):
+                raise ClinicalError(409, "examination_request_already_linked")
+            values["examination_request_id"] = request_id
         values.update(id=case_id, patient_id=patient_id, created_by=actor, modified_by=actor)
         if command.external_accession is None:
             try:

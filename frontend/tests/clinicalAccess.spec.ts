@@ -527,6 +527,12 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
         { field: "diagnosis", previous: "Previous synthetic diagnosis", new: syntheticText },
       ] } },
       { ...event, id: "event2", action: "report.status_change", details: { status: "draft" } },
+      ...(query.get("category") === "access" ? [
+        { ...event, id: "machine", correlation_id: "machine", action: "fhir.exchange",
+          actor_type: "integration", actor_display_name: "Synthetic gateway", actor_name_source: "recorded" },
+        { ...event, id: "system", correlation_id: "system", action: "fhir.integration_manage", actor_type: "system" },
+        { ...event, id: "unknown", correlation_id: "unknown", action: "report.access", actor_type: "legacy" },
+      ] : []),
     ] } });
   });
   await page.route("**/api/persistent/**", route => {
@@ -609,6 +615,11 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await expect(history.getByText(syntheticText.trim(), { exact: true })).toBeVisible();
   await history.getByRole("button", { name: "Show related events (1)" }).click();
   await expect(history.getByRole("button", { name: /Returned to Draft/ })).toBeVisible();
+  await expect(history).toContainText("Synthetic previous editor");
+  await history.getByLabel("Activity filter").selectOption("access");
+  await expect(history).toContainText("Machine integration · Synthetic gateway");
+  await expect(history).toContainText("System");
+  await expect(history).toContainText("Attribution unavailable");
   await history.getByLabel("Activity filter").selectOption("clinical");
   await expect.poll(() => observedFilters.at(-1)).toBe("clinical");
   await page.setViewportSize({ width: 390, height: 900 });

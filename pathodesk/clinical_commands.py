@@ -58,6 +58,7 @@ class CaseMetadata(RecordModel):
 
 
 class RegisterCase(CaseMetadata):
+    examination_request_id: UUID | None = None
     external_accession: StrictStr | None = None
     clinical_information: StrictStr | None = Field(default=None, max_length=12000)
 

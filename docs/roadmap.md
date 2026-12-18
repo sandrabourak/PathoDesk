@@ -110,3 +110,15 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 - **11.3 · Implemented.** [Report finalization, signing and issuance](report-finalization.md).
 - **11.4 · Implemented.** [Amendments and addenda](report-revisions.md).
 - **11.5 · Implemented.** [Report history and administrative audit interface](audit.md#retrieval-and-deployment).
+
+## Phase 12 · FHIR interoperability
+
+- **12.1 · Implemented.** [FHIR R4 architecture and mapping foundations](fhir-r4-architecture.md).
+- **12.2 · Implemented.** [Clinical terminology values, catalogue and R4 datatypes](clinical-terminology.md).
+- **12.3 ? Implemented.** [Authorized synthetic base R4 document export](fhir-r4-export.md).
+- **12.4 ? Implemented.** [Synthetic FHIR R4 exchange](fhir-r4-api.md).
+- **12.5 · Complete within synthetic R4 scope.** [Independent interoperability and conformance evidence](fhir-r4-verification.md).
+
+The [FHIR export contract](fhir-r4-export.md) describes the Phase 12.3 export and how Phase 12.4 represents recorded examination requests.
+
+The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. The [final corrective pass](fhir-r4-api.md#phase-124-final-corrective-hardening) covers canonical audit associations, report search consistency, provisioning integrity and machine attribution. The [Phase 12.4 closure record](fhir-r4-api.md#phase-124-closure) covers protected grant history, post-lock refresh, correlated machine registration and inbound validation. Phase 12.5 verified the supported synthetic exchange through the independent HL7 Java R4 client and official base validation. Dependency-complete MII profile validation and authoritative terminology verification remain deferred.

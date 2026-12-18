@@ -96,10 +96,11 @@ $$;
 _REGISTERED = {
     "patients", "patient_identifiers", "cases", "specimens", "reports", "accession_counters",
     "report_versions", "specimen_findings", "report_version_authorizations",
-    "templates", "template_versions", "audit_events", "organizations", "referring_physicians",
+    "templates", "template_versions", "audit_events", "organizations", "referring_physicians", "examination_requests",
 }
 _PERMANENT_FIELDS = {
     "referring_physicians": ("created_by",),
+    "fhir_integrations": ("issuer", "client_id", "subject", "laboratory_id"),
     "patients": ("laboratory_id",),
     "users": ("laboratory_id",),
     "patient_identifiers": ("patient_id", "system", "value"),
@@ -108,7 +109,7 @@ _PERMANENT_FIELDS = {
     "reports": ("case_id",),
     "templates": ("template_key",),
 }
-_HISTORY = {"template_versions", "specimen_findings", "audit_events"}
+_HISTORY = {"template_versions", "specimen_findings", "audit_events", "examination_requests"}
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,31 @@ END;
 $$;
 """
 
+FHIR_ACTOR_GUARD = """
+CREATE FUNCTION pathodesk_fhir_actor_guard() RETURNS trigger
+                  LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+                  BEGIN
+                    IF TG_TABLE_NAME = 'fhir_integrations' THEN
+                      PERFORM 1 FROM users WHERE id = NEW.id AND NOT is_active
+                        AND oidc_issuer IS NULL AND oidc_subject IS NULL FOR UPDATE;
+                      IF NOT FOUND OR EXISTS (SELECT 1 FROM user_roles WHERE user_id = NEW.id) THEN
+                        RAISE EXCEPTION 'FHIR actor must be a non-human attribution account' USING ERRCODE = '23514';
+                      END IF;
+                    ELSIF TG_TABLE_NAME = 'users' THEN
+                      IF (NEW.is_active OR NEW.oidc_issuer IS NOT NULL OR NEW.oidc_subject IS NOT NULL)
+                         AND EXISTS (SELECT 1 FROM fhir_integrations i WHERE i.id = NEW.id) THEN
+                        RAISE EXCEPTION 'FHIR actor cannot sign in' USING ERRCODE = '23514';
+                      END IF;
+                    ELSE
+                      PERFORM 1 FROM users WHERE id = NEW.user_id FOR UPDATE;
+                      IF EXISTS (SELECT 1 FROM fhir_integrations i WHERE i.id = NEW.user_id) THEN
+                        RAISE EXCEPTION 'FHIR actor cannot receive human roles' USING ERRCODE = '23514';
+                      END IF;
+                    END IF;
+                    RETURN NEW;
+                  END $$
+"""
+
 REVISION_TRIGGER = IntegrityTrigger("report_versions", "pathodesk_revision_version", "INSERT OR UPDATE",
                                     "pathodesk_guard_report_revision")
 
@@ -212,6 +238,9 @@ def integrity_triggers():
     yield IntegrityTrigger("report_version_authorizations", "pathodesk_authorize_version", "INSERT OR UPDATE", "pathodesk_guard_authorization")
     yield IntegrityTrigger("report_versions", "pathodesk_version_requires_seal", "INSERT", "pathodesk_require_seal", deferred=True)
     yield REVISION_TRIGGER
+    yield IntegrityTrigger("cases", "pathodesk_fhir_case_link", "UPDATE", "pathodesk_protect_fields", ("examination_request_id",))
+    for table, event in (("fhir_integrations", "INSERT"), ("users", "UPDATE"), ("user_roles", "INSERT OR UPDATE")):
+        yield IntegrityTrigger(table, "pathodesk_fhir_actor", event, "pathodesk_fhir_actor_guard")
 
 
 def install_integrity_protections(connection: Connection) -> None:
@@ -223,6 +252,7 @@ def install_integrity_protections(connection: Connection) -> None:
     connection.execute(select(func.set_config("search_path", f"{quoted}, pg_catalog, pg_temp", True)))
     connection.exec_driver_sql(_FUNCTIONS, execution_options={"no_parameters": True})
     connection.exec_driver_sql(REVISION_GUARD, execution_options={"no_parameters": True})
+    connection.exec_driver_sql(FHIR_ACTOR_GUARD, execution_options={"no_parameters": True})
     for spec in integrity_triggers():
         header = "CONSTRAINT TRIGGER" if spec.deferred else "TRIGGER"
         timing = "AFTER" if spec.deferred else "BEFORE"
