@@ -7,6 +7,7 @@ import { ActivateAccount } from "./AccountAdministration";
 import { RestrictedWorkspace } from "./ClinicalAccess";
 import { Logo } from "./Logo";
 import { DecisionDialog, ErrorText } from "./ui";
+import { PersonalSettings, WorkspaceAppearance } from "./WorkspaceAppearance";
 
 type Account = { id: string; name: string; roles: string[]; csrf: string; permissions?: string[]; security_url?: string;
   workspace_preferences?: boolean; idle_expires_at?: number; expires_at?: number; server_time?: number; idle_timeout?: number };
@@ -20,6 +21,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   const [unavailable, setUnavailable] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [personalSettings, setPersonalSettings] = useState<string>();
   const signOutGuard = useRef<SignOutGuard | undefined>(undefined);
   const registerSignOut = useCallback((guard: SignOutGuard) => {
     signOutGuard.current = guard;
@@ -181,17 +183,22 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
 
   const login = "/api/auth/login?" + new URLSearchParams({ return_to: location.pathname + location.search });
   const resume = account ? "/api/auth/login?" + new URLSearchParams({ resume_user: account.id }) : login;
+  const separateWorkspace = location.pathname.startsWith("/administration") ||
+    (account?.permissions !== undefined && !account.permissions.includes("patient.read"));
   return <>
     {account && <div key={account.id} hidden={locked} inert={locked}>
+      <WorkspaceAppearance userId={account.id} locked={locked} persistent={account.workspace_preferences === true}
+        local={account.permissions === undefined || new URLSearchParams(location.search).get("storage") === "temporary"}>
       {!locked && <div className="account-bar"><details>
         <summary>{account.name}</summary>
         <div className="account-menu form-stack">
           <p>{account.roles.join(", ")}</p>
-          {account.workspace_preferences && account.permissions?.includes("patient.read") &&
+          {account.workspace_preferences &&
             <button type="button" className="button secondary compact"
               onClick={event => {
                 event.currentTarget.closest("details")?.removeAttribute("open");
-                window.dispatchEvent(new Event("pathodesk:personal-settings"));
+                if (separateWorkspace) setPersonalSettings(account.id);
+                else window.dispatchEvent(new Event("pathodesk:personal-settings"));
               }}>Personal settings</button>}
           {account.security_url && <a href={account.security_url} target="_blank" rel="noopener noreferrer">Account security</a>}
           {account.permissions?.some(code => ["account.directory", "laboratory.read", "referral.manage", "audit.administrative"].includes(code)) &&
@@ -218,6 +225,9 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
             currentUser={account.id} />
           : account.permissions && !account.permissions.includes("patient.read") ? <RestrictedWorkspace /> : children}
       </AccessContext.Provider>
+      {personalSettings === account.id && !locked && separateWorkspace &&
+        <PersonalSettings close={() => setPersonalSettings(undefined)} />}
+      </WorkspaceAppearance>
     </div>}
     {locked && <main className="auth-page">
       <div className="auth-column">

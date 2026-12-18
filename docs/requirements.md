@@ -52,6 +52,7 @@ This is the authoritative requirements reference. Stable identifiers refer to re
 
 - **UX-07 · Phase 13 design approved.** Consolidate ordinary report navigation into the case-centered workspace described in the [Phase 13 design specification](PHASE_13_DESIGN_SPECIFICATION.md#shell-navigation-and-responsive-layout). Retain UX-04's route and draft protections, including existing report URLs, permanent report identity, exact version access and the external clinician's authorized issued-report destination.
 - **UX-08 · Phase 13 design approved.** Keep the four existing reading-size preferences and Comfortable default. Extend their effect to the wider interface under the [typography specification](PHASE_13_DESIGN_SPECIFICATION.md#typography-spacing-and-density). Preserve UX-03's separation of reading size from clinical content and printed output.
+- **UX-09 · Workspace appearance.** Support the Hematoxylin and Eosin palettes in light and dark modes, and allow each palette family to follow the system scheme. Default to Hematoxylin Light. Persist the saved choice per authenticated user, independently of clinical content. See the [appearance and preference contract](PHASE_13_THEME_AND_PREFERENCES.md).
 
 ## 7. Database and persistence requirements
 

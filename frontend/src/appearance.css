@@ -1,0 +1,152 @@
+/* The root owns the effective appearance. Settings previews use the same scopes. */
+:root, [data-appearance="hematoxylin-light"], [data-appearance="eosin-light"] {
+  color-scheme: light;
+  --surface-workspace: #ffffff;
+  --surface-secondary: #f7f7f8;
+  --surface-elevated: #ffffff;
+  --text-primary: #171719;
+  --text-secondary: #65656e;
+  --border-decorative: #e2e2e6;
+  --border-control: #777780;
+  --action-foreground: #ffffff;
+  --hover-neutral: #f7f7f8;
+  --pressed-neutral: #ededf0;
+  --feedback-error: #8d2939;
+  --feedback-error-surface: #fbebee;
+  --feedback-warning: #594211;
+  --feedback-warning-surface: #fbefce;
+  --feedback-success: #294a34;
+  --feedback-success-surface: #e4f0e5;
+  --feedback-info: #2b4371;
+  --feedback-info-surface: #eef2fa;
+  --destructive-fill: #8d2939;
+  --destructive-hover: #702030;
+  --destructive-foreground: #ffffff;
+  --overlay: #101523a6;
+  --brand-wordmark: #1b2d52;
+  --brand-wordmark-accent: #6281dc;
+}
+:root, [data-appearance="hematoxylin-light"] {
+  --action-fill: #4c60a8;
+  --action-hover: #3e5194;
+  --action-pressed: #34447d;
+  --selection-surface: #e2e8f7;
+}
+[data-appearance="eosin-light"] {
+  --action-fill: #a94282;
+  --action-hover: #923570;
+  --action-pressed: #7f2e61;
+  --selection-surface: #f9e6f2;
+}
+[data-appearance="hematoxylin-dark"], [data-appearance="eosin-dark"] {
+  color-scheme: dark;
+  --border-control: #88919f;
+  --action-foreground: #171719;
+  --feedback-error: #ffc0c9;
+  --feedback-error-surface: #44252c;
+  --feedback-warning: #f8d990;
+  --feedback-warning-surface: #453722;
+  --feedback-success: #b6e4c4;
+  --feedback-success-surface: #233a30;
+  --feedback-info: #c1d4fa;
+  --feedback-info-surface: #263750;
+  --destructive-fill: #a43e50;
+  --destructive-hover: #873345;
+  --destructive-foreground: #ffffff;
+  --overlay: #090b12bf;
+  --brand-wordmark: #ffffff;
+  --brand-wordmark-accent: #9fb0e8;
+}
+[data-appearance="hematoxylin-dark"] {
+  --surface-workspace: #161c28;
+  --surface-secondary: #202939;
+  --surface-elevated: #252f40;
+  --text-primary: #f4f2f4;
+  --text-secondary: #c0b9c2;
+  --action-fill: #9fb0e8;
+  --action-hover: #b0bdf0;
+  --action-pressed: #879bdc;
+  --selection-surface: #303e5b;
+  --border-decorative: #354057;
+  --hover-neutral: #242d3e;
+  --pressed-neutral: #2b3446;
+}
+[data-appearance="eosin-dark"] {
+  --surface-workspace: #202124;
+  --surface-secondary: #191a1d;
+  --surface-elevated: #26272b;
+  --text-primary: #f2f2f3;
+  --text-secondary: #b4b4bd;
+  --action-fill: #ed9fd0;
+  --action-hover: #f3add9;
+  --action-pressed: #d78abb;
+  --selection-surface: #402c3c;
+  --border-decorative: #3b3c42;
+  --hover-neutral: #292a2e;
+  --pressed-neutral: #303136;
+}
+:root, [data-appearance] {
+  --surface-editable: var(--surface-workspace);
+  --surface-readonly: var(--surface-secondary);
+  --surface-dialog: var(--surface-elevated);
+  --table-stripe: var(--surface-secondary);
+  --text-muted: var(--text-secondary);
+  --text-placeholder: var(--text-secondary);
+  --focus-ring: var(--action-fill);
+  --navigation-selected: var(--selection-surface);
+  --specimen-context: var(--surface-secondary);
+  --disabled-surface: var(--surface-secondary);
+  --disabled-text: var(--text-secondary);
+}
+
+/* Root font size follows the browser. The preset changes role tokens only. */
+:root {
+  --type-reading: 1rem;
+  --type-narrative: 1rem;
+  --type-navigation: .875rem;
+  --type-action: .875rem;
+  --type-table: .875rem;
+  --type-secondary: .8125rem;
+  --type-section: 1rem;
+  --type-page: 1.375rem;
+  --layout-adjust: 0rem;
+  --control-padding: calc(.5rem + var(--layout-adjust));
+  --control-size: calc(2.75rem + var(--layout-adjust));
+  --label-gap: calc(.375rem + var(--layout-adjust));
+  --interaction-gap: calc(.5rem + var(--layout-adjust));
+  --workspace-padding: calc(1.5rem + var(--layout-adjust));
+  --icon-size: calc(1.125rem + var(--layout-adjust));
+  --status-icon-size: calc(1.25rem + var(--layout-adjust));
+}
+:root[data-report-reading-size="compact"] {
+  --type-reading: .875rem;
+  --type-narrative: .875rem;
+  --type-navigation: .8125rem;
+  --type-action: .8125rem;
+  --type-table: .8125rem;
+  --type-secondary: .75rem;
+  --type-section: .9375rem;
+  --type-page: 1.25rem;
+}
+:root[data-report-reading-size="large"] {
+  --type-reading: 1.1875rem;
+  --type-narrative: 1.1875rem;
+  --type-navigation: 1.0625rem;
+  --type-action: 1.0625rem;
+  --type-table: 1.0625rem;
+  --type-secondary: .9375rem;
+  --type-section: 1.1875rem;
+  --type-page: 1.625rem;
+  --layout-adjust: .0625rem;
+}
+:root[data-report-reading-size="extra-large"] {
+  --type-reading: 1.375rem;
+  --type-narrative: 1.375rem;
+  --type-navigation: 1.1875rem;
+  --type-action: 1.1875rem;
+  --type-table: 1.1875rem;
+  --type-secondary: 1.125rem;
+  --type-section: 1.375rem;
+  --type-page: 1.875rem;
+  --layout-adjust: .125rem;
+}

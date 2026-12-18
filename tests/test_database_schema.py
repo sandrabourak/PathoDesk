@@ -311,7 +311,7 @@ class PostgreSQLSchemaTests(TestCase):
             """), {"schema": self.schema}).all()
 
         self.assertEqual(schema_state(), tables)
-        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0015_fhir_interoperability")
+        self.assertEqual(connection.scalar(text(f"SELECT version_num FROM {version_table}")), "0016_workspace_appearance")
         self.assertEqual(inspect(connection).get_sequence_names(schema=self.schema), ["laboratory_patient_sequence"])
         command.check(self.migration)
         information = inspect(connection)
@@ -704,6 +704,20 @@ class PostgreSQLSchemaTests(TestCase):
             }), authenticated_fixture(actor, roles=roles), patch("pathodesk.api_database.RuntimeDatabaseSettings.from_environment", return_value=settings):
                 yield owner_transaction, actor
 
+    def test_appearance_migration_preserves_existing_reading_sizes(self):
+        connection = self.connection
+        command.downgrade(self.migration, "0015_fhir_interoperability")
+        sizes = ["compact", "comfortable", "large", "extra-large"]
+        for size in sizes:
+            identity = uuid4()
+            connection.execute(insert(Base.metadata.tables["users"]).values(
+                id=identity, username=size, first_name="Synthetic", last_name="Preferences", is_active=True))
+            connection.execute(text("INSERT INTO workspace_preferences (user_id, reading_size) VALUES (:user, :size)"),
+                               {"user": identity, "size": size})
+        command.upgrade(self.migration, "head")
+        rows = connection.execute(text("SELECT reading_size, appearance, sidebar_expanded FROM workspace_preferences"))
+        self.assertCountEqual(rows, [(size, "hematoxylin-light", True) for size in sizes])
+
     def test_workspace_preferences_and_account_directory_are_user_scoped(self):
         from pathodesk.authentication import Principal, authenticated
 
@@ -723,11 +737,28 @@ class PostgreSQLSchemaTests(TestCase):
                     role_id = connection.scalar(select(tables["roles"].c.id).where(tables["roles"].c.name == role))
                     connection.execute(insert(tables["user_roles"]).values(user_id=user_id, role_id=role_id))
             preferences = "/api/workspace/preferences"
+            default = {"reading_size": "comfortable", "appearance": "hematoxylin-light", "sidebar_expanded": True}
             directory = "/api/administration/users"
             with TestClient(app) as client:
-                self.assertEqual(client.get(preferences).json(), {"reading_size": "comfortable"})
-                self.assertEqual(client.put(preferences, json={"reading_size": "large"}).status_code, 200)
+                self.assertEqual(client.get(preferences).json(), default)
+                for appearance in ("hematoxylin-light", "hematoxylin-dark", "hematoxylin-system",
+                                   "eosin-light", "eosin-dark", "eosin-system"):
+                    response = client.put(preferences, json={"appearance": appearance})
+                    self.assertEqual(response.json(), {**default, "appearance": appearance})
+                changes = ({"reading_size": "large"}, {"sidebar_expanded": False})
+                barrier = Barrier(2)
+
+                def save_preference(change):
+                    barrier.wait(timeout=10)
+                    return client.put(preferences, json=change).status_code
+
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    self.assertEqual(list(executor.map(save_preference, changes)), [200, 200])
+                expected = {"reading_size": "large", "appearance": "eosin-system", "sidebar_expanded": False}
+                self.assertEqual(client.put(preferences, json={}).json(), expected)
                 self.assertEqual(client.put(preferences, json={"reading_size": "huge"}).status_code, 422)
+                self.assertEqual(client.put(preferences, json={"appearance": "custom"}).status_code, 422)
+                self.assertEqual(client.put(preferences, json={"user_id": str(privileged)}).status_code, 422)
                 self.assertEqual({row["id"] for row in client.get(directory).json()}, {str(ordinary), str(privileged)})
                 self.assertEqual(client.get("/api/administration/development").json(), {
                     "patients": 0, "cases": 0, "specimens": 0, "reports": 0, "maintenance": False,
@@ -736,7 +767,7 @@ class PostgreSQLSchemaTests(TestCase):
                     authenticated: lambda: Principal(privileged, "Synthetic Administrator", ("Administrator",),
                                                      frozenset({"account.directory"})),
                 }):
-                    self.assertEqual(client.get(preferences).json(), {"reading_size": "comfortable"})
+                    self.assertEqual(client.get(preferences).json(), default)
                     response = client.get(directory, params={"name": "ORDINARY", "status": "active", "role": "Pathologist"})
                     self.assertEqual([row["id"] for row in response.json()], [str(ordinary)])
                     self.assertEqual(client.get(directory, params={"role": "Administrator"}).json(), [])
@@ -748,8 +779,10 @@ class PostgreSQLSchemaTests(TestCase):
                                                      frozenset({"report.read"})),
                 }):
                     self.assertEqual(client.get(directory).status_code, 403)
-                    self.assertEqual(client.get(preferences).json(), {"reading_size": "comfortable"})
-                self.assertEqual(client.get(preferences).json(), {"reading_size": "large"})
+                    self.assertEqual(client.get(preferences).json(), default)
+                self.assertEqual(client.get(preferences).json(), expected)
+            with TestClient(app) as restarted:
+                self.assertEqual(restarted.get(preferences).json(), expected)
 
     def test_account_invitation_and_recovery_with_restricted_database_login(self):
         from time import time

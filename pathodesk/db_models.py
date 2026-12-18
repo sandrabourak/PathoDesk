@@ -551,10 +551,16 @@ class WorkspacePreferences(Base):
         CheckConstraint(
             "reading_size IN ('compact', 'comfortable', 'large', 'extra-large')", name="reading_size",
         ),
+        CheckConstraint(
+            "appearance IN ('hematoxylin-light', 'hematoxylin-dark', 'hematoxylin-system', "
+            "'eosin-light', 'eosin-dark', 'eosin-system')", name="appearance",
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True)
     reading_size: Mapped[str] = mapped_column(String, server_default="comfortable")
+    appearance: Mapped[str] = mapped_column(String, server_default="hematoxylin-light")
+    sidebar_expanded: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
 
 
 class RecentReport(Base):

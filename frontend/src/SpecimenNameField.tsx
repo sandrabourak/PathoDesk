@@ -76,7 +76,6 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
       aria-activedescendant={visible && matches[active] ? `${listId}-${active}` : undefined}
       autoComplete="off" value={value}
       onChange={event => { onEdit(event.target.value); setActive(-1); setOpen(true); }}
-      onFocus={() => setOpen(true)}
       onClick={() => setOpen(true)}
       onBlur={() => { setOpen(false); setActive(-1); onFinish?.(); }}
       onKeyDown={event => {

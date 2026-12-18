@@ -30,4 +30,4 @@ confirmed or marking an item resolved.
 | UXB13-20 | Design / open. Replace current template library presentation with approved searchable compact table. | 13.6 | Catalogue metadata only, preserved applicability, archives and confirmed contributions. |
 | UXB13-21 | Enhancement / deferred. Graphical template authoring. | Beyond 13, FD13-09 | Separate clinical, licensing and publication approval before implementation. |
 | UXB13-22 | Design / open. Phase 10 U01–U04 profile density/alignment, referral action and search, preferences hierarchy, admin navigation. | 13.7 | Verify layout with long/dense values under existing admin, audit and role restrictions. |
-| UXB13-23 | Confirmed defect / open. UX13-06 in 13.1B, 335 px document at 320 px after scaled template dismissal. | 13.3–13.6, verify in 13.10 | Existing test passes at 320 px/200% with Extra large, return focus and full context. No global hiding of overflow. |
+| UXB13-23 | Corrected in 13.2. The report breadcrumb accession can wrap at narrow widths under browser zoom. | Reverify in 13.10 | Existing test passes at 320 px/200% with Extra large and focus returned after template dismissal. |

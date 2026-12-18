@@ -65,8 +65,9 @@ height, and use tabular figures for dates, identifiers and numeric tables where 
 |---|---:|
 | Page heading where needed | 22 px |
 | Section heading | 16 px |
-| Interface, writing, button, field label and table body | 14 px |
-| Table column heading, secondary metadata and help | 12 px |
+| Interface and narrative writing | 16 px |
+| Navigation, action labels and table body | 14 px |
+| Secondary metadata and help | 13 px |
 | Action icon | 18 px |
 | Status icon | 20 px |
 | Icon to label, closely related elements | 8 px |
@@ -81,8 +82,17 @@ Preserve Compact, Comfortable, Large and Extra large, including stored keys and
 Comfortable default. Map Compact below, and Large and Extra large progressively above
 the Comfortable reference across navigation, labels, tables, dialogs, metadata and
 writing. Use relative text and content sizing so the presets work with browser zoom.
-Confirm exact mapping and line heights in the theme and playground review. Do not
-relabel stored preferences or apply the scale to printed or issued documents.
+The [theme implementation](PHASE_13_THEME_AND_PREFERENCES.md) defines these role sizes
+in rem. Values below show their nominal pixel equivalents at a 16 px browser base.
+Printed and issued documents retain their independent typography.
+
+| Role | Compact | Comfortable | Large | Extra large |
+|---|---:|---:|---:|---:|
+| Interface and narrative | 14 | 16 | 19 | 22 |
+| Navigation, actions and tables | 13 | 14 | 17 | 19 |
+| Secondary text | 12 | 13 | 15 | 18 |
+| Section heading | 15 | 16 | 19 | 22 |
+| Page heading | 20 | 22 | 26 | 30 |
 
 ## Components and states
 

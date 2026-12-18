@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 
@@ -19,12 +19,16 @@ from .permissions import OPERATING_LAB
 
 router = APIRouter(prefix="/api/workspace", route_class=PersistentRoute)
 READING_SIZE = Literal["compact", "comfortable", "large", "extra-large"]
+APPEARANCE = Literal["hematoxylin-light", "hematoxylin-dark", "hematoxylin-system",
+                     "eosin-light", "eosin-dark", "eosin-system"]
 HISTORY_LIMIT = 20
 
 
 class Preferences(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
     reading_size: READING_SIZE = "comfortable"
+    appearance: APPEARANCE = "hematoxylin-light"
+    sidebar_expanded: StrictBool = True
 
 
 class RecentEntry(BaseModel):
@@ -59,16 +63,22 @@ def recent_order():
 @router.get("/preferences", response_model=Preferences)
 def get_preferences(session: Database, principal: Principal = Depends(authenticated)):
     row = session.get(db.WorkspacePreferences, principal.id)
-    return Preferences(reading_size=row.reading_size) if row else Preferences()
+    return Preferences.model_validate(row) if row else Preferences()
 
 
 @router.put("/preferences", response_model=Preferences)
 def save_preferences(command: Preferences, session: Database, principal: Principal = Depends(authenticated)):
+    fields = command.model_dump(exclude_unset=True)
+    if not fields:
+        return get_preferences(session, principal)
     with session.begin():
-        session.execute(insert(db.WorkspacePreferences).values(
-            user_id=principal.id, reading_size=command.reading_size,
-        ).on_conflict_do_update(index_elements=["user_id"], set_={"reading_size": command.reading_size}))
-    return command
+        # A concurrent write can change other fields while this statement waits for the row.
+        statement = insert(db.WorkspacePreferences).values(user_id=principal.id, **fields)
+        row = session.execute(statement.on_conflict_do_update(
+            index_elements=["user_id"], set_=fields,
+        ).returning(db.WorkspacePreferences)).scalar_one()
+        preference = Preferences.model_validate(row)
+    return preference
 
 
 @router.get("/recent", response_model=list[RecentEntry], dependencies=[guard("report.read")])

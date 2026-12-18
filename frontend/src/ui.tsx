@@ -39,7 +39,8 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     calendar: <><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16"/></>,
     history: <><path d="M3 11a9 9 0 1 1 2.7 7.4M3 5v6h6m3-4v5l3 2"/></>,
   };
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+  const dimension = `calc(var(--icon-size) * ${size / 18})`;
+  return <svg aria-hidden="true" width={dimension} height={dimension} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 

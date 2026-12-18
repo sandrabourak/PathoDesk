@@ -1,9 +1,10 @@
 .report-preview-modal { width: min(96vw, 880px); }
 .report-preview-modal > :is(.modal-header, .modal-footer) { flex-shrink: 0; }
-.report-preview-modal > .document-viewport { background: var(--canvas); flex-shrink: 1; overflow: auto; }
+.report-preview-modal > .document-viewport { background: var(--surface-secondary); flex-shrink: 1; overflow: auto; }
 .report-print { display: none; }
 
 .report-preview {
+  color-scheme: light;
   display: flex;
   flex-direction: column;
   width: 210mm;

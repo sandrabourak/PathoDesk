@@ -36,7 +36,7 @@ APPLICATION_COLUMN_UPDATES = {
     "referring_physicians": ("name", "given_name", "family_name", "professional_title", "organization_id",
                             "telephone", "email", "is_active", "modified_at", "modified_by"),
     AUTH_TABLE: ("valid_until", "ciphertext"),
-    "workspace_preferences": ("reading_size",),
+    "workspace_preferences": ("reading_size", "appearance", "sidebar_expanded"),
     "recent_reports": ("opened_at",),
     "users": ("email", "first_name", "last_name", "professional_title", "organization_id", "is_active",
               "modified_at", "deactivated_at", "credential_state", "session_generation"),

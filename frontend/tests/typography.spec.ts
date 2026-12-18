@@ -155,7 +155,7 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.getByLabel("Gross description", { exact: true })).toHaveCSS("font-size", "14px");
     const input = page.getByRole("combobox", { name: "Specimen name" });
-    await expect(input).toHaveCSS("font-size", "16px");
+    await expect(input).toHaveCSS("font-size", "13px");
     await input.fill("gastric antrum biopsy");
     await input.press("ArrowDown");
     await expect(input).toHaveAttribute("aria-activedescendant", /.+/);
@@ -193,8 +193,8 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
 test("clinical headings align with ghost template buttons and every report field resizes independently", async ({ page }, testInfo) => {
   await openExample(page);
   const editor = page.getByRole("region", { name: "Report editor" });
-  await expect(editor.getByRole("heading", { name: "Report content" })).toHaveCSS("font-size", "20px");
-  await expect(editor.getByRole("heading", { name: "Specimen findings" })).toHaveCSS("font-size", "18px");
+  await expect(editor.getByRole("heading", { name: "Report content" })).toHaveCSS("font-size", "16px");
+  await expect(editor.getByRole("heading", { name: "Specimen findings" })).toHaveCSS("font-size", "16px");
   const gross = editor.getByRole("textbox", { name: "Gross description", exact: true });
   const heading = editor.getByRole("heading", { name: "Gross description" });
   const trigger = editor.getByRole("button", { name: "Open templates for Gross description" });
@@ -207,7 +207,7 @@ test("clinical headings align with ghost template buttons and every report field
   };
   expect(Math.abs(await center(heading) - await center(trigger))).toBeLessThan(1);
   await trigger.hover();
-  await expect(trigger).toHaveCSS("background-color", "rgb(245, 229, 238)");
+  await expect(trigger).toHaveCSS("background-color", "rgb(247, 247, 248)");
   await gross.focus();
   await gross.press("Shift+Tab");
   await expect(trigger).toBeFocused();

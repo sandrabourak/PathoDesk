@@ -102,3 +102,5 @@ The test runner owns the isolated migration schema and applies the same grants a
 - PostgreSQL listened only on `127.0.0.1:5432`. Fresh connections found zero leftover disposable schemas before and after the targeted and full suites. All 100 browser tests and 10 local narrative tests passed. TypeScript checking and the Vite production build succeeded.
 
 Migration 0015 introduces protected FHIR integration, grant, immutable examination-request and rate-window storage. See [synthetic FHIR deployment](fhir-r4-api.md).
+
+Migration 0016 adds workspace appearance and sidebar expansion preferences to the existing per-user table. It retains all existing reading sizes and adds Hematoxylin Light and expanded navigation defaults. The application grant permits updates to those preference columns. See the [preference contract](PHASE_13_THEME_AND_PREFERENCES.md).

@@ -41,6 +41,7 @@ glass effects, heavy shadows, oversized cards, excessive rounding, decorative ba
 gratuitous motion. Retain all clinically relevant information and functionality.
 
 Maintain all four appearances equally. Eosin uses the Azalea accent family.
+Use semantic roles from the [workspace token and preference implementation](docs/PHASE_13_THEME_AND_PREFERENCES.md).
 
 | Semantic role | Hematoxylin Light | Hematoxylin Dark | Eosin Light | Eosin Dark |
 |---|---|---|---|---|

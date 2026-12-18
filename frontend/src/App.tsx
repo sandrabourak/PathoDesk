@@ -1,4 +1,5 @@
 import { useAccess } from "./access";
+import { PersonalSettings } from "./WorkspaceAppearance";
 import { ReferralFields, caseFormValues } from "./ReferralFields";
 import { CaseAssignment } from "./ClinicalAccess";
 import { ReportHistory } from "./ReportHistory";
@@ -31,9 +32,6 @@ import type { RegistrationSuggestion } from "./patientRegistration";
 
 type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
   | "correctCase" | "registerSpecimen" | "directSpecimen" | "correctSpecimen" | "discardDraft" | "finalize" | null;
-const readingSizes = ["compact", "comfortable", "large", "extra-large"] as const;
-type ReadingSize = typeof readingSizes[number];
-const readingSizeKey = "pathodesk.report-reading-size";
 const requestingServices = [
   "Gastroenterology", "General Surgery", "Visceral Surgery", "Internal Medicine", "Dermatology", "Gynecology",
   "Urology", "Oncology", "Hematology", "Pulmonology", "Ear, Nose and Throat", "Other",
@@ -43,17 +41,6 @@ const preservationOptions = [
   "Bouin solution", "Michel transport medium", "Glutaraldehyde", "Saline", "Other",
 ].map(name => ({ name }));
 
-function isReadingSize(value: string | null): value is ReadingSize {
-  return readingSizes.some(size => size === value);
-}
-
-function initialReadingSize(): ReadingSize {
-  try {
-    const saved = window.localStorage.getItem(readingSizeKey);
-    if (isReadingSize(saved)) return saved;
-  } catch { /* The preference remains available for the current page. */ }
-  return "comfortable";
-}
 type DraftEditor = (edit: (draft: Draft) => Draft) => void;
 
 function NewReport({ close, create, pending, error, patient, persistent, uncertain, reviewCases, reviewedCases, acknowledge, open }: {
@@ -429,9 +416,6 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const savedDraftRef = useRef<Draft | undefined>(undefined);
   const releasePending = useRef<Promise<void>>(Promise.resolve());
   const persistent = storage === "persistent";
-  const [readingSize, setReadingSize] = useState(() => access.workspacePreferences ? "comfortable" : initialReadingSize());
-  const [savingReadingSize, setSavingReadingSize] = useState(false);
-  const [readingSizeError, setReadingSizeError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(initialDraft);
   const [initialDestination] = useState<Destination>(() => initialDraft
     ? { page: "report", id: initialDraft.reportId } : destination());
@@ -559,46 +543,12 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.reportReadingSize = readingSize;
-  }, [readingSize]);
-
-  useEffect(() => {
     function openSettings() {
       if (!activeRequest.current && !decisionResolver.current && !modal && !target) setModal("settings");
     }
     window.addEventListener("pathodesk:personal-settings", openSettings);
     return () => window.removeEventListener("pathodesk:personal-settings", openSettings);
   }, [modal, target]);
-
-  useEffect(() => {
-    if (!access.workspacePreferences || !access.available) return;
-    const controller = new AbortController();
-    api<{ reading_size: ReadingSize }>("/workspace/preferences", { signal: controller.signal }).then(
-      preference => { if (!controller.signal.aborted) setReadingSize(preference.reading_size); },
-      cause => { if (!controller.signal.aborted) setReadingSizeError(errorMessage(cause)); },
-    );
-    return () => controller.abort();
-  }, [access.id, access.workspacePreferences, access.available]);
-
-  async function changeReadingSize(value: string) {
-    if (!isReadingSize(value)) return;
-    if (access.workspacePreferences) {
-      setSavingReadingSize(true);
-      setReadingSizeError("");
-      try {
-        const preference = await put<{ reading_size: ReadingSize }>("/workspace/preferences", { reading_size: value });
-        setReadingSize(preference.reading_size);
-      } catch (cause) {
-        setReadingSizeError(errorMessage(cause));
-      } finally {
-        setSavingReadingSize(false);
-      }
-      return;
-    }
-    setReadingSize(value);
-    try { window.localStorage.setItem(readingSizeKey, value); }
-    catch { /* Storage can be unavailable in the browser. */ }
-  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2045,21 +1995,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         </button>
       </footer>
     </Modal>}
-    {modal === "settings" && <Modal title="Settings" close={close} size="small-modal">
-      <div className="modal-scroll form-stack">
-        <Field label="Report reading size"><select value={readingSize} disabled={savingReadingSize}
-          onChange={event => void changeReadingSize(event.target.value)}>
-          <option value="compact">Compact</option>
-          <option value="comfortable">Comfortable (default)</option>
-          <option value="large">Large</option>
-          <option value="extra-large">Extra large</option>
-        </select></Field>
-        <ErrorText message={readingSizeError} />
-        <p className="fine-print">Applies to the on-screen report editor and preview.</p>
-        <p className="reading-size-sample">I l 1 · O 0 · 1.25 mm</p>
-      </div>
-      <footer className="modal-footer"><button type="button" className="button secondary" onClick={close}>Done</button></footer>
-    </Modal>}
+    {modal === "settings" && <PersonalSettings close={close} />}
     {target && draft && access.can("template.use") && <TemplateDialog specimen={targetSpecimen} specimens={draft.specimens} section={target.section}
       current={sectionText(draft, target.specimenId, target.section)} onClose={() => setTarget(null)}
       contributions={sectionContributions(draft, target.specimenId, target.section)}
