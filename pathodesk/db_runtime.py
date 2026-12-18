@@ -139,27 +139,28 @@ class DatabaseRuntime:
         self.engine.dispose()
 
 
-def _privileges_match(session, schema: str) -> bool:
+def _privileges_match(session, schema: str, role: str | None = None) -> bool:
+    parameters = {"schema": schema, "role": role}
     safe_role = session.scalar(text("""
-        SELECT has_schema_privilege(n.oid, 'USAGE')
-               AND NOT has_schema_privilege(n.oid, 'USAGE WITH GRANT OPTION')
-               AND NOT has_schema_privilege(n.oid, 'CREATE')
-               AND NOT has_database_privilege(d.oid, 'CREATE')
-               AND NOT pg_has_role(n.nspowner, 'MEMBER')
-               AND NOT pg_has_role(d.datdba, 'MEMBER')
+        SELECT has_schema_privilege(COALESCE(CAST(:role AS name), current_user), n.oid, 'USAGE')
+               AND NOT has_schema_privilege(COALESCE(CAST(:role AS name), current_user), n.oid, 'USAGE WITH GRANT OPTION')
+               AND NOT has_schema_privilege(COALESCE(CAST(:role AS name), current_user), n.oid, 'CREATE')
+               AND NOT has_database_privilege(COALESCE(CAST(:role AS name), current_user), d.oid, 'CREATE')
+               AND NOT pg_has_role(COALESCE(CAST(:role AS name), current_user), n.nspowner, 'MEMBER')
+               AND NOT pg_has_role(COALESCE(CAST(:role AS name), current_user), d.datdba, 'MEMBER')
                AND NOT EXISTS (
                    SELECT 1 FROM pg_roles r
                    WHERE (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
                           OR r.rolbypassrls OR r.rolname = ANY(:privileged_roles))
-                     AND pg_has_role(r.oid, 'MEMBER')
+                     AND pg_has_role(COALESCE(CAST(:role AS name), current_user), r.oid, 'MEMBER')
                )
                AND NOT EXISTS (
                    SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid
-                   AND (has_function_privilege(p.oid, 'EXECUTE') OR pg_has_role(p.proowner, 'MEMBER'))
+                   AND (has_function_privilege(COALESCE(CAST(:role AS name), current_user), p.oid, 'EXECUTE') OR pg_has_role(COALESCE(CAST(:role AS name), current_user), p.proowner, 'MEMBER'))
                )
         FROM pg_namespace n CROSS JOIN pg_database d
         WHERE n.nspname = :schema AND d.datname = current_database()
-    """), {"schema": schema, "privileged_roles": list(PRIVILEGED_ROLE_NAMES)})
+    """), {**parameters, "privileged_roles": list(PRIVILEGED_ROLE_NAMES)})
     if not safe_role:
         return False
 
@@ -168,20 +169,20 @@ def _privileges_match(session, schema: str) -> bool:
     relations = session.execute(text("""
         SELECT c.relname, c.relkind,
                ARRAY(SELECT mode FROM unnest(CAST(:table_modes AS text[])) AS mode
-                     WHERE has_table_privilege(c.oid, mode)),
+                     WHERE has_table_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, mode)),
                ARRAY(SELECT mode || ':' || a.attname
                      FROM pg_attribute a CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) AS mode
                      WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-                       AND NOT has_table_privilege(c.oid, mode)
-                       AND has_column_privilege(c.oid, a.attnum, mode)),
-               pg_has_role(c.relowner, 'MEMBER')
+                       AND NOT has_table_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, mode)
+                       AND has_column_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, a.attnum, mode)),
+               pg_has_role(COALESCE(CAST(:role AS name), current_user), c.relowner, 'MEMBER')
                OR EXISTS (SELECT 1 FROM unnest(CAST(:table_modes AS text[])) AS mode
-                          WHERE has_table_privilege(c.oid, mode || ' WITH GRANT OPTION'))
+                          WHERE has_table_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, mode || ' WITH GRANT OPTION'))
                OR EXISTS (SELECT 1 FROM unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) AS mode
-                          WHERE has_any_column_privilege(c.oid, mode || ' WITH GRANT OPTION'))
+                          WHERE has_any_column_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, mode || ' WITH GRANT OPTION'))
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = :schema AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-    """), {"schema": schema, "table_modes": list(table_modes)})
+    """), {**parameters, "table_modes": list(table_modes)})
     found = set()
     for name, kind, table_modes_found, column_modes_found, elevated in relations:
         if kind == "r":
@@ -191,12 +192,12 @@ def _privileges_match(session, schema: str) -> bool:
         if elevated or set(table_modes_found) != expected or set(column_modes_found) != expected_columns:
             return False
     sequences = session.execute(text("""
-        SELECT c.relname, has_sequence_privilege(c.oid, 'USAGE'),
-               has_sequence_privilege(c.oid, 'SELECT') OR has_sequence_privilege(c.oid, 'UPDATE')
-               OR has_sequence_privilege(c.oid, 'USAGE WITH GRANT OPTION') OR pg_has_role(c.relowner, 'MEMBER')
+        SELECT c.relname, has_sequence_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, 'USAGE'),
+               has_sequence_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, 'SELECT') OR has_sequence_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, 'UPDATE')
+               OR has_sequence_privilege(COALESCE(CAST(:role AS name), current_user), c.oid, 'USAGE WITH GRANT OPTION') OR pg_has_role(COALESCE(CAST(:role AS name), current_user), c.relowner, 'MEMBER')
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = :schema AND c.relkind = 'S'
-    """), {"schema": schema})
+    """), parameters)
     expected_sequences = set(APPLICATION_SEQUENCE_GRANTS)
     granted_sequences = set()
     for name, allowed, elevated in sequences:

@@ -126,3 +126,43 @@ counters, and real Uvicorn access-log suppression. Injected serialization, manda
 commit failures exercise non-release and rollback. The live provider run verifies Client Credentials and
 independent grants for two real service accounts. Individual malformed claims and provider response
 variants are isolated boundary tests rather than separate live Keycloak realm scenarios.
+
+## Phase 12.4 final corrective hardening
+
+- Clinical exchange auditing checks the canonical laboratory, integration and patient together
+  with the request owner or issued report version, where applicable. Search audits validate the
+  whole released page in one batch. The clinical audit view applies the same checks to historical
+  FHIR events and retains its separate clinical-read permission requirements. Report and version
+  associations resolve to the original case through permanent database relationships. Administrative
+  grant events show the integration, opaque grant ID, grant type and whether the operation changed
+  anything. The granted clinical resource ID is excluded from that view.
+- Report-to-case and case-to-patient links are immutable. DiagnosticReport searches refresh ORM
+  objects after locking the selected reports. The final statement compares report, issued version,
+  patient and live status for the bounded page and lookahead. Scope changes return a FHIR conflict.
+  Continuation requests authorize independently, so changing data can change subsequent pages.
+  The [PostgreSQL statement snapshot](https://www.postgresql.org/docs/current/transaction-iso.html)
+  remains the authorization boundary.
+- The owner CLI checks the repository's Alembic head, the actual loopback connection and schema,
+  the shared runtime grant and trigger policies, object ownership, and FHIR table constraints
+  before mutation. The CLI reports a sanitized rejection and leaves repairs to the database owner.
+- Audit history identifies machine integrations explicitly. New FHIR events record a display label
+  at audit time, and older events fall back to the stable integration ID. Provisioning is attributed
+  to System. Clinical authors and authorizers continue to come from the historical report version.
+
+Verification used `python -m unittest discover -s tests -p 'test_fhir*.py' -v` and the full
+disposable PostgreSQL backend suite with the live Chromium test enabled. The FHIR tests passed
+19 of 19. The full suite passed 186 of 187, with the separate demo-database test skipped because
+its disposable target was absent. The live Chromium test passed. The focused PostgreSQL rerun of
+`test_live_clinical_access_and_handover` also passed with the audit fallback exercised. It covers
+disabled audit triggers, a missing grant constraint, excess runtime privileges, report reassignment
+restrictions, revocation during report preparation, idempotent grant auditing, and preserved audit
+attribution after rename and disablement.
+
+The existing two-service-account Keycloak verification passed on 26.8.2. The generated API fixtures
+were checked with HL7 Validator CLI 6.5.26 against R4 4.0.1 with `-tx n/a`. All 10 fixtures had zero
+errors and zero notes. The 43 warnings match the offline terminology and representation advice
+listed above. The synthetic API fixtures were removed, and each PostgreSQL run reported zero
+disposable schemas remaining. The frontend build and the focused Playwright audit-history scenario
+passed. The audit fallback itself was exercised by injecting a database failure at the audit
+boundary. The provisioning checks do not replace administrative inspection of migration history
+and trigger definitions.

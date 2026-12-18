@@ -1671,6 +1671,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_save_audit ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_save_audit()")
                 call("first", "PUT", case_path + "/assignment", 200, json={
                     "expected_pathologist_id": str(identities["first"]), "pathologist_id": str(identities["second"]),
                     "reason": "Handover",
@@ -1730,6 +1731,22 @@ class PostgreSQLSchemaTests(TestCase):
                     self.assertFalse(user.is_active)
                     self.assertIsNone(user.oidc_subject)
                 manage("enable", machine_id)
+                for damage, repair in (
+                    ("ALTER TABLE audit_events DISABLE TRIGGER pathodesk_retain_rows",
+                     "ALTER TABLE audit_events ENABLE TRIGGER pathodesk_retain_rows"),
+                    ("GRANT DELETE ON fhir_grants TO pathodesk_test_app",
+                     "REVOKE DELETE ON fhir_grants FROM pathodesk_test_app"),
+                    ("ALTER TABLE fhir_grants DROP CONSTRAINT ck_fhir_grants_single_resource",
+                     "ALTER TABLE fhir_grants ADD CONSTRAINT ck_fhir_grants_single_resource "
+                     "CHECK (num_nonnulls(patient_id, request_id, version_id) = 1)"),
+                ):
+                    with owner() as connection:
+                        connection.exec_driver_sql(damage)
+                    try:
+                        manage("disable", machine_id, expected=1)
+                    finally:
+                        with owner() as connection:
+                            connection.exec_driver_sql(repair)
                 manage("grant", machine_id, "patient", patient["id"])
                 manage("grant", machine_id, "patient", patient["id"])
                 manage("grant", machine_id, "patient", other_patient, expected=1)
@@ -1751,7 +1768,8 @@ class PostgreSQLSchemaTests(TestCase):
                             RETURN NEW;
                         END $$;
                         CREATE TRIGGER fixture_block_integration_audit BEFORE INSERT ON audit_events
-                        FOR EACH ROW EXECUTE FUNCTION fixture_block_integration_audit()
+                        FOR EACH ROW EXECUTE FUNCTION fixture_block_integration_audit();
+                        REVOKE ALL ON FUNCTION fixture_block_integration_audit() FROM PUBLIC
                     """)
                 try:
                     manage("disable", machine_id, expected=1)
@@ -1761,6 +1779,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_integration_audit ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_integration_audit()")
                 peer_subject = os.environ.get("PATHODESK_TEST_FHIR_PEER_SUBJECT", str(uuid4()))
                 peer_token = os.environ.get("PATHODESK_TEST_FHIR_PEER_TOKEN")
                 peer_id = UUID(manage("create", "--label", "Synthetic peer", "--client", "pathodesk-fhir-peer",
@@ -1800,6 +1819,11 @@ class PostgreSQLSchemaTests(TestCase):
                 manage("enable", machine_id)
                 admin_exchange = exchange_audit("admin", "administrative?action=fhir.integration_manage&pagination=cursor")
                 self.assertTrue(any(row["resource_id"] == str(machine_id) for row in admin_exchange["events"]))
+                grants = [row for row in admin_exchange["events"] if row["details"].get("grant_kind") == "patient"]
+                self.assertEqual(len(grants), 2)
+                self.assertEqual(len({row["details"]["grant_id"] for row in grants}), 1)
+                self.assertEqual({row["details"]["changed"] for row in grants}, {False, True})
+                self.assertTrue(all(row["actor_type"] == "system" and row["patient_id"] is None for row in grants))
                 machine("GET", "Patient", 400)
                 machine("GET", f"Patient/{other_patient}", 404)
                 machine("GET", f"Patient/{patient['id']}", 401, headers={"authorization": ""})
@@ -1995,6 +2019,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_issue ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_issue()")
 
                 def sign():
                     return client.post(prefix + final_path + "/finalize", headers=actor_headers["second"], json=finalize_command)
@@ -2048,11 +2073,38 @@ class PostgreSQLSchemaTests(TestCase):
                 manage("grant", machine_id, "request", fhir_order["id"])
                 manage("revoke", machine_id, "version", signed["version_id"])
                 machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                with patch.object(fhir_exchange, "operation_audit",
+                                  side_effect=DatabaseFailure(DatabaseProblem.UNAVAILABLE)):
+                    with self.assertLogs("pathodesk.interoperability.fhir.r4.export", level="ERROR") as logged:
+                        machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 404)
+                self.assertEqual(logged.records[0].getMessage(), "Could not persist a FHIR security audit event")
                 manage("grant", machine_id, "version", signed["version_id"])
                 standalone = machine("GET", "DiagnosticReport/" + final_case["report_id"], 200)
                 self.assertNotIn("urn:uuid:", json.dumps(standalone))
                 results = machine("GET", f"DiagnosticReport?patient={patient['id']}", 200)
                 self.assertEqual([item["resource"]["id"] for item in results["entry"]], [final_case["report_id"]])
+                with self.assertRaises(IntegrityError), owner() as connection:
+                    connection.execute(update(tables["cases"]).where(
+                        tables["cases"].c.id == UUID(final_case["id"])).values(patient_id=other_patient))
+                with self.assertRaises(IntegrityError), owner() as connection:
+                    connection.execute(update(tables["reports"]).where(
+                        tables["reports"].c.id == UUID(final_case["report_id"])).values(case_id=other_case))
+
+                report_wire = fhir_exchange._report_wire
+
+                def revoke_during_report_search(*args):
+                    output = report_wire(*args)
+                    with owner() as connection:
+                        grants = tables["fhir_grants"]
+                        connection.execute(delete(grants).where(
+                            grants.c.integration_id == machine_id, grants.c.version_id == UUID(signed["version_id"])))
+                    return output
+
+                try:
+                    with patch.object(fhir_exchange, "_report_wire", side_effect=revoke_during_report_search):
+                        machine("GET", f"DiagnosticReport?patient={patient['id']}", 409)
+                finally:
+                    manage("grant", machine_id, "version", signed["version_id"])
                 exchange_bundle = machine("GET", "DiagnosticReport/" + final_case["report_id"] + "/$document", 200)
                 self.assertTrue(any(item["resource"]["resourceType"] == "ServiceRequest" and
                                     item["resource"]["id"] == fhir_order["id"] for item in exchange_bundle["entry"]))
@@ -2074,6 +2126,22 @@ class PostgreSQLSchemaTests(TestCase):
                 report_exchange = exchange_audit("first", f"clinical?report_id={final_case['report_id']}&category=access&action=fhir.exchange&pagination=cursor")
                 self.assertTrue(any(row["details"].get("version_id") == signed["version_id"]
                                     and row["version_number"] == signed["version_number"] for row in report_exchange["events"]))
+                with owner() as connection:
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id)
+                                       .values(label="Renamed synthetic integration", active=False))
+                    invalid_audit = uuid4()
+                    connection.execute(insert(tables["audit_events"]).values(
+                        id=invalid_audit, actor_type="integration", actor_id=machine_id, action="fhir.exchange",
+                        resource_type="DiagnosticReport", resource_id=UUID(final_case["report_id"]),
+                        report_id=UUID(final_case["report_id"]), patient_id=UUID(fhir_patient["id"]), outcome="success",
+                        details={"version_id": signed["version_id"]},
+                    ))
+                retrieved = exchange_audit("first", f"clinical?report_id={final_case['report_id']}&action=fhir.exchange&pagination=cursor")
+                self.assertEqual({item["actor_display_name"] for item in retrieved["events"]}, {"Synthetic exchange"})
+                self.assertTrue(all(item["actor_name_source"] == "recorded" for item in retrieved["events"]))
+                self.assertNotIn(str(invalid_audit), {item["id"] for item in retrieved["events"]})
+                with owner() as connection:
+                    connection.execute(update(integration_row).where(integration_row.c.id == machine_id).values(active=True))
                 from pathodesk.interoperability.fhir.r4 import export as machine_export
                 build_exchange = machine_export._build_document
 
@@ -2133,6 +2201,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_machine_commit ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_machine_release()")
                 exported = fhir("first", signed["version_id"])
                 self.assertEqual(exported.outcome, ExportOutcome.VALID_BASE_R4, exported.code)
                 from dataclasses import replace
@@ -2263,6 +2332,7 @@ class PostgreSQLSchemaTests(TestCase):
                 finally:
                     with owner() as connection:
                         connection.exec_driver_sql("DROP TRIGGER fixture_block_fhir_export ON audit_events")
+                        connection.exec_driver_sql("DROP FUNCTION fixture_block_fhir_export()")
                 for intent in ("preview", "export"):
                     self.assertEqual(call("first", "GET", final_path + "/finalized?intent=" + intent, 200), signed)
                 revisions_path = final_path + "/revisions"

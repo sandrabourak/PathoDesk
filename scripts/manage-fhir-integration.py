@@ -10,14 +10,17 @@ from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import create_engine, delete, func, insert, select, text, update
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy import create_engine, delete, func, insert, inspect, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import Session
 
 from pathodesk import db_models as db
 from pathodesk.db_config import DatabaseConfigurationError, _database_url, database_schema
-from pathodesk.db_runtime import DatabaseFailure
+from pathodesk.db_runtime import DatabaseFailure, _privileges_match, _triggers_match
 from pathodesk.clinical_repository import ClinicalError
 from pathodesk.interoperability.fhir.r4 import exchange
 from pathodesk.interoperability.fhir.r4.exchange import operation_audit
@@ -52,11 +55,64 @@ def verify_owner(session, url, schema):
     valid = session.scalar(text("""
         SELECT current_database() = :database AND current_user = :owner AND session_user = :owner
                AND current_schema() = :schema AND n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND current_schemas(true) = ARRAY[:schema, 'pg_catalog']::name[]
+               AND inet_server_addr() IN ('127.0.0.1'::inet, '::1'::inet)
+               AND current_setting('session_replication_role') = 'origin'
                AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
         FROM pg_namespace n WHERE n.nspname = :schema
     """), {"database": url.database, "owner": url.username, "schema": schema})
-    if not valid or session.scalars(text("SELECT version_num FROM alembic_version")).all() != ["0015_fhir_interoperability"]:
+    root = Path(__file__).resolve().parents[1]
+    head = ScriptDirectory.from_config(Config(str(root / "alembic.ini"))).get_current_head()
+    if not valid or session.scalars(text("SELECT version_num FROM alembic_version")).all() != [head]:
         raise DatabaseConfigurationError("The target is not an owned, migrated PathoDesk schema")
+    runtime = "pathodesk_app" if url.database == "pathodesk" else "pathodesk_test_app"
+    if not (_privileges_match(session, schema, runtime) and _triggers_match(session, schema)):
+        raise DatabaseConfigurationError("Verify restricted runtime grants and integrity triggers")
+    verify_exchange_objects(session, schema)
+
+
+def verify_exchange_objects(session, schema):
+    tables = [model.__table__ for model in (
+        db.FhirIntegration, db.FhirGrant, db.ExaminationRequest, db.FhirRateWindow)]
+    owned = session.scalar(text("""
+        SELECT NOT EXISTS (
+            SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relowner <> n.nspowner
+        ) AND NOT EXISTS (
+            SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = :schema AND p.proowner <> n.nspowner
+        ) AND NOT EXISTS (
+            SELECT 1 FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+            WHERE n.nspname = :schema AND NOT c.convalidated
+        )
+    """), {"schema": schema})
+    if not owned:
+        raise DatabaseConfigurationError("Verify object ownership and constraint validation")
+    catalog = inspect(session.connection())
+    for table in tables:
+        pk = catalog.get_pk_constraint(table.name, schema=schema)["constrained_columns"]
+        unique = {tuple(c["column_names"]) for c in catalog.get_unique_constraints(table.name, schema=schema)}
+        foreign = {
+            (tuple(c["constrained_columns"]), c["referred_schema"] or schema, c["referred_table"],
+             tuple(c["referred_columns"]), c["options"].get("ondelete"))
+            for c in catalog.get_foreign_keys(table.name, schema=schema)
+        }
+        checks = {re.sub(r"\s", "", c["sqltext"]) for c in catalog.get_check_constraints(table.name, schema=schema)}
+        if pk != list(table.primary_key.columns.keys()):
+            raise DatabaseConfigurationError("Verify the interoperability primary keys")
+        for constraint in table.constraints:
+            columns = tuple(constraint.columns.keys())
+            valid = True
+            if isinstance(constraint, UniqueConstraint):
+                valid = columns in unique
+            elif isinstance(constraint, ForeignKeyConstraint):
+                target = tuple(element.column.name for element in constraint.elements)
+                valid = (columns, schema, constraint.referred_table.name, target, constraint.ondelete) in foreign
+            elif isinstance(constraint, CheckConstraint):
+                expression = re.sub(r"\s", "", str(constraint.sqltext))
+                valid = expression in checks or f"({expression})" in checks
+            if not valid:
+                raise DatabaseConfigurationError("Verify the interoperability constraints")
 
 
 def validate_sender(issuer, client, label, subject):
@@ -77,9 +133,11 @@ def change_grant(session, args):
     columns = {"patient": grant.patient_id, "request": grant.request_id, "version": grant.version_id}
     column = columns[args.kind]
     predicate = (grant.integration_id == args.integration, column == args.resource)
+    existing = session.scalar(select(grant.id).where(*predicate))
     if args.command == "revoke":
-        session.execute(delete(grant).where(*predicate))
-        return
+        if existing:
+            session.execute(delete(grant).where(grant.id == existing))
+        return {"grant_id": existing, "grant_kind": args.kind, "changed": existing is not None}
     if args.kind == "patient":
         patient = session.get(db.Patient, args.resource)
     elif args.kind == "request":
@@ -94,8 +152,10 @@ def change_grant(session, args):
         patient = session.get(db.Patient, case.patient_id)
     if patient is None or patient.laboratory_id != OPERATING_LAB:
         raise ValueError("The resource is outside the synthetic operating laboratory")
-    if not session.scalar(select(grant.id).where(*predicate)):
-        session.execute(insert(grant).values(id=uuid4(), integration_id=args.integration, **{column.key: args.resource}))
+    identity = existing or uuid4()
+    if existing is None:
+        session.execute(insert(grant).values(id=identity, integration_id=args.integration, **{column.key: args.resource}))
+    return {"grant_id": identity, "grant_kind": args.kind, "changed": existing is None}
 
 
 def main():
@@ -118,7 +178,10 @@ def main():
     try:
         engine, url, schema = administrative_connection()
         return execute(engine, url, schema, args)
-    except (DatabaseConfigurationError, DatabaseFailure, ClinicalError, SQLAlchemyError, ValueError):
+    except DatabaseConfigurationError as error:
+        print(f"FHIR integration management rejected. {error}", file=sys.stderr)
+        return 1
+    except (DatabaseFailure, ClinicalError, SQLAlchemyError, ValueError):
         print("FHIR integration management rejected. Check the target, privileges and requested operation.", file=sys.stderr)
         return 1
     finally:
@@ -129,6 +192,7 @@ def main():
 def execute(engine, url, schema, args):
     with Session(engine) as session, session.begin():
         verify_owner(session, url, schema)
+        trace = None
         if args.command == "create":
             issuer = os.environ.get("PATHODESK_FHIR_ISSUER", "")
             validate_sender(issuer, args.client, args.label, args.subject)
@@ -152,8 +216,9 @@ def execute(engine, url, schema, args):
                 session.execute(update(db.FhirIntegration).where(db.FhirIntegration.id == identity)
                                 .values(active=args.command == "enable", modified_at=func.clock_timestamp()))
             else:
-                change_grant(session, args)
-        operation_audit(session, None, args.command, "FHIRIntegration", identity, action="fhir.integration_manage")
+                trace = change_grant(session, args)
+        operation_audit(session, None, args.command, "FHIRIntegration", identity,
+                        action="fhir.integration_manage", trace=trace)
     print(identity)
     return 0
 

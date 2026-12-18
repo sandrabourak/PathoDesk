@@ -398,7 +398,7 @@ def mount_fhir(parent: FastAPI) -> None:
                                                  "request", "fhir", status="denied", classification=str(status), action="fhir.security")
                 await run_in_threadpool(audit_failure)
             except DatabaseFailure:
-                pass
+                logging.getLogger(__name__).error("Could not persist a FHIR security audit event")
         return outcome(status)
 
     for error_type in _SCOPED_ERRORS:

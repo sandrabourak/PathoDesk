@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 import json
+import logging
 from enum import StrEnum
 import os
 from uuid import UUID
@@ -252,6 +253,7 @@ def export_document(runtime: DatabaseRuntime, principal: Principal | MachinePrin
     elif not verified_browser_principal(principal) or purpose is not ExportPurpose.SYNTHETIC_CLINICAL_REVIEW:
         return ExportResult(ExportOutcome.UNAUTHORIZED, "export_scope_denied")
     selected = selection if isinstance(selection, UUID) else None
+    denied = None
     try:
         with runtime.transaction() as session:
             session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
@@ -304,6 +306,7 @@ def export_document(runtime: DatabaseRuntime, principal: Principal | MachinePrin
                                     classification=result.code, report_id=report_id, patient_id=patient_id,
                                     version_id=recorded_version)
                 else:
+                    denied = result
                     operation_audit(session, actor_id, "document", "fhir", status="denied",
                                     classification=result.code, action="fhir.security")
             else:
@@ -314,4 +317,7 @@ def export_document(runtime: DatabaseRuntime, principal: Principal | MachinePrin
                       details={"version_id": recorded_version, "operation": representation.value, "result": result.code})
         return result
     except DatabaseFailure:
+        if denied is not None:
+            logging.getLogger(__name__).error("Could not persist a FHIR security audit event")
+            return denied
         return ExportResult(ExportOutcome.UNAVAILABLE, "export_transaction_failed")

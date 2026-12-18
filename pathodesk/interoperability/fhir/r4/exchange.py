@@ -10,13 +10,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import load_only
 
 from .... import db_models as db
-from ....audit import audit
+from ....audit import audit, fhir_clinical_associations
 from ....clinical_cases import local_date
 from ....clinical_patients import register_patient_in_transaction
 from ....clinical_repository import ClinicalError, identifiers
 from ....db_runtime import DatabaseFailure, DatabaseProblem
 from ....issuing_authorities import require_configured_authorities
 from ....numbering import LAB_SYSTEM
+from ....permissions import OPERATING_LAB
 from .identity import source_uuid
 from .inbound import PatientInput, RequestInput
 from .machine import MachinePrincipal, integration, integration_query
@@ -65,15 +66,32 @@ def _request_filter(actor_id):
 
 
 def operation_audit(session, actor_id, operation, kind, identity=None, *, status="success", classification=None,
-                    report_id=None, patient_id=None, version_id=None, action="fhir.exchange", flush=True):
+                    report_id=None, patient_id=None, version_id=None, action="fhir.exchange", flush=True,
+                    trace=None):
     if actor_id is not None:
         session.info["integration_actor"] = actor_id
-    audit(session, actor_id, action, kind, identity, report=report_id, patient=patient_id, outcome=status,
-          details={"operation": operation, "result": classification, "version_id": version_id})
-    if not flush:
-        return
+        if "integration_label" not in session.info:
+            session.info["integration_label"] = session.scalar(select(db.FhirIntegration.label).where(
+                db.FhirIntegration.id == actor_id, db.FhirIntegration.laboratory_id == OPERATING_LAB))
+        if action == "fhir.exchange" and (not session.info["integration_label"] or patient_id is None):
+            raise ClinicalError(409, "exchange_scope_changed")
+        trace = {**(trace or {}), "integration_label": session.info["integration_label"]}
+    event = audit(session, actor_id, action, kind, identity, report=report_id, patient=patient_id, outcome=status,
+                  details={"operation": operation, "result": classification, "version_id": version_id, **(trace or {})})
+    if flush:
+        _flush_audits(session, [event] if action == "fhir.exchange" else [])
+    return event
+
+
+def _flush_audits(session, clinical):
     try:
         session.flush()
+        if clinical:
+            event = db.AuditEvent
+            valid = session.scalar(select(func.count()).select_from(event).where(
+                event.id.in_([item.id for item in clinical]), fhir_clinical_associations(event)))
+            if valid != len(clinical):
+                raise ClinicalError(409, "exchange_scope_changed")
     except SQLAlchemyError:
         raise DatabaseFailure(DatabaseProblem.UNAVAILABLE) from None
 
@@ -146,13 +164,12 @@ def _audit_search(session, actor_id, kind, resources):
     if not resources:
         operation_audit(session, actor_id, "empty-search", kind, action="fhir.search_empty")
         return
-    for identity, patient, report, version in resources:
+    events = [
         operation_audit(session, actor_id, "search", kind, identity, patient_id=patient,
                         report_id=report, version_id=version, flush=False)
-    try:
-        session.flush()
-    except SQLAlchemyError:
-        raise DatabaseFailure(DatabaseProblem.UNAVAILABLE) from None
+        for identity, patient, report, version in resources
+    ]
+    _flush_audits(session, events)
 
 
 def search_identifier(runtime, principal, kind, token, *, prepare):
@@ -172,7 +189,7 @@ def search_identifier(runtime, principal, kind, token, *, prepare):
                                                                 db.ExaminationRequest.value == value)
             model = db.ExaminationRequest
         query = query.order_by(model.id).limit(2)
-        rows = session.execute(query).all()
+        rows = session.execute(query.execution_options(populate_existing=True)).all()
         resources = [(_patient_wire(session, row, systems) if kind == "Patient" else
                       _request_wire(row)) for _, row in rows]
         result = prepare(resources)
@@ -369,10 +386,12 @@ def reports(runtime, principal, *, identity=None, patient=None, after=None, coun
                   for _, report, version, signature, patient_id in page]
         following = rows[count - 1][1].id if len(rows) > count else None
         result = prepare(output, following) if prepare else fhir_json(output[0])
-        candidate = query.with_only_columns(func.jsonb_build_array(db.Report.id, version.id).label("scope"),
+        candidate = query.with_only_columns(func.jsonb_build_array(
+            db.Report.id, version.id, db.Patient.id, db.Report.status).label("scope"),
                                             maintain_column_froms=True).correlate(None)
         _final_search(session, principal, permission, actor.id, candidate,
-                      [[str(report.id), str(selected.id)] for _, report, selected, _, _ in rows])
+                      [[str(report.id), str(selected.id), str(patient_id), report.status]
+                       for _, report, selected, _, patient_id in rows])
         if identity:
             operation_audit(session, actor.id, "read", "DiagnosticReport", identity, report_id=identity,
                             patient_id=page[0][4], version_id=page[0][2].id)
