@@ -122,3 +122,7 @@ Defer the following Phase 10.3 findings to the comprehensive UX/UI refinement st
 The [FHIR export contract](fhir-r4-export.md) describes the Phase 12.3 export and how Phase 12.4 represents recorded examination requests.
 
 The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-hardening) verifies synthetic exchange provisioning, authorization, auditing and transactional response preparation. The [final corrective pass](fhir-r4-api.md#phase-124-final-corrective-hardening) covers canonical audit associations, report search consistency, provisioning integrity and machine attribution. The [Phase 12.4 closure record](fhir-r4-api.md#phase-124-closure) covers protected grant history, post-lock refresh, correlated machine registration and inbound validation. Phase 12.5 verified the supported synthetic exchange through the independent HL7 Java R4 client and official base validation. Dependency-complete MII profile validation and authoritative terminology verification remain deferred.
+
+## Phase 13 · UX/UI refinement, branding and exported document design
+
+- **Preparation documented.** See the [UX/UI guidelines and frontend baseline](ux-ui-guidelines.md). Phase 13 implementation has yet to begin.
