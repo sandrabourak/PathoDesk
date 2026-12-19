@@ -8,9 +8,8 @@ type ButtonProps = Omit<ComponentPropsWithRef<"button">, "title"> & {
   size?: "standard" | "compact";
   icon?: IconName;
   pending?: boolean;
-  tooltip?: string;
+  tooltipContext?: string;
   shortcut?: Shortcut;
-  iconOnly?: boolean;
 };
 
 let dismissTooltip: (() => void) | undefined;
@@ -26,10 +25,10 @@ export function ShortcutLabel({ shortcut }: { shortcut: Shortcut }) {
   return <kbd className="shortcut-label">{shortcutLabel(shortcut)}</kbd>;
 }
 
-export function Button({ variant = "secondary", size = "standard", icon, pending = false,
-  tooltip, shortcut, iconOnly, className = "", type = "button", children, disabled,
+function Action({ variant = "secondary", size = "standard", icon, pending = false,
+  tooltipContext, shortcut, iconLabel, className = "", type = "button", children, disabled,
   onFocus, onBlur, onPointerEnter, onPointerLeave, onClick, "aria-describedby": description,
-  ...props }: ButtonProps) {
+  ...props }: ButtonProps & { iconLabel?: string }) {
   const tooltipId = useId();
   const [visible, setVisible] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -37,10 +36,10 @@ export function Button({ variant = "secondary", size = "standard", icon, pending
   const timer = useRef<number | undefined>(undefined);
   const keyboard = useRef(false);
   const unavailable = disabled || pending || props["aria-disabled"] === true || props["aria-disabled"] === "true";
-  const hasTooltip = Boolean(tooltip) && !unavailable;
+  const context = tooltipContext?.trim();
+  const hasTooltip = Boolean(context || shortcut || iconLabel) && !unavailable;
   const shown = visible && hasTooltip;
-  const repeatsName = tooltip === (props["aria-label"] ?? children);
-  const described = Boolean(shortcut || !repeatsName);
+  const described = Boolean(shortcut || context);
 
   function hide() {
     window.clearTimeout(timer.current);
@@ -130,7 +129,8 @@ export function Button({ variant = "secondary", size = "standard", icon, pending
 
   return <>
     <button {...props} className={`action-button ${className}`} type={type}
-      data-variant={variant} data-size={size} data-icon-only={iconOnly || undefined}
+      data-variant={variant} data-size={size} data-icon-only={Boolean(iconLabel) || undefined}
+      aria-label={iconLabel ?? props["aria-label"]}
       disabled={disabled} aria-busy={pending || props["aria-busy"]}
       aria-disabled={pending || props["aria-disabled"]}
       aria-keyshortcuts={shortcut && !unavailable ? ariaShortcut(shortcut) : props["aria-keyshortcuts"]}
@@ -162,7 +162,7 @@ export function Button({ variant = "secondary", size = "standard", icon, pending
         } else onClick?.(event);
       }}>
       {icon && <span className="action-icon" aria-hidden="true">
-        <span className="action-glyph"><Icon name={icon} /></span>
+        <span className="action-glyph"><Icon name={icon} size={size === "compact" ? "small" : "standard"} /></span>
         {pending && <span className="action-progress">…</span>}
       </span>}
       {children && <span className={pending && !icon ? "action-pending-label" : undefined}>{children}</span>}
@@ -170,13 +170,18 @@ export function Button({ variant = "secondary", size = "standard", icon, pending
     </button>
     {hasTooltip && <span ref={bubble} id={tooltipId} role="tooltip" popover="manual" className="action-tooltip"
       onPointerEnter={() => window.clearTimeout(timer.current)} onPointerLeave={leave}>
-      <span aria-hidden={repeatsName && Boolean(shortcut) || undefined}>{tooltip}</span>
+      {iconLabel && <span aria-hidden={described || undefined}>{iconLabel}</span>}
+      {context && <span>{context}</span>}
       {shortcut && <ShortcutLabel shortcut={shortcut} />}
     </span>}
   </>;
 }
 
-export function IconButton({ label, tooltip = label, variant = "ghost", ...props }:
-  Omit<ButtonProps, "children" | "aria-label" | "iconOnly" | "icon"> & { label: string; icon: IconName }) {
-  return <Button {...props} variant={variant} iconOnly aria-label={label} tooltip={tooltip} />;
+export function Button(props: ButtonProps) {
+  return <Action {...props} />;
+}
+
+export function IconButton({ label, variant = "ghost", ...props }:
+  Omit<ButtonProps, "children" | "aria-label" | "icon"> & { label: string; icon: IconName }) {
+  return <Action {...props} variant={variant} iconLabel={label} />;
 }

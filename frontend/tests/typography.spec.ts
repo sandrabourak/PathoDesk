@@ -170,7 +170,7 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
     const trigger = page.getByRole("button", { name: "Open templates for Gross description" });
-    expect((await trigger.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    expect((await trigger.boundingBox())?.height).toBeGreaterThanOrEqual(34);
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: / template$/ });
     await expect(dialog.getByLabel("Applicable template")).toBeVisible();
@@ -208,7 +208,7 @@ test("clinical headings align with ghost template buttons and every report field
   expect(Math.abs(await center(heading) - await center(trigger))).toBeLessThan(1);
   await trigger.hover();
   await expect(trigger).toHaveCSS("background-color", "rgb(247, 247, 248)");
-  await expect(page.getByRole("tooltip")).toHaveText("Open gross description template");
+  await expect(page.getByRole("tooltip")).toHaveText("Open templates for Gross description");
   await gross.focus();
   await gross.press("Shift+Tab");
   await expect(trigger).toBeFocused();
@@ -290,7 +290,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
         contrast(field.borderColor, diagnosisSurface),
         contrast(trigger.color, diagnosisSurface),
         contrast(trigger.color, white),
-        contrast(iconSurface.color, iconSurface.backgroundColor),
+        contrast(iconSurface.color, white),
       ],
     };
   });

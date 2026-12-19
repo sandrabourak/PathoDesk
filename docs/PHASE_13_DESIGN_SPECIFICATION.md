@@ -68,8 +68,10 @@ height, and use tabular figures for dates, identifiers and numeric tables where 
 | Interface and narrative writing | 16 px |
 | Navigation, action labels and table body | 14 px |
 | Secondary metadata and help | 13 px |
-| Action icon | 18 px |
-| Status icon | 20 px |
+| Functional icon, standard or small | 22 px or 16 px |
+| Standard action and icon-only action minimum | 34 px |
+| Compact contextual action minimum | 30 px |
+| Future dense table action minimum | 32 px |
 | Icon to label, closely related elements | 8 px |
 | Field label to input | 6 px |
 | Between fields | 12 px |
@@ -100,8 +102,8 @@ Reuse `Field`, `Modal`, `Icon`, `DecisionDialog`, `ErrorText` and specialized co
 where contracts match. Keep native controls and dialog containment and restore focus to
 the initiating control or a logical next location when it disappears. Use a central
 semantic outline-icon registry so replacing an icon changes all uses. Align icon
-containers and adjoining lines optically in the vertical center, with 18 px action
-icons and 20 px status icons. Keep the registry developer-facing.
+containers and adjoining lines optically in the vertical center. Use Lucide outlines
+at 22 px standard or 16 px small, with rounded strokes of width 2. Keep the registry developer-facing.
 
 | Family | Implementation contract |
 |---|---|
@@ -120,14 +122,12 @@ icons and 20 px status icons. Keep the registry developer-facing.
 | Disabled, pending | Explain restrictions where actionable. Prevent repeated submissions, distinguish pending from disabled, keep unrelated controls usable where safe. |
 | Invalid, failed, succeeded | Associate inline errors to fields and announce actionable status at suitable urgency. Show successful persistence, signing and authorization only after authoritative confirmation. |
 
-Aim for 32–40 CSS px ordinary desktop targets and roughly 44 px for touch, with
-sufficient separation. Tooltips support keyboard focus and pointer hover, include
-available shortcuts, and carry no essential validation or clinical context. Maintain
-discoverable shortcuts with safe activation and browser/OS conflict checks.
-
-Phase 13.3A uses compact, high-contrast tooltip bubbles with a distinct shortcut label
-when the active action supports the binding. Save draft uses the existing guarded save
-action. See the [interaction component contract](PHASE_13_INTERACTION_COMPONENTS.md).
+Use the desktop action minimums above and at least 44 × 44 CSS px for shared actions on
+coarse pointers. Tooltips support keyboard focus and pointer hover. A visible text label
+needs a tooltip only for an available shortcut or useful supplementary context. Icon-only
+actions show their name and any available shortcut. Save draft uses its existing guarded
+action. Essential validation and clinical context remain visible in the interface.
+See the [interaction component contract](PHASE_13_INTERACTION_COMPONENTS.md).
 
 In 13.3 the development-only playground uses the actual reusable production components
 with synthetic examples across appearances, typography, spacing, buttons, icons,

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button, IconButton } from "../actions";
-import { Icon, iconNames } from "../icons";
+import { Icon, IconGlyph } from "../icons";
+import { iconCatalogue } from "./iconCatalogue";
 import { Logo } from "../Logo";
 import { useShortcut, type Shortcut } from "../shortcuts";
 import { Field, Modal } from "../ui";
@@ -22,6 +23,7 @@ function Playground() {
   const [size, setSize] = useState("comfortable");
   const [narrow, setNarrow] = useState(false);
   const [selected, setSelected] = useState(false);
+  const [removed, setRemoved] = useState(false);
   const [modal, setModal] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -76,43 +78,59 @@ function Playground() {
       <section>
         <h2>Buttons and shortcuts</h2>
         <div className="playground-actions">
-          <Button variant="primary" icon="check" pending={pending} tooltip={exampleSave.label} shortcut={exampleSave}
+          <Button variant="primary" icon="save" pending={pending} shortcut={exampleSave}
             onClick={save}>{exampleSave.label}</Button>
-          <Button icon="eye" tooltip="Preview example" onClick={() => setMessage("Example preview selected.")}>Preview example</Button>
+          <Button icon="eye" onClick={() => setMessage("Example preview selected.")}>Preview example</Button>
           <Button variant="ghost" size="compact" icon="history" onClick={() => setMessage("Example history selected.")}>Example history</Button>
           <Button variant="outlined" onClick={() => setModal(true)}>Open example dialog</Button>
-          <Button variant="destructive" onClick={() => setMessage("Synthetic item removed from this preview.")}>Remove example</Button>
+          <Button variant="destructive" disabled={removed} onClick={() => {
+            setRemoved(true);
+            setSelected(false);
+            setMessage("Synthetic item removed. Reset example to restore it.");
+          }}>Remove example</Button>
         </div>
         <div className="playground-actions">
-          <Button variant="outlined" icon={selected ? "check" : "plus"} aria-pressed={selected} onClick={() => setSelected(!selected)}>
+          <Button variant="outlined" icon={selected ? "check" : "plus"} aria-pressed={selected} disabled={removed}
+            onClick={() => setSelected(!selected)}>
             Select example
           </Button>
-          <Button disabled tooltip="Unavailable example" aria-describedby="example-unavailable">Unavailable example</Button>
-          <IconButton icon="print" label="Print example" tooltip="Show example print feedback"
+          <Button disabled aria-describedby="example-unavailable">Unavailable example</Button>
+          <IconButton icon="print" label="Print"
             onClick={() => setMessage("Print feedback shown. No document was exported.")} />
+          <IconButton icon="save" label="Save" pending={pending} shortcut={exampleSave} onClick={save} />
         </div>
-        <p className="playground-secondary" id="example-unavailable">Unavailable example requires a selected item.</p>
+        <p className="playground-secondary" id="example-unavailable">This sample action is unavailable.</p>
         <p className="playground-feedback" role="status">{message}</p>
       </section>
       <section>
         <h2>Native buttons in a form</h2>
         <form className="playground-actions" onSubmit={event => { event.preventDefault(); setMessage("Example form submitted."); }}
-          onReset={() => setMessage("Example form reset.")}>
+          onReset={() => { setRemoved(false); setSelected(false); setMessage("Example form reset."); }}>
           <Button onClick={() => setMessage("Example action without submitting.")}>Ordinary action</Button>
           <Button type="submit" variant="primary">Submit example</Button>
           <Button type="reset" variant="outlined">Reset example</Button>
         </form>
       </section>
       <section>
-        <h2>Icon registry</h2>
-        <ul className="playground-icons">
-          {iconNames.map(name => <li key={name}>
-            <span className="playground-icon-name"><Icon name={name} /><code>{name}</code></span>
-            <Icon name={name} kind="status" />
-            <IconButton icon={name} size="compact" label={`Try ${name} icon`}
-              onClick={() => setMessage(`Example icon: ${name}.`)} />
-          </li>)}
+        <h2>Report lifecycle</h2>
+        <ul className="playground-status">
+          <li><IconGlyph glyph={iconCatalogue["Status and feedback"].finalized} /> Finalized</li>
+          <li><IconGlyph glyph={iconCatalogue["Status and feedback"].readyForReview} /> Ready for review</li>
+          <li><Icon name="file" /> Draft</li>
         </ul>
+      </section>
+      <section aria-labelledby="gallery-title">
+        <h2 id="gallery-title">Icon registry</h2>
+        {Object.entries(iconCatalogue).map(([category, entries]) => <div className="playground-icon-group" key={category}>
+          <h3>{category}</h3>
+          <ul className="playground-icons" aria-label={category}>
+            {Object.entries(entries).map(([name, glyph]) => <li key={name} data-icon={name}>
+              <IconGlyph glyph={glyph} />
+              <IconGlyph glyph={glyph} size="small" />
+              <code>{name}</code>
+            </li>)}
+          </ul>
+        </div>)}
       </section>
     </div>
     {modal && <Modal title="Example dialog" close={() => setModal(false)}>

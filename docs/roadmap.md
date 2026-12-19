@@ -131,7 +131,7 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
   - **13.1C — Finalization of design specifications complete.** [Approved design](PHASE_13_DESIGN_SPECIFICATION.md), [functional dependencies](PHASE_13_FUNCTIONAL_DEPENDENCIES.md) and [owner UX backlog](PHASE_13_UX_BACKLOG.md).
 - **13.2 — Design system, theme engine and personalization.** [Theme and preference contract](PHASE_13_THEME_AND_PREFERENCES.md).
 - **13.3 — Reusable UI components and development-only component playground.**
-  - **13.3A — Shared actions, icon registry, tooltips, shortcuts and playground foundation.** [Component contract and review instructions](PHASE_13_INTERACTION_COMPONENTS.md).
+  - **13.3A — Shared actions, icon registry, tooltips, shortcuts and playground foundation.** Refinements implemented pending final owner visual acceptance. [Component contract and review instructions](PHASE_13_INTERACTION_COMPONENTS.md).
   - **13.3B — Forms, dates, dropdowns, validation and dialogs.**
   - **13.3C — Tables, notebook tabs, status, feedback and comprehensive component review.**
 - **13.4 — Application shell and navigation.**

@@ -9,6 +9,12 @@ and the authoritative palette define the shared visual identity.
 | Original | Use |
 |---|---|
 | [correct icon placement.png](correct%20icon%20placement.png) | Optical alignment of an action icon with its label |
+| [icons 1.png](icons%201.png) | Navigation and report editing glyphs |
+| [icons 2.png](icons%202.png) | General actions and feedback glyphs |
+| [icons 3.png](icons%203.png) | Accounts, appearance and administration glyphs |
+| [icons 4.png](icons%204.png) | Neutral report lifecycle labels and outline glyphs |
+| [icons 5.png](icons%205.png) | Settings and administration icon alignment and hierarchy |
+| [tooltip-action.png](tooltip-action.png) | Compact tooltip with optional distinct shortcut treatment |
 | [example action bar sticky footer.png](example%20action%20bar%20sticky%20footer.png) | Persistent save feedback and grouped clinical actions |
 | [example appearacne settings.png](example%20appearacne%20settings.png) | Appearance options and reading-size preview |
 | [example case creation workspace.png](example%20case%20creation%20workspace.png) | Dedicated case creation with patient context and specimen summary |

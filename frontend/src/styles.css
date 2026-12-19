@@ -150,8 +150,8 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
 .metadata-panel { padding: var(--space-card); container-type: inline-size; }
 .panel-heading { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-4); }
 .panel-heading h2 { font-size: var(--size-card); font-weight: var(--weight-semibold); }
-.section-icon { width: 31px; height: 31px; display: grid; place-items: center;
-  border-radius: var(--radius-control); color: var(--text-secondary); background: var(--hover-neutral); flex-shrink: 0; }
+.section-icon { width: calc(var(--icon-standard) + .5625rem); height: calc(var(--icon-standard) + .5625rem);
+  display: grid; place-items: center; color: var(--text-secondary); flex-shrink: 0; }
 .split-heading { justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .split-heading .button { max-width: 100%; }
 .split-heading > div { display: flex; align-items: center; gap: 9px; }

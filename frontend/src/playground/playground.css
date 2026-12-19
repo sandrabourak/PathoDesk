@@ -8,14 +8,15 @@
   gap: var(--interaction-gap);
   align-items: end;
 }
-.playground-controls { margin-block: var(--space-card); }
+.playground-controls { margin-block: var(--space-4); column-gap: var(--space-3); }
 .playground-actions { align-items: center; }
 .playground-controls .field { flex: 1 1 11rem; }
 .playground-example { min-inline-size: 0; }
 .playground-example[data-narrow="true"] { max-inline-size: 23rem; }
-.playground-example section { border-block-start: 1px solid var(--border-decorative); padding-block: var(--space-card); }
-.playground-example h2 { font-size: var(--type-section); margin-block-end: var(--space-3); }
-.playground-actions + .playground-actions, .playground-secondary, .playground-feedback { margin-block-start: var(--space-2); }
+.playground-example section + section { margin-block-start: var(--space-6); }
+.playground-example h2 { font-size: var(--type-section); margin-block-end: var(--space-2); }
+.playground-actions + .playground-actions { margin-block-start: var(--interaction-gap); }
+.playground-secondary, .playground-feedback { margin-block-start: var(--space-1); }
 .playground-feedback { min-block-size: 1lh; }
 .playground-narrative {
   margin-block-start: var(--space-2);
@@ -28,11 +29,21 @@
 .playground-icons {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   padding: 0;
   list-style: none;
 }
-.playground-icons li, .playground-icon-name { display: flex; align-items: center; gap: var(--interaction-gap); }
-.playground-icons li { flex-wrap: wrap; padding: var(--space-1) var(--space-2); background: var(--surface-secondary); }
-.playground-icon-name { flex: 1; }
-.playground-icon-name code { font-size: var(--type-secondary); }
+.playground-icons li, .playground-status li { display: flex; align-items: center; gap: var(--interaction-gap); }
+.playground-icons li { flex-wrap: wrap; padding-block: var(--space-1); }
+.playground-icons code { font-size: var(--type-secondary); }
+.playground-icon-group + .playground-icon-group { margin-block-start: var(--space-4); }
+.playground-icon-group h3 { font-size: var(--type-action); margin-block-end: var(--space-1); }
+.playground-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--interaction-gap) var(--space-4);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.playground-status svg { color: var(--text-secondary); }

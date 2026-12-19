@@ -119,8 +119,12 @@
   --label-gap: calc(.375rem + var(--layout-adjust));
   --interaction-gap: calc(.5rem + var(--layout-adjust));
   --workspace-padding: calc(1.5rem + var(--layout-adjust));
-  --icon-size: calc(1.125rem + var(--layout-adjust));
-  --status-icon-size: calc(1.25rem + var(--layout-adjust));
+  --icon-standard: calc(1.375rem + var(--layout-adjust));
+  --icon-small: calc(1rem + var(--layout-adjust));
+  --action-standard-size: calc(2.125rem + var(--layout-adjust));
+  --action-compact-size: calc(1.875rem + var(--layout-adjust));
+  --action-table-size: calc(2rem + var(--layout-adjust));
+  --action-padding-block: calc(.1875rem + var(--layout-adjust));
 }
 :root[data-report-reading-size="compact"] {
   --type-reading: .875rem;

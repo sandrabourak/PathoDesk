@@ -301,7 +301,7 @@ function SectionField({ section, value, change, openTemplate, onRemove, placehol
         {onRemove && <button className="button report-section-toggle" type="button"
           aria-label={`Remove ${name.toLowerCase()} section`} disabled={readOnly} onClick={onRemove}>Remove</button>}
         {openTemplate && <IconButton className="template-trigger" icon="template"
-          tooltip={`Open ${name.toLowerCase()} template`} label={`Open templates for ${name}`}
+          label={`Open templates for ${name}`}
           disabled={readOnly} onClick={openTemplate} />}
       </div>}
     </div>
@@ -1500,8 +1500,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                 setModal("finalize");
               }}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>}
           {revision !== undefined && <Button onClick={save} disabled={!writable} pending={savingManually}
-            aria-disabled={!saveAvailable || backgroundSave.current} shortcut={shortcuts.saveDraft}
-            tooltip={persistent ? shortcuts.saveDraft.label : "Save for this session"}>
+            aria-disabled={!saveAvailable || backgroundSave.current} shortcut={shortcuts.saveDraft}>
             {persistent ? "Save draft" : "Save for this session"}</Button>}
           <button className="button secondary" onClick={() => {
             setPreviewVersion(!revisionMetadata ? reportAccess?.current_issued_version_id ?? undefined : undefined);

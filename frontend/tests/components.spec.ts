@@ -16,7 +16,7 @@ test("playground uses shared actions, palettes and reading sizes without API or 
     await page.mouse.move(0, 0);
     await save.hover();
     await expect(bubble).toBeVisible();
-    await expect(bubble).toHaveText(/Save example(?:Ctrl|Cmd)\+S/);
+    await expect(bubble).toHaveText(/^(?:Ctrl|Cmd)\+S$/);
     const tipBox = (await bubble.boundingBox())!;
     const nextAction = (await page.getByRole("button", { name: "Select example" }).boundingBox())!;
     expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(nextAction.y);
@@ -39,8 +39,9 @@ test("playground uses shared actions, palettes and reading sizes without API or 
         return (Math.max(...pair) + .05) / (Math.min(...pair) + .05);
       })).toBeGreaterThanOrEqual(4.5);
     }
-    await page.screenshot({ path: testInfo.outputPath(`${value}-comfortable.png`) });
+    await page.screenshot({ path: testInfo.outputPath(`${value}-shortcut.png`) });
     await page.keyboard.press("Escape");
+    await page.screenshot({ path: testInfo.outputPath(`${value}-comfortable.png`), fullPage: true });
   }
   for (const [value, text] of [["compact", 13], ["comfortable", 14], ["large", 17], ["extra-large", 19]] as const) {
     await page.getByLabel("Reading size").selectOption(value);
@@ -53,8 +54,17 @@ test("playground uses shared actions, palettes and reading sizes without API or 
     expect(distance).toBeLessThan(1);
     if (value === "large") await page.screenshot({ path: testInfo.outputPath("large.png") });
   }
-  await expect(save.locator("svg")).toHaveCSS("width", "20px");
-  await expect(page.locator(".playground-icons li").first().locator("svg").nth(1)).toHaveCSS("width", "22px");
+  await expect(save.locator("svg")).toHaveCSS("width", "24px");
+  await expect(page.locator('[data-icon="microscope"] svg').nth(1)).toHaveCSS("width", "18px");
+  await expect(page.locator('[data-icon="microscope"] svg').first()).toHaveAttribute("stroke-width", "2");
+  await expect(page.locator(".playground-icon-group")).toHaveCount(5);
+  const catalogue = await page.locator("[data-icon]").evaluateAll(elements => elements.map(el => el.getAttribute("data-icon")));
+  expect(catalogue).toHaveLength(69);
+  expect(catalogue).toEqual(expect.arrayContaining([
+    "plus", "minus", "close", "file", "user", "specimen", "template", "eye", "chevron", "check",
+    "info", "arrow", "more", "calendar", "history", "print", "microscope", "finalized", "readyForReview",
+  ]));
+  await expect(page.locator(".playground-status li")).toHaveText(["Finalized", "Ready for review", "Draft"]);
   const states = await page.locator(".action-button[data-variant]").evaluateAll(elements =>
     [...new Set(elements.map(element => element.getAttribute("data-variant")))].sort());
   expect(states).toEqual(["destructive", "ghost", "outlined", "primary", "secondary"]);
@@ -63,7 +73,10 @@ test("playground uses shared actions, palettes and reading sizes without API or 
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   const disabled = page.getByRole("button", { name: "Unavailable example" });
   await expect(disabled).toBeDisabled();
-  await expect(disabled).toHaveAccessibleDescription("Unavailable example requires a selected item.");
+  await expect(disabled).toHaveAccessibleDescription("This sample action is unavailable.");
+  await expect(disabled).not.toHaveAttribute("aria-keyshortcuts");
+  await page.getByRole("button", { name: "Remove example" }).click();
+  await expect(toggle).toBeDisabled();
   for (const [name, message] of [
     ["Ordinary action", "Example action without submitting."],
     ["Submit example", "Example form submitted."], ["Reset example", "Example form reset."],
@@ -71,10 +84,12 @@ test("playground uses shared actions, palettes and reading sizes without API or 
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("status")).toHaveText(message);
   }
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "Narrow preview" }).click();
   await page.setViewportSize({ width: 320, height: 760 });
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await page.getByRole("button", { name: "Print example" }).hover();
+  await page.getByRole("button", { name: "Print", exact: true }).hover();
   await expect(bubble).toBeVisible();
   const bounds = (await bubble.boundingBox())!;
   expect(bounds.x).toBeGreaterThanOrEqual(0);
@@ -88,29 +103,44 @@ test("playground uses shared actions, palettes and reading sizes without API or 
 test("tooltips follow hover, keyboard focus and the native dialog top layer", async ({ page }, testInfo) => {
   await page.goto("/component-playground");
   const preview = page.getByRole("button", { name: "Preview example" });
+  const print = page.getByRole("button", { name: "Print", exact: true });
   const tip = page.getByRole("tooltip");
   const resting = await preview.boundingBox();
   await preview.hover();
-  await expect(tip).toBeVisible();
+  await expect(tip).toBeHidden();
   await expect(preview).not.toHaveAttribute("title");
   await expect(preview).not.toHaveAttribute("aria-keyshortcuts");
+  await preview.focus();
+  await expect(preview).not.toHaveAttribute("aria-describedby");
+  expect(await preview.evaluate(el => el.nextElementSibling?.hasAttribute("popover") ?? false)).toBe(false);
   expect(await preview.boundingBox()).toEqual(resting);
   const hover = await preview.evaluate(el => getComputedStyle(el).backgroundColor);
   await page.mouse.down();
   await expect.poll(() => preview.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(hover);
   await page.mouse.up();
   await expect(tip).toBeHidden();
-  await page.mouse.move(0, 0);
-  await preview.hover();
-  await expect(tip).toBeVisible();
+  await print.hover();
+  await expect(tip).toHaveText("Print");
+  await expect(print).not.toHaveAttribute("aria-describedby");
+  await page.screenshot({ path: testInfo.outputPath("icon-hover-tooltip.png") });
   await tip.hover();
   await expect(tip).toBeVisible();
   await page.mouse.move(0, 0);
   await expect(tip).toBeHidden();
-  await preview.hover();
+  await print.hover();
   await expect(tip).toBeVisible();
-  await preview.click();
+  await print.click();
   await expect(tip).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("No document was exported.");
+  const iconSave = page.getByRole("button", { name: "Save", exact: true });
+  await iconSave.hover();
+  await expect(tip).toHaveText(/^Save(?:Ctrl|Cmd)\+S$/);
+  await expect(iconSave).toHaveAccessibleDescription(/^(?:Ctrl|Cmd)\+S$/);
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(iconSave).toHaveAttribute("aria-busy", "true");
+  await expect(iconSave).not.toHaveAttribute("aria-keyshortcuts");
+  await expect(tip).toBeHidden();
+  await expect(page.getByRole("status")).toHaveText("Example saved in this preview.");
   const trigger = page.getByRole("button", { name: "Open example dialog" });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Example dialog" });
@@ -127,12 +157,38 @@ test("tooltips follow hover, keyboard focus and the native dialog top layer", as
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect(dialog.locator("[role=tooltip]")).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await trigger.press("Shift+Tab");
   const history = page.getByRole("button", { name: "Example history" });
   await expect(history).toBeFocused();
   await expect(history).toHaveCSS("outline-style", "solid");
   await page.screenshot({ path: testInfo.outputPath("keyboard-focus.png") });
+});
+
+test("comfortable actions meet computed desktop and coarse-pointer dimensions", async ({ page, browser }) => {
+  for (const [view, coarse] of [[page, false], [await browser.newPage({ hasTouch: true, isMobile: true }), true]] as const) {
+    try {
+      await view.goto("/component-playground");
+      expect(await view.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(coarse);
+      for (const [label, desktopSize] of [
+        ["Save example", 34], ["Preview example", 34], ["Example history", 30],
+        ["Open example dialog", 34], ["Remove example", 34], ["Print", 34],
+      ] as const) {
+        const action = view.getByRole("button", { name: label, exact: true });
+        const bounds = (await action.boundingBox())!;
+        expect(bounds.height).toBe(coarse ? 44 : desktopSize);
+        if (label === "Print") {
+          expect(bounds.width).toBe(bounds.height);
+          await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        }
+      }
+      await expect(view.getByRole("button", { name: "Save example", exact: true }).locator("svg")).toHaveCSS("width", "22px");
+      await expect(view.getByRole("button", { name: "Example history", exact: true }).locator("svg")).toHaveCSS("width", "16px");
+    } finally {
+      if (coarse) await view.close();
+    }
+  }
 });
 
 test("playground shortcut is contextual, keeps focus during pending, and handles a held key once", async ({ page }) => {
