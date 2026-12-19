@@ -94,7 +94,7 @@ button:disabled { cursor: default; }
 a { color: inherit; }
 svg { flex-shrink: 0; }
 :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
-.topbar { background: var(--surface-workspace); border-bottom: 1px solid var(--border-decorative); }
+.topbar { background: var(--surface-header); border-bottom: 1px solid var(--border-decorative); }
 .topbar-inner { max-width: 1520px; margin: auto; min-height: 66px; padding: 8px 36px; display: flex;
   align-items: center; flex-wrap: wrap; gap: 8px 24px; }
 .brand { display: inline-flex; text-decoration: none; }
@@ -127,7 +127,7 @@ svg { flex-shrink: 0; }
 .revision-attempt p { margin-block: var(--space-2); }
 .breadcrumb { display: flex; gap: 8px; align-items: center; color: var(--text-secondary); font-size: var(--size-help); margin-bottom: 5px; }
 .breadcrumb button { border: 0; background: transparent; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
-h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
+h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .workspace-subtitle { margin-top: var(--space-1); color: var(--text-secondary); font-size: var(--size-help); }
 .workspace-actions { display: flex; gap: 12px; align-items: center; }
 .editor-actions { flex-wrap: wrap; }
@@ -169,8 +169,17 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-bold); }
   padding: var(--control-padding) var(--space-3); border-radius: var(--radius-control); background: var(--surface-editable); color: var(--text-primary); font-size: var(--type-action); font-weight: var(--weight-regular);
 }
 .field input[type="date"] { padding-inline: 8px; }
+[data-field-density="compact"] .field > :is(input, select) {
+  min-height: var(--field-compact-size);
+  padding-block: var(--action-padding-block);
+}
+[data-field-density="compact"] .field :is(label, .field-label) { color: var(--text-secondary); font-size: var(--type-secondary); font-weight: var(--weight-regular); }
+@media (any-pointer: coarse) {
+  [data-field-density="compact"] .field > :is(input, select) { min-height: var(--control-size); }
+}
 .field :is(input, textarea)[readonly] { background: var(--surface-readonly); }
 :is(.field, .report-field) textarea { resize: vertical; overflow: auto; min-height: 4.5rem; line-height: var(--leading-report); }
+[data-field-density="compact"] .field > textarea { min-height: var(--field-compact-writing-size); padding-block: var(--space-1); }
 :is(.field, .report-field) :is(input, select, textarea):focus { border-color: var(--action-fill); }
 :is(.field, .report-field) :is(input, select, textarea):focus-visible { outline-width: 2px; outline-offset: 1px; }
 :is(.field, .report-field) :is(input, textarea)::placeholder { color: var(--text-placeholder); opacity: 1; font-weight: var(--weight-regular); }

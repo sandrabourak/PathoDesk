@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Button, IconButton } from "../actions";
 import { Icon, IconGlyph } from "../icons";
 import { iconCatalogue } from "./iconCatalogue";
+import { CaseComposition } from "./CaseComposition";
 import { Logo } from "../Logo";
 import { useShortcut, type Shortcut } from "../shortcuts";
 import { Field, Modal } from "../ui";
@@ -22,10 +23,14 @@ function Playground() {
   const [appearance, setAppearance] = useState("hematoxylin-light");
   const [size, setSize] = useState("comfortable");
   const [narrow, setNarrow] = useState(false);
+  const [workspace, setWorkspace] = useState(false);
   const [selected, setSelected] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [modal, setModal] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [saveState, setSaveState] = useState<"ready" | "pending" | "confirmed" | "failed">("ready");
+  const [failSave, setFailSave] = useState(false);
+  const pending = saveState === "pending";
+  const confirmed = saveState === "confirmed";
   const [message, setMessage] = useState("");
   const scope = useRef<HTMLElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -43,17 +48,26 @@ function Playground() {
 
   function save() {
     if (timer.current !== undefined) return;
-    setPending(true);
+    setSaveState("pending");
     setMessage("Saving example…");
     timer.current = window.setTimeout(() => {
-      timer.current = undefined;
-      setPending(false);
-      setMessage("Example saved in this preview.");
+      if (failSave) {
+        timer.current = undefined;
+        setSaveState("failed");
+        setMessage("The example could not be saved. Turn off Simulate save failure and try again.");
+      } else {
+        setSaveState("confirmed");
+        setMessage("Example saved in this preview.");
+        timer.current = window.setTimeout(() => {
+          timer.current = undefined;
+          setSaveState("ready");
+        }, 1800);
+      }
     }, 850);
   }
-  useShortcut(exampleSave, scope, () => !pending && !modal, save);
+  useShortcut(exampleSave, scope, () => !workspace && !pending && !confirmed && !modal, save);
 
-  return <main className="workspace playground" ref={scope}>
+  return <main className="workspace playground" data-composition={workspace} ref={scope}>
     <header>
       <Logo />
       <h1>Component playground</h1>
@@ -67,8 +81,10 @@ function Playground() {
         {sizes.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></Field>
       <Button variant="outlined" aria-pressed={narrow} onClick={() => setNarrow(!narrow)}>Narrow preview</Button>
+      <Button variant="outlined" aria-pressed={workspace} onClick={() => setWorkspace(!workspace)}>Case workspace</Button>
     </div>
     <div className="playground-example" data-narrow={narrow}>
+      {workspace ? <CaseComposition /> : <>
       <section>
         <h2>Typography and spacing</h2>
         <p>General reading text · 1.25 mm · α β γ</p>
@@ -78,10 +94,11 @@ function Playground() {
       <section>
         <h2>Buttons and shortcuts</h2>
         <div className="playground-actions">
-          <Button variant="primary" icon="save" pending={pending} shortcut={exampleSave}
-            onClick={save}>{exampleSave.label}</Button>
+          <Button variant="primary" icon="save" aria-label={exampleSave.label} pending={pending} shortcut={exampleSave}
+            feedback={{ confirmed, pendingLabel: "Saving…", confirmedLabel: "Saved" }}
+            aria-disabled={confirmed} onClick={save}>Save example</Button>
           <Button icon="eye" onClick={() => setMessage("Example preview selected.")}>Preview example</Button>
-          <Button variant="ghost" size="compact" icon="history" onClick={() => setMessage("Example history selected.")}>Example history</Button>
+          <Button variant="ghost" icon="history" onClick={() => setMessage("Example history selected.")}>Example history</Button>
           <Button variant="outlined" onClick={() => setModal(true)}>Open example dialog</Button>
           <Button variant="destructive" disabled={removed} onClick={() => {
             setRemoved(true);
@@ -97,9 +114,16 @@ function Playground() {
           <Button disabled aria-describedby="example-unavailable">Unavailable example</Button>
           <IconButton icon="print" label="Print"
             onClick={() => setMessage("Print feedback shown. No document was exported.")} />
-          <IconButton icon="save" label="Save" pending={pending} shortcut={exampleSave} onClick={save} />
+          <IconButton icon="save" label="Save" pending={pending} shortcut={exampleSave} aria-disabled={confirmed}
+            feedback={{ confirmed }} onClick={save} />
         </div>
         <p className="playground-secondary" id="example-unavailable">This sample action is unavailable.</p>
+        <div className="playground-actions playground-context">
+          <Button size="compact" variant="ghost" icon="history" onClick={() => setMessage("Compact example history selected.")}>
+            Compact history
+          </Button>
+          <label><input type="checkbox" checked={failSave} onChange={event => setFailSave(event.target.checked)} /> Simulate save failure</label>
+        </div>
         <p className="playground-feedback" role="status">{message}</p>
       </section>
       <section>
@@ -132,6 +156,7 @@ function Playground() {
           </ul>
         </div>)}
       </section>
+      </>}
     </div>
     {modal && <Modal title="Example dialog" close={() => setModal(false)}>
       <div className="modal-scroll">

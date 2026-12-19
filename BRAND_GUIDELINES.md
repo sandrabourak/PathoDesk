@@ -42,6 +42,10 @@ gratuitous motion. Retain all clinically relevant information and functionality.
 
 Maintain all four appearances equally. Eosin uses the Azalea accent family.
 Use semantic roles from the [workspace token and preference implementation](docs/PHASE_13_THEME_AND_PREFERENCES.md).
+The case-creation reference governs density and visual hierarchy. Shared actions use
+400 weight for ordinary labels and 500 for emphasized labels. Use neutral header and
+sidebar surfaces, compact controls and the functional outline weight described in the
+[interaction component contract](docs/PHASE_13_INTERACTION_COMPONENTS.md).
 
 | Semantic role | Hematoxylin Light | Hematoxylin Dark | Eosin Light | Eosin Dark |
 |---|---|---|---|---|

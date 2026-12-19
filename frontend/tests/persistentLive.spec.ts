@@ -79,6 +79,8 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.keyboard.press("ControlOrMeta+s");
   expect((await shortcutSave).ok()).toBe(true);
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save draft", exact: true })
+    .locator('[data-current="true"]')).toHaveText("Saved");
   await expect(page.getByRole("button", { name: "Save and continue in another tab" })).toHaveCount(0);
   const autosaveComments = page.getByLabel("Comments", { exact: true });
   let releaseResponse = () => {};

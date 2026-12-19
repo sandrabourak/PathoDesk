@@ -54,9 +54,9 @@ test("playground uses shared actions, palettes and reading sizes without API or 
     expect(distance).toBeLessThan(1);
     if (value === "large") await page.screenshot({ path: testInfo.outputPath("large.png") });
   }
-  await expect(save.locator("svg")).toHaveCSS("width", "24px");
+  await expect(save.locator("svg")).toHaveCSS("width", "20px");
   await expect(page.locator('[data-icon="microscope"] svg').nth(1)).toHaveCSS("width", "18px");
-  await expect(page.locator('[data-icon="microscope"] svg').first()).toHaveAttribute("stroke-width", "2");
+  await expect(page.locator('[data-icon="microscope"] svg').first()).toHaveCSS("stroke-width", "1.75px");
   await expect(page.locator(".playground-icon-group")).toHaveCount(5);
   const catalogue = await page.locator("[data-icon]").evaluateAll(elements => elements.map(el => el.getAttribute("data-icon")));
   expect(catalogue).toHaveLength(69);
@@ -172,7 +172,7 @@ test("comfortable actions meet computed desktop and coarse-pointer dimensions", 
       await view.goto("/component-playground");
       expect(await view.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(coarse);
       for (const [label, desktopSize] of [
-        ["Save example", 34], ["Preview example", 34], ["Example history", 30],
+        ["Save example", 34], ["Preview example", 34], ["Example history", 34], ["Compact history", 30],
         ["Open example dialog", 34], ["Remove example", 34], ["Print", 34],
       ] as const) {
         const action = view.getByRole("button", { name: label, exact: true });
@@ -183,12 +183,123 @@ test("comfortable actions meet computed desktop and coarse-pointer dimensions", 
           await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
         }
       }
-      await expect(view.getByRole("button", { name: "Save example", exact: true }).locator("svg")).toHaveCSS("width", "22px");
-      await expect(view.getByRole("button", { name: "Example history", exact: true }).locator("svg")).toHaveCSS("width", "16px");
+      await expect(view.getByRole("button", { name: "Save example", exact: true }).locator("svg")).toHaveCSS("width", "18px");
+      await expect(view.getByRole("button", { name: "Compact history", exact: true }).locator("svg")).toHaveCSS("width", "16px");
     } finally {
       if (coarse) await view.close();
     }
   }
+});
+
+test("standard borderless hover and confirmed save states preserve geometry", async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/component-playground");
+  const save = page.getByRole("button", { name: "Save example", exact: true });
+  const history = page.getByRole("button", { name: "Example history", exact: true });
+  const before = (await save.boundingBox())!;
+  const ghost = (await history.boundingBox())!;
+  expect(ghost.y).toBe(before.y);
+  expect(ghost.height).toBe(before.height);
+  await expect(save).toHaveCSS("font-weight", "500");
+  await expect(history).toHaveCSS("font-weight", "400");
+  await history.hover();
+  await expect(history).toHaveCSS("background-color", "rgb(245, 245, 247)");
+  await expect(history).toHaveCSS("background-clip", "border-box");
+  expect(await history.boundingBox()).toEqual(ghost);
+  await page.screenshot({ path: testInfo.outputPath("borderless-hover.png") });
+  await save.click();
+  await expect(save).toHaveAttribute("aria-busy", "true");
+  await expect(save.locator('[data-current="true"]')).toHaveText("Saving…");
+  await expect(save.locator("svg")).toHaveCSS("animation-name", "none");
+  await expect(save).toHaveCSS("background-color", "rgb(76, 96, 168)");
+  expect(await save.boundingBox()).toEqual(before);
+  await page.screenshot({ path: testInfo.outputPath("save-pending.png") });
+  await expect(save.locator('[data-current="true"]')).toHaveText("Saved");
+  await expect(save).not.toHaveAttribute("aria-keyshortcuts");
+  expect(await save.boundingBox()).toEqual(before);
+  await page.screenshot({ path: testInfo.outputPath("save-confirmed.png") });
+  await expect(save.locator('[data-current="true"]')).toHaveText("Save example");
+  await page.getByLabel("Simulate save failure").check();
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("The example could not be saved.");
+  await expect(save.locator('[data-current="true"]')).toHaveText("Save example");
+  await expect(save).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath("save-failure.png") });
+});
+
+test("reference composition uses shared tokens at every appearance and reading preset", async ({ page }, testInfo) => {
+  const apiRequests: string[] = [];
+  page.on("request", request => { if (new URL(request.url()).pathname.startsWith("/api/")) apiRequests.push(request.url()); });
+  await page.setViewportSize({ width: 1177, height: 900 });
+  await page.goto("/component-playground");
+  const specimen = page.locator('[data-icon="specimen"]');
+  await expect(specimen.locator("svg rect")).toHaveCount(2);
+  await expect(specimen.locator("svg").first()).toHaveCSS("width", "22px");
+  await expect(specimen.locator("svg").last()).toHaveCSS("width", "16px");
+  await expect(specimen.locator("svg").last()).toHaveCSS("stroke-width", "1.75px");
+  await specimen.screenshot({ path: testInfo.outputPath("specimen-container.png") });
+  await page.getByRole("button", { name: "Case workspace" }).click();
+  const workspace = page.getByRole("region", { name: "Synthetic case workspace" });
+  for (const [label, value] of [
+    ["Hematoxylin Light", "hematoxylin-light"], ["Hematoxylin Dark", "hematoxylin-dark"],
+    ["Eosin Light", "eosin-light"], ["Eosin Dark", "eosin-dark"],
+  ] as const) {
+    await page.getByLabel("Appearance").selectOption({ label });
+    await expect(page.locator("html")).toHaveAttribute("data-appearance", value);
+    const palette = await page.locator("html").evaluate(el => {
+      const style = getComputedStyle(el);
+      function luminance(token: string) {
+        const hex = style.getPropertyValue(token).trim().slice(1);
+        const rgb = [0, 2, 4].map(position => parseInt(hex.slice(position, position + 2), 16) / 255)
+          .map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4);
+        return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+      }
+      function ratio(foreground: string, background: string) {
+        const a = luminance(foreground), b = luminance(background);
+        return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      }
+      return {
+        header: style.getPropertyValue("--surface-header").trim(),
+        text: [
+          ratio("--text-primary", "--surface-workspace"), ratio("--text-secondary", "--surface-secondary"),
+          ratio("--text-placeholder", "--surface-editable"), ratio("--action-foreground", "--action-fill"),
+          ratio("--navigation-selected-text", "--navigation-selected"), ratio("--feedback-error", "--feedback-error-surface"),
+        ],
+        controls: [
+          ratio("--border-control", "--surface-editable"), ratio("--focus-ring", "--surface-workspace"),
+          ratio("--focus-ring", "--navigation-selected"), ratio("--icon-foreground", "--surface-navigation"),
+        ],
+      };
+    });
+    expect(Math.min(...palette.text)).toBeGreaterThanOrEqual(4.5);
+    expect(Math.min(...palette.controls)).toBeGreaterThanOrEqual(3);
+    const headerRgb = palette.header.slice(1).match(/../g)!.map(channel => parseInt(channel, 16));
+    await expect(workspace.locator(".composition-header")).toHaveCSS("background-color", `rgb(${headerRgb.join(", ")})`);
+    await expect(workspace.getByRole("table", { name: "Synthetic specimens" }).locator("tbody tr")).toHaveCount(2);
+    await page.evaluate(() => document.fonts.ready);
+    await workspace.screenshot({ path: testInfo.outputPath(`case-${value}-comfortable.png`) });
+  }
+  await page.getByLabel("Appearance").selectOption("hematoxylin-light");
+  for (const value of ["compact", "large", "extra-large"]) {
+    await page.getByLabel("Reading size").selectOption(value);
+    await workspace.screenshot({ path: testInfo.outputPath(`case-${value}.png`) });
+  }
+  await page.getByRole("button", { name: "Narrow preview" }).click();
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const width = await page.evaluate(() => ({
+    actual: document.documentElement.scrollWidth,
+    overflow: [...document.querySelectorAll("body *")].filter(el => !el.closest(".composition-table") &&
+      el.getBoundingClientRect().right > innerWidth + 1).map(el => el.className).slice(0, 5),
+  }));
+  expect(width.actual, JSON.stringify(width.overflow)).toBe(320);
+  await workspace.screenshot({ path: testInfo.outputPath("case-narrow.png") });
+  await workspace.getByRole("button", { name: "Add specimen" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add specimen" });
+  await dialog.getByLabel("Anatomical site").fill("Transverse colon");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(workspace.getByRole("cell", { name: "Transverse colon" })).toBeVisible();
+  expect(apiRequests).toEqual([]);
 });
 
 test("playground shortcut is contextual, keeps focus during pending, and handles a held key once", async ({ page }) => {

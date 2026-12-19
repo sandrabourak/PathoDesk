@@ -444,6 +444,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [target, setTarget] = useState<{ specimenId: string; section: Section } | null>(null);
   const [busy, setBusy] = useState(false);
   const [savingManually, setSavingManually] = useState(false);
+  const [manualSaveAcknowledgment, setManualSaveAcknowledgment] = useState<{ reportId: string; epoch: number }>();
   const shortcutScope = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<SpecimenName[]>([]);
@@ -1142,12 +1143,23 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     !navigationPending.current && !decisionResolver.current && !document.querySelector("dialog:modal");
   useShortcut(shortcuts.saveDraft, shortcutScope, canSaveNow, save,
     view === "report" && canReadReports && Boolean(draft));
+  const showManualSaveAcknowledgment = Boolean(savedNotice && !dirty && draft && manualSaveAcknowledgment &&
+    manualSaveAcknowledgment.reportId === draft.reportId && manualSaveAcknowledgment.epoch === editEpoch.current);
+  useEffect(() => {
+    if (!manualSaveAcknowledgment) return;
+    const timer = window.setTimeout(() => setManualSaveAcknowledgment(undefined), 1800);
+    return () => window.clearTimeout(timer);
+  }, [manualSaveAcknowledgment]);
 
   function save() {
-    if (!canSaveNow()) return;
+    if (!draft || !canSaveNow()) return;
+    const submitted = { reportId: draft.reportId, epoch: editEpoch.current };
+    setManualSaveAcknowledgment(undefined);
     setSavingManually(true);
     void perform(async () => {
-      try { await saveWorkingCopy(); }
+      try {
+        if (await saveWorkingCopy()) setManualSaveAcknowledgment(submitted);
+      }
       catch (cause) {
         if (persistent) setSaveFailed(true);
         throw cause;
@@ -1171,6 +1183,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       if (editEpoch.current === submittedEpoch) {
         applyPersistentDraft(record);
         setSavedNotice(true);
+        return true;
       } else {
         savedDraftRef.current = restoreDraft(record.draft);
         setRevision(record.revision);
@@ -1190,6 +1203,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       setRemoval(current => current && { ...current, dirty: true });
       setDirty(false);
       setSavedNotice(true);
+      return true;
   }
 
   async function savePersistent(current: Draft) {
@@ -1499,9 +1513,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                 setPriorAddendaReviewed(false);
                 setModal("finalize");
               }}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>}
-          {revision !== undefined && <Button onClick={save} disabled={!writable} pending={savingManually}
-            aria-disabled={!saveAvailable || backgroundSave.current} shortcut={shortcuts.saveDraft}>
-            {persistent ? "Save draft" : "Save for this session"}</Button>}
+          {revision !== undefined && <Button variant="primary" icon="save" onClick={save}
+            aria-label={persistent ? "Save draft" : "Save for this session"} disabled={!writable} pending={savingManually}
+            feedback={{ confirmed: showManualSaveAcknowledgment, pendingLabel: "Saving…", confirmedLabel: "Saved" }}
+            aria-disabled={!saveAvailable || backgroundSave.current} shortcut={shortcuts.saveDraft}>Save</Button>}
           <button className="button secondary" onClick={() => {
             setPreviewVersion(!revisionMetadata ? reportAccess?.current_issued_version_id ?? undefined : undefined);
             setModal("preview");

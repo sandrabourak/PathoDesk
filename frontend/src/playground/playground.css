@@ -1,4 +1,5 @@
 .playground { max-inline-size: 68rem; }
+.playground[data-composition="true"] { max-inline-size: 78rem; }
 .playground .pathodesk-logo { font-size: min(var(--size-wordmark), 12vw); }
 .playground header p, .playground-secondary { color: var(--text-secondary); font-size: var(--type-secondary); }
 .playground header h1 { margin-block: var(--space-3) var(--space-1); }
@@ -13,7 +14,7 @@
 .playground-controls .field { flex: 1 1 11rem; }
 .playground-example { min-inline-size: 0; }
 .playground-example[data-narrow="true"] { max-inline-size: 23rem; }
-.playground-example section + section { margin-block-start: var(--space-6); }
+.playground-example > section + section { margin-block-start: var(--section-spacing); }
 .playground-example h2 { font-size: var(--type-section); margin-block-end: var(--space-2); }
 .playground-actions + .playground-actions { margin-block-start: var(--interaction-gap); }
 .playground-secondary, .playground-feedback { margin-block-start: var(--space-1); }
@@ -47,3 +48,57 @@
   margin: 0;
 }
 .playground-status svg { color: var(--text-secondary); }
+.playground-context { margin-block-start: var(--interaction-gap); }
+.playground-context label { font-size: var(--type-secondary); color: var(--text-secondary); }
+
+.case-composition { container-type: inline-size; background: var(--surface-workspace); }
+.composition-sidebar { background: var(--surface-navigation); }
+.composition-header { background: var(--surface-header); min-block-size: var(--control-size); }
+.composition-header, .composition-sidebar :is(li, p), .composition-patient,
+.composition-specimen-heading, .composition-footer { display: flex; align-items: center; gap: var(--interaction-gap); }
+.composition-header { padding-inline: var(--space-1); }
+.composition-header .pathodesk-logo { font-size: min(var(--type-section), 10vw); }
+.composition-shell { display: grid; grid-template-columns: minmax(0, 1fr); }
+.composition-shell[data-sidebar="true"] { grid-template-columns: 10.375rem minmax(0, 1fr); }
+.composition-sidebar { display: flex; flex-direction: column; justify-content: space-between; padding: var(--space-3) var(--space-2); }
+.composition-sidebar ul { display: grid; gap: var(--space-1); list-style: none; padding: 0; margin: 0; }
+.composition-sidebar :is(li, p) {
+  min-block-size: var(--action-compact-size);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  font-size: var(--type-navigation);
+}
+.composition-sidebar [aria-current] { background: var(--navigation-selected); color: var(--navigation-selected-text);
+  box-shadow: inset .125rem 0 var(--focus-ring); }
+.composition-sidebar svg { color: var(--icon-foreground); }
+.composition-content { min-inline-size: 0; padding: var(--space-3) var(--workspace-padding) var(--space-4); }
+.composition-content > * + * { margin-block-start: var(--section-spacing); }
+.composition-title h2 { font-size: var(--type-page); font-weight: var(--weight-semibold); margin-block-start: var(--space-1); }
+.composition-title p, .composition-patient p, .composition-footer p { color: var(--text-secondary); font-size: var(--type-secondary); }
+.composition-patient { justify-content: space-between; flex-wrap: wrap; padding: var(--space-2) var(--space-4); background: var(--surface-readonly); border-radius: var(--radius-control); }
+.composition-patient strong { font-weight: var(--weight-medium); }
+.composition-content h3 { font-size: var(--type-section); font-weight: var(--weight-medium); }
+.composition-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.16fr); gap: var(--space-4); margin-block: var(--space-2) var(--space-3); }
+.composition-specimen-heading, .composition-footer { justify-content: space-between; flex-wrap: wrap; }
+.composition-table { overflow: auto; }
+.composition-table table { inline-size: 100%; min-inline-size: 28rem; border-collapse: collapse; text-align: left; }
+.composition-table :is(td, th) { padding: var(--space-1) var(--space-2); }
+.composition-table th { color: var(--text-secondary); font-size: var(--type-secondary); font-weight: var(--weight-regular); }
+.composition-table th:nth-child(1) { width: 10.5%; }
+.composition-table th:nth-child(2) { width: 27%; }
+.composition-table th:nth-child(3) { width: 30%; }
+.composition-table tbody tr:nth-child(even) { background: var(--table-stripe); }
+.composition-table td:last-child { padding-block: 0; text-align: end; }
+.composition-identifier { display: inline-grid; place-items: center; min-inline-size: 1.5em; padding-inline: var(--space-1); border-radius: var(--radius-control); background: var(--selection-surface); }
+.composition-footer { border-block-start: 1px solid var(--border-decorative); padding-block-start: var(--space-3); justify-content: flex-end; }
+.composition-footer p { margin-inline-end: auto; }
+@container (max-width: 46rem) {
+  .composition-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .composition-shell[data-sidebar="true"] { grid-template-columns: minmax(0, 1fr); }
+  .composition-sidebar, .composition-sidebar ul { display: flex; flex-wrap: wrap; align-items: center; }
+  .composition-sidebar { flex-direction: row; }
+}
+@container (max-width: 23rem) {
+  .composition-fields { grid-template-columns: minmax(0, 1fr); }
+  .composition-content { padding-inline: var(--space-2); }
+}

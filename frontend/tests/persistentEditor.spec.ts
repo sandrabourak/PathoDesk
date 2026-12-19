@@ -491,8 +491,11 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: "Reopen saved draft" }).click();
   await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Discard unsaved changes and continue", exact: true }).click();
   await expect(comments).toHaveValue("Synthetic saved content.");
+  await expect(comments).toBeEditable();
+  // Reopening can renew a retained lease before the scheduled heartbeat.
+  const renewalsAfterReopen = leaseRenewals;
   await page.clock.fastForward(121_000);
-  await expect.poll(() => leaseRenewals).toBe(1);
+  await expect.poll(() => leaseRenewals).toBe(renewalsAfterReopen + 1);
   await comments.fill("Synthetic unsaved after renewal.");
   unavailable = true;
   failRenewal = true;

@@ -207,7 +207,7 @@ test("clinical headings align with ghost template buttons and every report field
   };
   expect(Math.abs(await center(heading) - await center(trigger))).toBeLessThan(1);
   await trigger.hover();
-  await expect(trigger).toHaveCSS("background-color", "rgb(247, 247, 248)");
+  await expect(trigger).toHaveCSS("background-color", "rgb(245, 245, 247)");
   await expect(page.getByRole("tooltip")).toHaveText("Open templates for Gross description");
   await gross.focus();
   await gross.press("Shift+Tab");

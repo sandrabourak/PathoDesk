@@ -4,12 +4,15 @@
   --surface-workspace: #ffffff;
   --surface-secondary: #f7f7f8;
   --surface-elevated: #ffffff;
+  --surface-navigation: #f7f7f8;
+  --surface-header: #f7f7f8;
+  --table-stripe: #f5f5f7;
   --text-primary: #171719;
   --text-secondary: #65656e;
   --border-decorative: #e2e2e6;
   --border-control: #777780;
   --action-foreground: #ffffff;
-  --hover-neutral: #f7f7f8;
+  --hover-neutral: #f5f5f7;
   --pressed-neutral: #ededf0;
   --feedback-error: #8d2939;
   --feedback-error-surface: #fbebee;
@@ -61,6 +64,9 @@
   --surface-workspace: #161c28;
   --surface-secondary: #202939;
   --surface-elevated: #252f40;
+  --surface-navigation: #202939;
+  --surface-header: #161c28;
+  --table-stripe: #202939;
   --text-primary: #f4f2f4;
   --text-secondary: #c0b9c2;
   --action-fill: #9fb0e8;
@@ -75,6 +81,9 @@
   --surface-workspace: #202124;
   --surface-secondary: #191a1d;
   --surface-elevated: #26272b;
+  --surface-navigation: #191a1d;
+  --surface-header: #202124;
+  --table-stripe: #191a1d;
   --text-primary: #f2f2f3;
   --text-secondary: #b4b4bd;
   --action-fill: #ed9fd0;
@@ -89,11 +98,12 @@
   --surface-editable: var(--surface-workspace);
   --surface-readonly: var(--surface-secondary);
   --surface-dialog: var(--surface-elevated);
-  --table-stripe: var(--surface-secondary);
   --text-muted: var(--text-secondary);
   --text-placeholder: var(--text-secondary);
+  --icon-foreground: var(--text-secondary);
   --focus-ring: var(--action-fill);
   --navigation-selected: var(--selection-surface);
+  --navigation-selected-text: var(--text-primary);
   --specimen-context: var(--surface-secondary);
   --disabled-surface: var(--surface-secondary);
   --disabled-text: var(--text-secondary);
@@ -116,15 +126,20 @@
   --layout-adjust: 0rem;
   --control-padding: calc(.5rem + var(--layout-adjust));
   --control-size: calc(2.75rem + var(--layout-adjust));
+  --field-compact-size: calc(2rem + var(--layout-adjust));
+  --field-compact-writing-size: calc(4.125rem + var(--layout-adjust));
   --label-gap: calc(.375rem + var(--layout-adjust));
   --interaction-gap: calc(.5rem + var(--layout-adjust));
   --workspace-padding: calc(1.5rem + var(--layout-adjust));
   --icon-standard: calc(1.375rem + var(--layout-adjust));
+  --icon-inline: calc(1.125rem + var(--layout-adjust));
+  --icon-stroke: 1.75;
   --icon-small: calc(1rem + var(--layout-adjust));
   --action-standard-size: calc(2.125rem + var(--layout-adjust));
   --action-compact-size: calc(1.875rem + var(--layout-adjust));
   --action-table-size: calc(2rem + var(--layout-adjust));
   --action-padding-block: calc(.1875rem + var(--layout-adjust));
+  --section-spacing: calc(1.125rem + var(--layout-adjust));
 }
 :root[data-report-reading-size="compact"] {
   --type-reading: .875rem;

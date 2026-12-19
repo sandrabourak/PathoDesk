@@ -1,13 +1,23 @@
 import {
   ArrowRight, CalendarDays, Check, ChevronRight, Clipboard, Ellipsis, Eye, FileText,
-  History, Info, Minus, Plus, Printer, Save, TestTube, UserRound,
+  History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, UserRound,
   X,
   type LucideIcon,
 } from "lucide-react";
+import { forwardRef } from "react";
+
+const SpecimenContainer: LucideIcon = forwardRef(function SpecimenContainer({ size, strokeWidth, ...props }, ref) {
+  return <svg ref={ref} {...props} width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 8h14l-1.6 12H6.6L5 8Z" />
+    <rect x="4" y="4" width="16" height="4" rx="1" />
+    <path d="M10 13.5h4m-2-2v4" />
+  </svg>;
+});
 
 // The runtime registry is also the source of the playground's existing action glyphs.
 export const icons = {
-  specimen: TestTube,
+  specimen: SpecimenContainer,
   file: FileText,
   template: Clipboard,
   eye: Eye,
@@ -24,15 +34,18 @@ export const icons = {
   check: Check,
   info: Info,
   user: UserRound,
+  loading: LoaderCircle,
+  sidebar: PanelLeft,
+  edit: Pencil,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof icons;
-type IconSize = "standard" | "small" | number;
+type IconSize = "standard" | "inline" | "small" | number;
 
 export function IconGlyph({ glyph: Glyph, size = "standard" }: { glyph: LucideIcon; size?: IconSize }) {
   const dimension = typeof size === "number" ? `calc(${size / 16}rem + var(--layout-adjust))`
-    : size === "small" ? "var(--icon-small)" : "var(--icon-standard)";
-  return <Glyph aria-hidden="true" focusable="false" size={dimension} strokeWidth={2} />;
+    : `var(--icon-${size})`;
+  return <Glyph aria-hidden="true" focusable="false" size={dimension} strokeWidth="var(--icon-stroke)" />;
 }
 
 export function Icon({ name, size }: { name: IconName; size?: IconSize }) {

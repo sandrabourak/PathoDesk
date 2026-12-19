@@ -8,6 +8,28 @@ The existing Settings dialog previews Hematoxylin Light, Hematoxylin Dark, Eosin
 
 Add a semantic role once and map it to an existing role where its behavior is shared. Set palette overrides only where values differ, then verify the affected text, control or state against its surrounding surface in both light and dark modes. Existing components use the `--size-*` and `--touch-size` bridges in `styles.css` while the reusable components and workspaces are migrated in later phases.
 
+## Phase 13.3A visual calibration
+
+The approved case-creation reference samples `#F7F7F8` inside the header, sidebar and patient summary, `#FFFFFF` inside the workspace, `#F5F5F7` inside the alternate specimen row, `#E2E8F7` inside selected navigation and `#4C60A8` inside the primary action. The four appearance references agree with the existing headline palette values. The calibration applies those values to distinct surfaces and gives the light case workspace the sampled alternate row and neutral hover color. Each dark appearance keeps its own neutral surfaces.
+
+| Semantic role | Hematoxylin Light | Hematoxylin Dark | Eosin Light | Eosin Dark |
+|---|---|---|---|---|
+| Workspace and editable surface | `#FFFFFF` | `#161C28` | `#FFFFFF` | `#202124` |
+| Header | `#F7F7F8` | `#161C28` | `#F7F7F8` | `#202124` |
+| Sidebar, secondary and read-only surface | `#F7F7F8` | `#202939` | `#F7F7F8` | `#191A1D` |
+| Elevated surface | `#FFFFFF` | `#252F40` | `#FFFFFF` | `#26272B` |
+| Primary text | `#171719` | `#F4F2F4` | `#171719` | `#F2F2F3` |
+| Secondary, muted, placeholder and functional icon foreground | `#65656E` | `#C0B9C2` | `#65656E` | `#B4B4BD` |
+| Selected navigation surface | `#E2E8F7` | `#303E5B` | `#F9E6F2` | `#402C3C` |
+| Alternate table row | `#F5F5F7` | `#202939` | `#F5F5F7` | `#191A1D` |
+| Neutral hover / pressed | `#F5F5F7` / `#EDEDF0` | `#242D3E` / `#2B3446` | `#F5F5F7` / `#EDEDF0` | `#292A2E` / `#303136` |
+| Decorative border | `#E2E2E6` | `#354057` | `#E2E2E6` | `#3B3C42` |
+| Functional border | `#777780` | `#88919F` | `#777780` | `#88919F` |
+| Accent, focus ring and primary fill | `#4C60A8` | `#9FB0E8` | `#A94282` | `#ED9FD0` |
+| Primary action foreground | `#FFFFFF` | `#171719` | `#FFFFFF` | `#171719` |
+
+The case reference's faint field outlines are retained as a guide for decorative separators. Actual editable boundaries use the stronger functional border so the field remains identifiable. Selected navigation pairs the sampled fill with a discernible accent edge. The browser checks ordinary text at 4.5:1 and relevant controls and focus indicators at 3:1. Font smoothing and the reference image's illustration scale can still affect apparent weight. [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [WCAG non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+
 The on-screen report document and the print document keep their own colors and typography. Workspace appearance applies to the preview surroundings.
 
 ## Persistence

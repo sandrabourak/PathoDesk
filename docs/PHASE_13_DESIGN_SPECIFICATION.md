@@ -103,7 +103,9 @@ where contracts match. Keep native controls and dialog containment and restore f
 the initiating control or a logical next location when it disappears. Use a central
 semantic outline-icon registry so replacing an icon changes all uses. Align icon
 containers and adjoining lines optically in the vertical center. Use Lucide outlines
-at 22 px standard or 16 px small, with rounded strokes of width 2. Keep the registry developer-facing.
+at 22 px standalone, 18 px beside ordinary action labels or 16 px for small contexts, with
+rounded 1.75-unit strokes. Use the capped specimen-container glyph for specimen identity.
+Keep the registry developer-facing.
 
 | Family | Implementation contract |
 |---|---|

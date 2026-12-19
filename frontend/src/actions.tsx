@@ -8,6 +8,7 @@ type ButtonProps = Omit<ComponentPropsWithRef<"button">, "title"> & {
   size?: "standard" | "compact";
   icon?: IconName;
   pending?: boolean;
+  feedback?: { confirmed: boolean; pendingLabel?: string; confirmedLabel?: string };
   tooltipContext?: string;
   shortcut?: Shortcut;
 };
@@ -25,7 +26,7 @@ export function ShortcutLabel({ shortcut }: { shortcut: Shortcut }) {
   return <kbd className="shortcut-label">{shortcutLabel(shortcut)}</kbd>;
 }
 
-function Action({ variant = "secondary", size = "standard", icon, pending = false,
+function Action({ variant = "secondary", size = "standard", icon, pending = false, feedback,
   tooltipContext, shortcut, iconLabel, className = "", type = "button", children, disabled,
   onFocus, onBlur, onPointerEnter, onPointerLeave, onClick, "aria-describedby": description,
   ...props }: ButtonProps & { iconLabel?: string }) {
@@ -37,9 +38,14 @@ function Action({ variant = "secondary", size = "standard", icon, pending = fals
   const keyboard = useRef(false);
   const unavailable = disabled || pending || props["aria-disabled"] === true || props["aria-disabled"] === "true";
   const context = tooltipContext?.trim();
-  const hasTooltip = Boolean(context || shortcut || iconLabel) && !unavailable;
+  const confirmed = Boolean(feedback?.confirmed) && !pending;
+  const activeShortcut = !unavailable && !confirmed ? shortcut : undefined;
+  const hasTooltip = Boolean(context || activeShortcut || iconLabel) && !unavailable && !confirmed;
   const shown = visible && hasTooltip;
-  const described = Boolean(shortcut || context);
+  const described = Boolean(activeShortcut || context);
+  const glyph = pending ? "loading" : confirmed ? "check" : icon;
+  const labelState = pending && feedback?.pendingLabel ? "pending"
+    : confirmed && feedback?.confirmedLabel ? "confirmed" : "ready";
 
   function hide() {
     window.clearTimeout(timer.current);
@@ -133,7 +139,8 @@ function Action({ variant = "secondary", size = "standard", icon, pending = fals
       aria-label={iconLabel ?? props["aria-label"]}
       disabled={disabled} aria-busy={pending || props["aria-busy"]}
       aria-disabled={pending || props["aria-disabled"]}
-      aria-keyshortcuts={shortcut && !unavailable ? ariaShortcut(shortcut) : props["aria-keyshortcuts"]}
+      data-confirmed={confirmed || undefined}
+      aria-keyshortcuts={activeShortcut ? ariaShortcut(activeShortcut) : undefined}
       aria-describedby={[description, shown && described ? tooltipId : undefined].filter(Boolean).join(" ") || undefined}
       onPointerEnter={event => {
         onPointerEnter?.(event);
@@ -161,18 +168,20 @@ function Action({ variant = "secondary", size = "standard", icon, pending = fals
           event.stopPropagation();
         } else onClick?.(event);
       }}>
-      {icon && <span className="action-icon" aria-hidden="true">
-        <span className="action-glyph"><Icon name={icon} size={size === "compact" ? "small" : "standard"} /></span>
-        {pending && <span className="action-progress">…</span>}
+      {icon && glyph && <span className="action-icon" aria-hidden="true">
+        <Icon name={glyph} size={size === "compact" ? "small" : iconLabel ? "standard" : "inline"} />
       </span>}
-      {children && <span className={pending && !icon ? "action-pending-label" : undefined}>{children}</span>}
-      {pending && !icon && <span className="action-progress" aria-hidden="true">…</span>}
+      {children && (feedback ? <span className="action-label">
+        <span data-current={labelState === "ready"}>{children}</span>
+        {feedback.pendingLabel && <span data-current={labelState === "pending"}>{feedback.pendingLabel}</span>}
+        {feedback.confirmedLabel && <span data-current={labelState === "confirmed"}>{feedback.confirmedLabel}</span>}
+      </span> : <span>{children}</span>)}
     </button>
     {hasTooltip && <span ref={bubble} id={tooltipId} role="tooltip" popover="manual" className="action-tooltip"
       onPointerEnter={() => window.clearTimeout(timer.current)} onPointerLeave={leave}>
       {iconLabel && <span aria-hidden={described || undefined}>{iconLabel}</span>}
       {context && <span>{context}</span>}
-      {shortcut && <ShortcutLabel shortcut={shortcut} />}
+      {activeShortcut && <ShortcutLabel shortcut={activeShortcut} />}
     </span>}
   </>;
 }
