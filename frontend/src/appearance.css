@@ -103,7 +103,8 @@
   --icon-foreground: var(--text-secondary);
   --focus-ring: var(--action-fill);
   --navigation-selected: var(--selection-surface);
-  --navigation-selected-text: var(--text-primary);
+  --contextual-action-foreground: var(--action-fill);
+  --navigation-selected-text: var(--contextual-action-foreground);
   --specimen-context: var(--surface-secondary);
   --disabled-surface: var(--surface-secondary);
   --disabled-text: var(--text-secondary);

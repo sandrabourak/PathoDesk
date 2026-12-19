@@ -54,7 +54,7 @@
 .case-composition { container-type: inline-size; background: var(--surface-workspace); }
 .composition-sidebar { background: var(--surface-navigation); }
 .composition-header { background: var(--surface-header); min-block-size: var(--control-size); }
-.composition-header, .composition-sidebar :is(li, p), .composition-patient,
+.composition-header, .composition-nav-item, .composition-sidebar > p, .composition-patient,
 .composition-specimen-heading, .composition-footer { display: flex; align-items: center; gap: var(--interaction-gap); }
 .composition-header { padding-inline: var(--space-1); }
 .composition-header .pathodesk-logo { font-size: min(var(--type-section), 10vw); }
@@ -62,15 +62,24 @@
 .composition-shell[data-sidebar="true"] { grid-template-columns: 10.375rem minmax(0, 1fr); }
 .composition-sidebar { display: flex; flex-direction: column; justify-content: space-between; padding: var(--space-3) var(--space-2); }
 .composition-sidebar ul { display: grid; gap: var(--space-1); list-style: none; padding: 0; margin: 0; }
-.composition-sidebar :is(li, p) {
+.composition-nav-item, .composition-sidebar > p {
   min-block-size: var(--action-compact-size);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-control);
   font-size: var(--type-navigation);
 }
-.composition-sidebar [aria-current] { background: var(--navigation-selected); color: var(--navigation-selected-text);
-  box-shadow: inset .125rem 0 var(--focus-ring); }
-.composition-sidebar svg { color: var(--icon-foreground); }
+.composition-sidebar a[aria-current] {
+  background: var(--navigation-selected);
+  color: var(--navigation-selected-text);
+  text-decoration: none;
+}
+.composition-sidebar a[aria-current]:hover {
+  background: color-mix(in srgb, var(--navigation-selected) 80%, var(--hover-neutral));
+}
+.composition-sidebar a[aria-current]:active {
+  background: color-mix(in srgb, var(--navigation-selected) 80%, var(--pressed-neutral));
+}
+.composition-sidebar :is(span, p) > svg { color: var(--icon-foreground); }
 .composition-content { min-inline-size: 0; padding: var(--space-3) var(--workspace-padding) var(--space-4); }
 .composition-content > * + * { margin-block-start: var(--section-spacing); }
 .composition-title h2 { font-size: var(--type-page); font-weight: var(--weight-semibold); margin-block-start: var(--space-1); }

@@ -131,6 +131,20 @@ actions show their name and any available shortcut. Save draft uses its existing
 action. Essential validation and clinical context remain visible in the interface.
 See the [interaction component contract](PHASE_13_INTERACTION_COMPONENTS.md).
 
+The owner accepted the calibrated Phase 13.3A visual foundation. Use the shared
+contextual variant for specific actions such as Change patient and Add specimen.
+Its accent text and icon sit on a transparent resting surface with the geometry
+and typography of the matching action size.
+
+For Phase 13.4, use the subtle selection background with an accent-colored icon
+and label, existing dimensions and radius, and semantic current-page indication.
+Use hover, pressed and keyboard-focus feedback without a persistent accent notch.
+The playground illustrates this treatment before production navigation migration.
+
+Phase 13.3B acceptance includes reducing the visual weight of text-field outlines.
+Use the lightest accessible combination of an outline and surface differentiation.
+Editable, read-only, focused, disabled and invalid states must remain distinguishable.
+
 In 13.3 the development-only playground uses the actual reusable production components
 with synthetic examples across appearances, typography, spacing, buttons, icons,
 fields, dates, dropdowns, tables, tabs, dialogs, focus, validation, read-only, empty,

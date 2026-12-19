@@ -28,7 +28,7 @@ The approved case-creation reference samples `#F7F7F8` inside the header, sideba
 | Accent, focus ring and primary fill | `#4C60A8` | `#9FB0E8` | `#A94282` | `#ED9FD0` |
 | Primary action foreground | `#FFFFFF` | `#171719` | `#FFFFFF` | `#171719` |
 
-The case reference's faint field outlines are retained as a guide for decorative separators. Actual editable boundaries use the stronger functional border so the field remains identifiable. Selected navigation pairs the sampled fill with a discernible accent edge. The browser checks ordinary text at 4.5:1 and relevant controls and focus indicators at 3:1. Font smoothing and the reference image's illustration scale can still affect apparent weight. [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [WCAG non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
+The case reference's faint field outlines are a guide for Phase 13.3B. Current editable boundaries use a stronger functional border. In the approved playground, selected navigation pairs the sampled fill with an accent foreground for the label and icon. The semantic contextual and selected navigation foreground roles currently resolve to the theme accent. The browser checks ordinary text at 4.5:1 and relevant controls and focus indicators at 3:1. Font smoothing and the reference image's illustration scale can still affect apparent weight. [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [WCAG non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
 
 The on-screen report document and the print document keep their own colors and typography. Workspace appearance applies to the preview surroundings.
 

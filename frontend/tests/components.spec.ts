@@ -240,6 +240,17 @@ test("reference composition uses shared tokens at every appearance and reading p
   await specimen.screenshot({ path: testInfo.outputPath("specimen-container.png") });
   await page.getByRole("button", { name: "Case workspace" }).click();
   const workspace = page.getByRole("region", { name: "Synthetic case workspace" });
+  const cases = workspace.getByRole("link", { name: "Cases", exact: true });
+  const changePatient = workspace.getByRole("button", { name: "Change patient" });
+  const addSpecimen = workspace.getByRole("button", { name: "Add specimen", exact: true });
+  await expect(cases).toHaveAttribute("aria-current", "location");
+  await expect(cases).toHaveCSS("box-shadow", "none");
+  for (const action of [changePatient, addSpecimen]) {
+    await expect(action).toHaveAttribute("data-variant", "contextual");
+    await expect(action).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
+    await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    expect((await action.boundingBox())!.height).toBe(30);
+  }
   for (const [label, value] of [
     ["Hematoxylin Light", "hematoxylin-light"], ["Hematoxylin Dark", "hematoxylin-dark"],
     ["Eosin Light", "eosin-light"], ["Eosin Dark", "eosin-dark"],
@@ -260,10 +271,16 @@ test("reference composition uses shared tokens at every appearance and reading p
       }
       return {
         header: style.getPropertyValue("--surface-header").trim(),
+        contextual: style.getPropertyValue("--contextual-action-foreground").trim(),
+        selected: style.getPropertyValue("--navigation-selected").trim(),
         text: [
           ratio("--text-primary", "--surface-workspace"), ratio("--text-secondary", "--surface-secondary"),
           ratio("--text-placeholder", "--surface-editable"), ratio("--action-foreground", "--action-fill"),
           ratio("--navigation-selected-text", "--navigation-selected"), ratio("--feedback-error", "--feedback-error-surface"),
+          ratio("--contextual-action-foreground", "--surface-workspace"),
+          ratio("--contextual-action-foreground", "--surface-readonly"),
+          ratio("--contextual-action-foreground", "--hover-neutral"),
+          ratio("--contextual-action-foreground", "--pressed-neutral"),
         ],
         controls: [
           ratio("--border-control", "--surface-editable"), ratio("--focus-ring", "--surface-workspace"),
@@ -273,12 +290,36 @@ test("reference composition uses shared tokens at every appearance and reading p
     });
     expect(Math.min(...palette.text)).toBeGreaterThanOrEqual(4.5);
     expect(Math.min(...palette.controls)).toBeGreaterThanOrEqual(3);
-    const headerRgb = palette.header.slice(1).match(/../g)!.map(channel => parseInt(channel, 16));
-    await expect(workspace.locator(".composition-header")).toHaveCSS("background-color", `rgb(${headerRgb.join(", ")})`);
+    const rgb = (hex: string) => `rgb(${hex.slice(1).match(/../g)!.map(channel => parseInt(channel, 16)).join(", ")})`;
+    await expect(workspace.locator(".composition-header")).toHaveCSS("background-color", rgb(palette.header));
+    await expect(cases).toHaveCSS("background-color", rgb(palette.selected));
+    for (const element of [cases, cases.locator("svg"), changePatient, addSpecimen, addSpecimen.locator("svg")]) {
+      await expect(element).toHaveCSS("color", rgb(palette.contextual));
+    }
+    await cases.hover();
+    const hover = await cases.evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(hover).not.toBe(rgb(palette.selected));
+    await page.mouse.down();
+    await expect.poll(() => cases.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(hover);
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
     await expect(workspace.getByRole("table", { name: "Synthetic specimens" }).locator("tbody tr")).toHaveCount(2);
     await page.evaluate(() => document.fonts.ready);
     await workspace.screenshot({ path: testInfo.outputPath(`case-${value}-comfortable.png`) });
   }
+  await cases.focus();
+  await page.keyboard.press("Tab");
+  await expect(changePatient).toBeFocused();
+  await expect(changePatient).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Shift+Tab");
+  await expect(cases).toBeFocused();
+  await expect(cases).toHaveCSS("outline-style", "solid");
+  await changePatient.hover();
+  const hovered = (await changePatient.boundingBox())!;
+  await expect(changePatient).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(hovered.height).toBe(30);
+  await changePatient.click();
+  await expect(workspace.getByText("Elena Example")).toBeVisible();
   await page.getByLabel("Appearance").selectOption("hematoxylin-light");
   for (const value of ["compact", "large", "extra-large"]) {
     await page.getByLabel("Reading size").selectOption(value);

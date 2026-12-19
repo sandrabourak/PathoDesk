@@ -28,13 +28,17 @@ export function CaseComposition() {
     <div className="composition-shell" data-sidebar={sidebar}>
       {sidebar && <aside className="composition-sidebar">
         <ul aria-label="Navigation example">
-          {links.map(([label, glyph]) => <li key={label} aria-current={label === "Cases" ? "location" : undefined}>
-            <IconGlyph glyph={glyph} size="inline" />{label}
+          {links.map(([label, glyph]) => <li key={label}>
+            {label === "Cases"
+              ? <a className="composition-nav-item" href="#playground-case" aria-current="location">
+                <IconGlyph glyph={glyph} size="inline" />{label}
+              </a>
+              : <span className="composition-nav-item"><IconGlyph glyph={glyph} size="inline" />{label}</span>}
           </li>)}
         </ul>
         <p><IconGlyph glyph={navigation.settings} size="inline" />Settings</p>
       </aside>}
-      <form className="composition-content" data-field-density="compact"
+      <form id="playground-case" className="composition-content" data-field-density="compact"
         onSubmit={event => { event.preventDefault(); setMessage("Synthetic case composed for this preview."); }}
         onReset={() => { setPatient(initialPatient); setSpecimens(initialSpecimens); setMessage("Example reset."); }}>
         <header className="composition-title">
@@ -43,7 +47,7 @@ export function CaseComposition() {
         </header>
         <div className="composition-patient">
           <div><strong>{patient}</strong><p>SYN-000124 · 14.03.1972 · Female</p></div>
-          <Button size="compact" onClick={() => setPatient(patient === initialPatient ? "Elena Example" : initialPatient)}>Change patient</Button>
+          <Button variant="contextual" size="compact" onClick={() => setPatient(patient === initialPatient ? "Elena Example" : initialPatient)}>Change patient</Button>
         </div>
         <section>
           <h3>Case information</h3>
@@ -58,7 +62,7 @@ export function CaseComposition() {
         <section>
           <header className="composition-specimen-heading">
             <h3>Specimens</h3>
-            <Button icon="plus" size="compact" onClick={() => setEditing(specimens.length)}>Add specimen</Button>
+            <Button variant="contextual" icon="plus" size="compact" onClick={() => setEditing(specimens.length)}>Add specimen</Button>
           </header>
           <div className="composition-table">
             <table aria-label="Synthetic specimens">

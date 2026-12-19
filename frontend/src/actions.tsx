@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } 
 import { Icon, type IconName } from "./icons";
 import { ariaShortcut, shortcutLabel, type Shortcut } from "./shortcuts";
 
-type Variant = "primary" | "secondary" | "ghost" | "outlined" | "destructive";
+type Variant = "primary" | "secondary" | "contextual" | "ghost" | "outlined" | "destructive";
 type ButtonProps = Omit<ComponentPropsWithRef<"button">, "title"> & {
   variant?: Variant;
   size?: "standard" | "compact";

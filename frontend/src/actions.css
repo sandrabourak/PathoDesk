@@ -27,6 +27,7 @@
 }
 .action-button[data-icon-only][data-size="compact"] { inline-size: var(--action-compact-size); }
 .action-button[data-variant="ghost"] { color: var(--text-secondary); }
+.action-button[data-variant="contextual"] { color: var(--contextual-action-foreground); }
 .action-button[data-variant="outlined"] { border-color: var(--border-control); }
 .action-button[data-variant="primary"] { background: var(--action-fill); color: var(--action-foreground); }
 .action-button:is([data-variant="primary"], [data-variant="destructive"]) { font-weight: var(--weight-medium); }
