@@ -1,0 +1,80 @@
+.action-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--interaction-gap);
+  min-block-size: var(--control-size);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: var(--control-padding) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--type-action);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+}
+.action-button[data-size="compact"] {
+  min-block-size: calc(2.125rem + var(--layout-adjust));
+  padding-block: var(--space-1);
+}
+.action-button[data-icon-only] {
+  flex: none;
+  inline-size: var(--control-size);
+  padding-inline: 0;
+}
+.action-button[data-icon-only][data-size="compact"] { inline-size: calc(2.125rem + var(--layout-adjust)); }
+.action-button[data-variant="ghost"] { color: var(--text-secondary); }
+.action-button[data-variant="outlined"] { border-color: var(--border-control); }
+.action-button[data-variant="primary"] { background: var(--action-fill); color: var(--action-foreground); }
+.action-button[data-variant="destructive"] { background: var(--destructive-fill); color: var(--destructive-foreground); }
+.action-button[aria-pressed="true"] { background: var(--selection-surface); color: var(--text-primary); }
+.action-button:where(:not(:disabled, [aria-disabled="true"])):hover { background: var(--hover-neutral); }
+.action-button:where(:not(:disabled, [aria-disabled="true"])):active { background: var(--pressed-neutral); }
+.action-button[data-variant="primary"]:where(:not(:disabled, [aria-disabled="true"])):hover { background: var(--action-hover); }
+.action-button[data-variant="primary"]:where(:not(:disabled, [aria-disabled="true"])):active { background: var(--action-pressed); }
+.action-button[data-variant="destructive"]:where(:not(:disabled, [aria-disabled="true"])):hover { background: var(--destructive-hover); }
+.action-button[data-variant="destructive"]:where(:not(:disabled, [aria-disabled="true"])):active { background: var(--destructive-pressed); }
+.action-button:is(:disabled, [aria-disabled="true"]) { color: var(--disabled-text); cursor: default; }
+.action-button:is(:disabled, [aria-disabled="true"]):is([data-variant="primary"], [data-variant="destructive"]) {
+  background: var(--disabled-surface);
+  border-color: var(--border-decorative);
+}
+.action-button[aria-busy="true"] { cursor: progress; }
+.action-button:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+.action-icon, .action-glyph { display: grid; place-items: center; flex: none; }
+.action-icon { position: relative; }
+.action-button[aria-busy="true"] .action-glyph, .action-pending-label { opacity: 0; }
+.action-progress { position: absolute; inset: 0; display: grid; place-content: center; }
+
+.action-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  inline-size: max-content;
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-2);
+  border: 0;
+  border-radius: 1rem;
+  background: var(--tooltip-surface);
+  color: var(--tooltip-text);
+  overflow-wrap: anywhere;
+  font-size: var(--type-secondary);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-ui);
+}
+.action-tooltip:popover-open { display: flex; flex-wrap: wrap; align-items: center; }
+.shortcut-label {
+  border-radius: .55rem;
+  padding: .06em .45em;
+  background: var(--tooltip-key-surface);
+  color: var(--tooltip-text);
+  font: inherit;
+}
+@media (any-pointer: coarse) {
+  .action-button[data-size="compact"] { min-block-size: var(--control-size); }
+  .action-button[data-icon-only][data-size="compact"] { inline-size: var(--control-size); }
+}

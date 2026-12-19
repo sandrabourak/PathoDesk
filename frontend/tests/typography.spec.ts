@@ -199,7 +199,7 @@ test("clinical headings align with ghost template buttons and every report field
   const heading = editor.getByRole("heading", { name: "Gross description" });
   const trigger = editor.getByRole("button", { name: "Open templates for Gross description" });
   await expect(heading).toHaveCSS("font-size", "16px");
-  await expect(trigger).toHaveAttribute("title", "Open gross description template");
+  await expect(trigger).not.toHaveAttribute("title");
   await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const center = async (target: typeof trigger) => {
     const box = (await target.boundingBox())!;
@@ -208,13 +208,17 @@ test("clinical headings align with ghost template buttons and every report field
   expect(Math.abs(await center(heading) - await center(trigger))).toBeLessThan(1);
   await trigger.hover();
   await expect(trigger).toHaveCSS("background-color", "rgb(247, 247, 248)");
+  await expect(page.getByRole("tooltip")).toHaveText("Open gross description template");
   await gross.focus();
   await gross.press("Shift+Tab");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveCSS("outline-style", "solid");
   await trigger.press("Enter");
-  await expect(page.getByRole("dialog", { name: / template$/ })).toBeVisible();
+  const template = page.getByRole("dialog", { name: / template$/ });
+  await expect(template).toBeVisible();
+  if (await template.getByRole("tooltip").isVisible()) await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
+  await expect(template).toBeHidden();
 
   const micro = editor.getByRole("textbox", { name: "Microscopic description" });
   const paragraph = "Synthetic microscopy shows a tubulovillous architecture, with pseudostratification and intracytoplasmic mucin.";

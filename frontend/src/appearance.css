@@ -97,6 +97,10 @@
   --specimen-context: var(--surface-secondary);
   --disabled-surface: var(--surface-secondary);
   --disabled-text: var(--text-secondary);
+  --tooltip-surface: var(--text-primary);
+  --tooltip-text: var(--surface-workspace);
+  --tooltip-key-surface: color-mix(in srgb, var(--tooltip-text) 20%, var(--tooltip-surface));
+  --destructive-pressed: color-mix(in srgb, black 20%, var(--destructive-hover));
 }
 
 /* Root font size follows the browser. The preset changes role tokens only. */

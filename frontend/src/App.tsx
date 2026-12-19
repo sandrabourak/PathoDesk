@@ -1,4 +1,6 @@
 import { useAccess } from "./access";
+import { Button, IconButton } from "./actions";
+import { shortcuts, useShortcut } from "./shortcuts";
 import { PersonalSettings } from "./WorkspaceAppearance";
 import { ReferralFields, caseFormValues } from "./ReferralFields";
 import { CaseAssignment } from "./ClinicalAccess";
@@ -298,10 +300,9 @@ function SectionField({ section, value, change, openTemplate, onRemove, placehol
       {(openTemplate || onRemove) && <div className="report-field-actions">
         {onRemove && <button className="button report-section-toggle" type="button"
           aria-label={`Remove ${name.toLowerCase()} section`} disabled={readOnly} onClick={onRemove}>Remove</button>}
-        {openTemplate && <button className="icon-button template-trigger" type="button"
-        title={`Open ${name.toLowerCase()} template`} aria-label={`Open templates for ${name}`} disabled={readOnly} onClick={openTemplate}>
-        <Icon name="template" size={17} />
-        </button>}
+        {openTemplate && <IconButton className="template-trigger" icon="template"
+          tooltip={`Open ${name.toLowerCase()} template`} label={`Open templates for ${name}`}
+          disabled={readOnly} onClick={openTemplate} />}
       </div>}
     </div>
     <textarea id={id} rows={section === "diagnosis" ? 3 : 2}
@@ -442,6 +443,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const [modal, setModal] = useState<EditorModal>(null);
   const [target, setTarget] = useState<{ specimenId: string; section: Section } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [savingManually, setSavingManually] = useState(false);
+  const shortcutScope = useRef<HTMLElement>(null);
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<SpecimenName[]>([]);
   const activeRequest = useRef(false);
@@ -1133,12 +1136,23 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     }
   }
 
+  const saveAvailable = view === "report" && Boolean(draft) && revision !== undefined && canReadReports &&
+    writable && dirty && !busy && !modal && !target && !decision && !historyOpen && !historyPreview;
+  const canSaveNow = () => saveAvailable && !activeRequest.current && !backgroundSave.current &&
+    !navigationPending.current && !decisionResolver.current && !document.querySelector("dialog:modal");
+  useShortcut(shortcuts.saveDraft, shortcutScope, canSaveNow, save,
+    view === "report" && canReadReports && Boolean(draft));
+
   function save() {
+    if (!canSaveNow()) return;
+    setSavingManually(true);
     void perform(async () => {
       try { await saveWorkingCopy(); }
       catch (cause) {
         if (persistent) setSaveFailed(true);
         throw cause;
+      } finally {
+        setSavingManually(false);
       }
     });
   }
@@ -1451,7 +1465,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       </nav>
       {access.can("case.register") && <button className="button primary nav-new" type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> {canReadReports ? "New report" : "Register case"}</button>}
     </div></header>
-    <main className="workspace" id="workspace">
+    <main className="workspace" id="workspace" ref={shortcutScope}>
       <div className={view === "report" ? "workspace-heading report-workspace-heading" : "workspace-heading"}>
         <div><p className="breadcrumb">{view === "report" ? <>
           <button type="button" onClick={() => void navigate({ page: "reports" })}>Reports</button>
@@ -1485,8 +1499,10 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
                 setPriorAddendaReviewed(false);
                 setModal("finalize");
               }}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>}
-          {revision !== undefined && <button className="button secondary" onClick={save} disabled={busy || !dirty || !writable}>
-            {persistent ? (busy && dirty ? "Saving…" : "Save draft") : "Save for this session"}</button>}
+          {revision !== undefined && <Button onClick={save} disabled={!writable} pending={savingManually}
+            aria-disabled={!saveAvailable || backgroundSave.current} shortcut={shortcuts.saveDraft}
+            tooltip={persistent ? shortcuts.saveDraft.label : "Save for this session"}>
+            {persistent ? "Save draft" : "Save for this session"}</Button>}
           <button className="button secondary" onClick={() => {
             setPreviewVersion(!revisionMetadata ? reportAccess?.current_issued_version_id ?? undefined : undefined);
             setModal("preview");

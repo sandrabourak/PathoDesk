@@ -74,7 +74,10 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(page.getByLabel("Microscopic description", { exact: true })).toHaveValue("Synthetic fragment 🧪.");
   await expect(page.getByLabel("Reporting pathologist")).toHaveAttribute("readonly", "");
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic report details.");
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const shortcutSave = page.waitForResponse(response => response.request().method() === "PUT" &&
+    /\/api\/persistent\/reports\/[^/]+\/draft$/.test(response.url()));
+  await page.keyboard.press("ControlOrMeta+s");
+  expect((await shortcutSave).ok()).toBe(true);
   await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Save and continue in another tab" })).toHaveCount(0);
   const autosaveComments = page.getByLabel("Comments", { exact: true });
@@ -134,6 +137,10 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
     await expect(reader.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
     await expect(reader.getByLabel("Microscopic description", { exact: true })).toHaveAttribute("readonly", "");
     await expect(reader.getByRole("button", { name: "Save draft", exact: true })).toBeDisabled();
+    const writes: string[] = [];
+    reader.on("request", request => { if (request.method() === "PUT") writes.push(request.url()); });
+    await reader.getByLabel("Microscopic description", { exact: true }).press("ControlOrMeta+s");
+    expect(writes).toEqual([]);
   } finally {
     await secondSession.close();
   }

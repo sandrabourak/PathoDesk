@@ -19,11 +19,17 @@ test("expired work stays hidden and only the same user recovers the working copy
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Unsaved synthetic private draft");
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "PUT" && request.url().includes("/api/reports/drafts/")) writes.push(request.url());
+  });
 
   account = 0;
   await refresh();
   await expect(page.getByRole("heading", { name: "Workspace locked" })).toBeVisible();
   await expect(comments).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+s");
+  expect(writes).toEqual([]);
 
   account = 1;
   await refresh();
@@ -33,6 +39,8 @@ test("expired work stays hidden and only the same user recovers the working copy
   await refresh();
   await expect(page.getByText("Synthetic 2", { exact: true })).toBeVisible();
   await expect(comments).not.toHaveValue("Unsaved synthetic private draft");
+  await page.keyboard.press("ControlOrMeta+s");
+  expect(writes).toEqual([]);
 });
 
 test("the branded authentication page covers service failure, retry and signed-out reflow", async ({ page }) => {

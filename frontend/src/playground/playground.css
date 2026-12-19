@@ -1,0 +1,38 @@
+.playground { max-inline-size: 68rem; }
+.playground .pathodesk-logo { font-size: min(var(--size-wordmark), 12vw); }
+.playground header p, .playground-secondary { color: var(--text-secondary); font-size: var(--type-secondary); }
+.playground header h1 { margin-block: var(--space-3) var(--space-1); }
+.playground-controls, .playground-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--interaction-gap);
+  align-items: end;
+}
+.playground-controls { margin-block: var(--space-card); }
+.playground-actions { align-items: center; }
+.playground-controls .field { flex: 1 1 11rem; }
+.playground-example { min-inline-size: 0; }
+.playground-example[data-narrow="true"] { max-inline-size: 23rem; }
+.playground-example section { border-block-start: 1px solid var(--border-decorative); padding-block: var(--space-card); }
+.playground-example h2 { font-size: var(--type-section); margin-block-end: var(--space-3); }
+.playground-actions + .playground-actions, .playground-secondary, .playground-feedback { margin-block-start: var(--space-2); }
+.playground-feedback { min-block-size: 1lh; }
+.playground-narrative {
+  margin-block-start: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-secondary);
+  border-radius: var(--radius-control);
+  font-size: var(--type-narrative);
+  line-height: var(--leading-report);
+}
+.playground-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+.playground-icons li, .playground-icon-name { display: flex; align-items: center; gap: var(--interaction-gap); }
+.playground-icons li { flex-wrap: wrap; padding: var(--space-1) var(--space-2); background: var(--surface-secondary); }
+.playground-icon-name { flex: 1; }
+.playground-icon-name code { font-size: var(--type-secondary); }

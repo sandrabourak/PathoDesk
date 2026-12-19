@@ -125,6 +125,10 @@ sufficient separation. Tooltips support keyboard focus and pointer hover, includ
 available shortcuts, and carry no essential validation or clinical context. Maintain
 discoverable shortcuts with safe activation and browser/OS conflict checks.
 
+Phase 13.3A uses compact, high-contrast tooltip bubbles with a distinct shortcut label
+when the active action supports the binding. Save draft uses the existing guarded save
+action. See the [interaction component contract](PHASE_13_INTERACTION_COMPONENTS.md).
+
 In 13.3 the development-only playground uses the actual reusable production components
 with synthetic examples across appearances, typography, spacing, buttons, icons,
 fields, dates, dropdowns, tables, tabs, dialogs, focus, validation, read-only, empty,
