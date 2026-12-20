@@ -286,8 +286,8 @@ test("interface color pairs meet their text and control contrast thresholds", as
       ],
       largeAndControls: [
         contrast(styles(".pathodesk-logo__desk").color, white),
-        contrast(field.borderColor, white),
-        contrast(field.borderColor, diagnosisSurface),
+        contrast(field.borderBottomColor, white),
+        contrast(field.borderBottomColor, diagnosisSurface),
         contrast(trigger.color, diagnosisSurface),
         contrast(trigger.color, white),
         contrast(iconSurface.color, white),

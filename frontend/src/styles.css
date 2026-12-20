@@ -166,14 +166,14 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .field > label, .field-label, legend { font-size: var(--size-label); font-weight: var(--weight-regular); color: var(--text-secondary); }
 .field-required > .field-label { color: var(--text-primary); font-weight: var(--weight-medium); }
 .required-marker { color: var(--contextual-action-foreground); }
-.field-help { color: var(--text-secondary); font-size: var(--type-secondary); margin: 0; }
+.field-help { color: var(--text-secondary); font-size: var(--type-secondary); font-weight: var(--weight-regular); margin: 0; }
 .field > .field-help { margin-block-start: calc(.25rem - var(--label-gap)); }
 .field :is(input, textarea, select), .report-field textarea {
-  display: block; width: 100%; min-width: 0; min-height: var(--field-size); border: 1px solid var(--border-field);
+  display: block; width: 100%; min-width: 0; min-height: var(--field-size); border: 1px solid var(--border-field); border-bottom-color: var(--border-field-edge);
   padding: var(--action-padding-block) var(--space-3); border-radius: var(--radius-control); background: var(--surface-editable); color: var(--text-primary); font-size: var(--type-action); font-weight: var(--weight-regular);
 }
 .field :is([type="checkbox"], [type="radio"]) { display: inline-block; width: auto; min-height: 0; accent-color: var(--action-fill); }
-.field :is(input, select, textarea):not(:disabled, [readonly], [aria-invalid="true"], :focus):hover { border-color: var(--border-field-hover); }
+.field :is(input, select, textarea):not(:disabled, [readonly], [aria-invalid="true"], :focus):hover { border-color: var(--border-field-hover); border-bottom-color: var(--border-field-edge); }
 .field :is(input, select, textarea):disabled { background: var(--disabled-surface); color: var(--disabled-text); cursor: not-allowed; }
 .field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--feedback-error); }
 .field input[type="date"] { padding-inline: 8px; }
@@ -192,18 +192,29 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 :is(.field, .report-field) textarea { resize: vertical; overflow: auto; min-height: 4.5rem; line-height: var(--leading-report); }
 :is(.field, .report-field) .resizable-textarea { min-height: 0; }
 .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.modal.calendar-modal { width: min(94vw, max(290px, 17rem)); }
-.calendar-modal :is(.modal-header, .modal-scroll, .modal-footer) { padding: var(--space-2); }
-.calendar-modal .modal-scroll { overflow: visible; }
-.calendar-modal .calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 4.25rem) auto; gap: var(--space-1); align-items: start; }
-.calendar-navigation .selector-input > svg { display: none; }
-.calendar-navigation .strict-selector input { padding-inline: var(--space-1); }
+.modal.calendar-modal { position: fixed; width: min(calc(100vw - 16px), max(290px, 18.125rem)); box-shadow: 0 4px 14px var(--overlay); }
+.modal.calendar-modal :is(.modal-scroll, .modal-footer) { padding: .75rem; }
+.modal.calendar-modal::backdrop { background: transparent; }
+.calendar-modal .modal-scroll { overflow: visible; container-type: inline-size; }
+.calendar-modal .calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 5rem) auto; gap: var(--space-1); align-items: start; }
+@container (max-width: 15rem) {
+  .calendar-modal .calendar-navigation { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .calendar-navigation .strict-selector:not(.period-year) { grid-area: 1 / 1 / 2 / -1; }
+  .calendar-navigation .calendar-previous { grid-area: 2 / 1; }
+  .calendar-navigation .period-year { grid-area: 2 / 2; }
+}
+.calendar-navigation .selector-input > svg { inset-inline: auto .35rem; transform: rotate(90deg); }
+.calendar-navigation .strict-selector input { padding-inline: var(--space-1) 1.15rem; }
 .calendar-navigation .strict-selector .field { gap: 0; }
 .calendar-navigation .field-error { position: absolute; top: 100%; z-index: 2; background: var(--surface-dialog); padding: var(--space-1); }
 .calendar-previous svg { transform: rotate(180deg); }
 .calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .125rem; text-align: center; }
-.calendar-days > span { font-size: var(--type-secondary); overflow-wrap: anywhere; }
-.calendar-days .action-button[data-size] { min-inline-size: 0; padding-inline: 0; }
+.calendar-days > span { font-size: var(--type-secondary); font-weight: var(--weight-regular); overflow-wrap: anywhere; }
+.calendar-days .action-button[data-size] { min-inline-size: 0; padding-inline: 0; font-size: var(--type-action); font-weight: var(--weight-regular); }
+@media (any-pointer: coarse) {
+  .modal.calendar-modal { width: min(calc(100vw - 16px), max(350px, 18.125rem)); }
+  .calendar-days .action-button[data-size] { min-height: var(--control-size); }
+}
 .calendar-days [aria-current="date"] { font-weight: var(--weight-semibold); text-decoration: underline; }
 .standard-select, .selector-input { display: grid; position: relative; min-width: 0; width: 100%; }
 .standard-select select { appearance: none; padding-inline-end: 2rem; }
@@ -215,9 +226,27 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .selector-empty { font-size: var(--type-secondary); color: var(--text-secondary); }
 .strict-selector ul:empty { display: none; }
 .specimen-name-field.strict-selector [role="listbox"] { border-color: var(--border-decorative); box-shadow: 0 3px 8px var(--overlay); }
-.specimen-name-field.strict-selector [role="option"] { min-height: var(--action-compact-size); align-content: center; padding: 2px var(--space-2); overflow-wrap: anywhere; }
+.specimen-name-field.strict-selector [role="option"] {
+  min-height: var(--action-compact-size); align-content: center; padding: 2px var(--space-2);
+  font-size: var(--type-action); font-weight: var(--weight-regular); line-height: 1.4286; overflow-wrap: break-word;
+}
+.specimen-name-field.strict-selector [role="listbox"] {
+  inline-size: max(100%, min(15rem, var(--selector-space, 100%)));
+  inset-inline-start: var(--selector-shift, 0px);
+}
+.calendar-navigation .strict-selector [role="listbox"] { inline-size: 100%; inset-inline-start: 0; max-height: min(11rem, 42vh); }
+.calendar-navigation .strict-selector.period-year [role="listbox"] {
+  min-inline-size: max(5.5rem, calc(5ch + 2rem)); inset-inline: auto 0;
+  --year-row-height: max(var(--action-compact-size), calc(var(--type-action) * 1.4286 + 4px));
+}
+.calendar-navigation .period-year [role="option"] {
+  height: var(--year-row-height); white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums;
+}
+.calendar-navigation .year-spacer { block-size: calc(var(--year-row-height) * var(--spacer-rows)); }
+
 @media (any-pointer: coarse) {
   .specimen-name-field.strict-selector [role="option"] { min-height: var(--control-size); }
+  .calendar-navigation .strict-selector.period-year [role="listbox"] { --year-row-height: var(--control-size); }
 }
 [data-field-density="compact"] .field > textarea { min-height: var(--field-compact-writing-size); padding-block: var(--space-1); }
 :is(.field, .report-field) :is(input, select, textarea):focus { border-color: var(--action-fill); }
@@ -378,7 +407,7 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .selected-field + .selected-field { border-top: 1px solid var(--border-decorative); }
 .choice-group, .range-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .choice-group legend, .range-fields legend { margin-bottom: 5px; }
-.choice-group label { display: inline-flex; gap: 6px; align-items: center; margin: 3px 14px 3px 0; font-size: var(--size-ui); }
+.choice-group label { display: inline-flex; gap: 6px; align-items: center; margin: 3px 14px 3px 0; font-size: var(--type-action); font-weight: var(--weight-regular); }
 .choice-group input { accent-color: var(--action-fill); width: 16px; height: 16px; margin: 0; }
 .range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .template-preview { margin-top: var(--space-4); padding-block-start: var(--space-3); border-top: 1px solid var(--border-decorative); }

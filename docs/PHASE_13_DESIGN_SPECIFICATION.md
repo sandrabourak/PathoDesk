@@ -147,12 +147,11 @@ period. Preserve field-specific bounds, accessible labels and current-period ann
 Strict suggestion panels use compact wrapping rows, larger touch targets and internal
 scrolling for keyboard navigation.
 
-Phase 13.3B applies a dedicated field outline on neutral editable surfaces. Use
-34 CSS px desktop fields and 32 px where the compact case layout calls for them.
-Keep editable, read-only, focused, disabled and invalid states distinguishable.
-Required labels use primary text with medium weight and an accent asterisk.
-Optional labels use regular secondary text. Associate persistent helper text
-and inline errors, and focus the first invalid field on a failed submission.
+Phase 13.3B uses a soft decorative outline and a contrasting functional
+bottom edge on neutral writable surfaces. The exact appearance tokens are recorded in
+the [interaction component guide](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
+Use the compact action role for control values, choice labels and calendar days, and
+the secondary role for weekdays and field help.
 
 Calendar dates use DD.MM.YYYY entry, explicit disambiguation and a Monday-first
 picker. Standard selects use a placeholder and chevron. Searchable selectors

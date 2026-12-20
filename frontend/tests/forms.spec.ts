@@ -34,6 +34,9 @@ test("forms validate at submission and use explicit searchable and native select
   await search.press("ArrowDown");
   await search.press("Enter");
   await expect(search).toHaveValue("Synthetic University Hospital");
+  await expect(search).toHaveCSS("font-size", "14px");
+  await expect(service).toHaveCSS("font-size", "14px");
+  await expect(last).toHaveCSS("font-size", "14px");
   await expect(form.getByText("Synthetic form accepted locally.")).toHaveCount(0);
   await search.fill("missing");
   await expect(form.getByText("No matching options.")).toBeVisible();
@@ -43,6 +46,22 @@ test("forms validate at submission and use explicit searchable and native select
   await expect(search).toHaveValue("");
   await form.getByRole("button", { name: "Review example" }).click();
   await expect(form.getByText("Synthetic form accepted locally.")).toBeVisible();
+
+  await page.setViewportSize({ width: 1050, height: 900 });
+  await page.getByRole("button", { name: "Case workspace" }).click();
+  const institution = page.getByRole("combobox", { name: "Referring institution" });
+  await institution.click();
+  const panel = page.getByRole("listbox", { name: "Referring institution options" });
+  const control = (await institution.boundingBox())!;
+  const bounds = (await panel.boundingBox())!;
+  expect(bounds.width).toBeGreaterThan(control.width);
+  expect(bounds.width).toBeGreaterThanOrEqual(240);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(1050);
+  const option = panel.getByRole("option").first();
+  await expect(option).toHaveCSS("font-size", "14px");
+  await expect(option).toHaveCSS("font-weight", "400");
+  expect((await option.boundingBox())!.height).toBe(30);
+  await page.screenshot({ path: testInfo.outputPath("narrow-search-options.png") });
 });
 
 test("dates preserve segments, distinguish ambiguity and operate inside patient dialogs", async ({ page }, testInfo) => {
@@ -58,7 +77,7 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
     await expect(date).toHaveValue(output);
     await expect(date).not.toHaveAttribute("aria-invalid");
   }
-  for (const input of ["31.02.1990", "29.02.2025", "21.02.07", "21.02.20071", "01.01.0000", "21.12.2026"]) {
+  for (const input of ["31.02.1990", "29.02.2025", "21.02.07", "01.01.0000", "21.12.2026"]) {
     await date.fill(input);
     await date.press("Tab");
     await expect(date).toHaveValue(input);
@@ -91,11 +110,22 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
   await expect(picker.getByRole("status")).toHaveText("December 1920");
   await expect(date).toHaveValue("01.12.2007");
   await page.screenshot({ path: testInfo.outputPath("calendar.png") });
+  await year.click();
+  const options = picker.getByRole("listbox", { name: "Year options" });
+  await expect(options.getByRole("option", { name: "1920", exact: true })).toBeVisible();
+  expect(await options.getByRole("option").count()).toBeLessThanOrEqual(40);
+  expect((await options.boundingBox())!.width).toBeGreaterThanOrEqual(88);
+  await expect(options.getByRole("option", { name: "1920", exact: true })).toHaveCSS("white-space", "nowrap");
+  await expect(options.getByRole("option", { name: "1920", exact: true })).toHaveCSS("font-size", "14px");
+  await page.screenshot({ path: testInfo.outputPath("year-dropdown.png") });
+  await year.press("ArrowDown");
+  await year.press("Enter");
+  await expect(picker.getByRole("status")).toHaveText("December 1921");
   const month = picker.getByRole("combobox", { name: "Month" });
   await month.fill("13");
   await month.press("Enter");
   await expect(month).toHaveAttribute("aria-invalid", "true");
-  await expect(picker.getByRole("status")).toHaveText("December 1920");
+  await expect(picker.getByRole("status")).toHaveText("December 1921");
   await month.fill("dEc");
   await page.screenshot({ path: testInfo.outputPath("calendar-period-options.png") });
   await month.press("Enter");
@@ -104,7 +134,7 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
   await expect(date).toHaveValue("");
   await expect(date).not.toHaveAttribute("aria-invalid");
   await expect(picker).toBeVisible();
-  await expect(picker.getByRole("status")).toHaveText("December 1920");
+  await expect(picker.getByRole("status")).toHaveText("December 1921");
   await expect(picker.getByRole("button", { pressed: true })).toHaveCount(0);
   await picker.getByRole("button", { name: "Close", exact: true }).click();
   await form.getByRole("button", { name: "Example patient registration" }).click();
@@ -156,21 +186,39 @@ test("textarea growth is bounded and keeps manual height", async ({ page }, test
 
 test("forms retain contrast and dialog containment in all appearances and narrow layouts", async ({ page }, testInfo) => {
   const form = await openForms(page);
-  for (const [appearance, size] of [
-    ["hematoxylin-light", "comfortable"], ["hematoxylin-dark", "compact"],
-    ["eosin-light", "large"], ["eosin-dark", "extra-large"],
+  for (const [appearance, size, outline, hover, edge] of [
+    ["hematoxylin-light", "comfortable", "220, 220, 224", "196, 196, 204", "142, 142, 150"],
+    ["hematoxylin-dark", "compact", "53, 64, 87", "70, 83, 106", "115, 125, 142"],
+    ["eosin-light", "large", "220, 220, 224", "196, 196, 204", "142, 142, 150"],
+    ["eosin-dark", "extra-large", "59, 60, 66", "77, 78, 86", "115, 116, 124"],
   ]) {
     await page.getByLabel("Appearance").selectOption(appearance);
     await page.getByLabel("Reading size").selectOption(size);
-    const ratio = await form.getByLabel("Last name").evaluate(el => {
+    const field = form.getByLabel("Last name");
+    await page.mouse.move(0, 0);
+    await expect(field).toHaveCSS("border-top-color", `rgb(${outline})`);
+    await expect(field).toHaveCSS("border-bottom-color", `rgb(${edge})`);
+    await field.hover();
+    await expect(field).toHaveCSS("border-top-color", `rgb(${hover})`);
+    await expect(field).toHaveCSS("border-bottom-color", `rgb(${edge})`);
+    const ratio = await field.evaluate(el => {
       function luminance(value: string) {
         return value.match(/\d+/g)!.slice(0, 3).map(Number).map(value => value / 255)
           .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
           .reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
       }
-      const { borderTopColor, backgroundColor } = getComputedStyle(el);
-      const pair = [luminance(borderTopColor), luminance(backgroundColor)];
-      return (Math.max(...pair) + .05) / (Math.min(...pair) + .05);
+      const { borderBottomColor, backgroundColor } = getComputedStyle(el);
+      const sample = document.createElement("span");
+      el.parentElement!.append(sample);
+      const surfaces = ["--surface-secondary", "--surface-dialog"].map(token => {
+        sample.style.color = `var(${token})`;
+        return getComputedStyle(sample).color;
+      });
+      sample.remove();
+      return Math.min(...[backgroundColor, ...surfaces].map(surface => {
+        const pair = [luminance(borderBottomColor), luminance(surface)];
+        return (Math.max(...pair) + .05) / (Math.min(...pair) + .05);
+      }));
     });
     expect(ratio).toBeGreaterThanOrEqual(3);
     await page.screenshot({ path: testInfo.outputPath(`forms-${appearance}.png`), fullPage: true });
@@ -188,4 +236,100 @@ test("forms retain contrast and dialog containment in all appearances and narrow
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await form.getByLabel("Last name").scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("forms-narrow.png") });
+});
+
+test("guided date typing, segment changes and ambiguous clipboard input", async ({ page, context }, testInfo) => {
+  const form = await openForms(page);
+  const date = form.getByLabel("Collection date", { exact: true });
+  for (const [keys, display] of [
+    ["21022007", "21.02.2007"], ["2122007", "21.02.2007"], ["21122007", "21.12.2007"],
+    ["01012000", "01.01.2000"], ["1.2.2007", "01.02.2007"],
+  ]) {
+    await date.press("ControlOrMeta+a");
+    await date.press("Backspace");
+    await date.pressSequentially(keys);
+    await expect(date).toHaveValue(display);
+    await date.pressSequentially("123");
+    await expect(date).toHaveValue(display);
+  }
+  await date.press("ControlOrMeta+a");
+  for (const [invalid, display] of [["21.13.2007", "21.13.2007"], ["01.01.0000", "01.01.0000"], ["21.32.2024", "21.03.2"]]) {
+    await date.pressSequentially(invalid);
+    await date.press("Enter");
+    await expect(date).toHaveValue(display);
+    await expect(date).toHaveAccessibleDescription(/Please enter a valid date/);
+    await date.press("ControlOrMeta+a");
+    await date.press("Backspace");
+  }
+  await date.pressSequentially("212");
+  await expect(date).toHaveValue("21.02.");
+  await expect(date).toHaveCSS("outline-style", "solid");
+  await page.screenshot({ path: testInfo.outputPath("guided-date-entry.png") });
+  await date.pressSequentially("2007");
+  await date.press("Home");
+  await date.press("Shift+ArrowRight");
+  await date.press("Shift+ArrowRight");
+  await date.pressSequentially("31");
+  await expect(date).toHaveValue("31.02.2007");
+  await date.press("Enter");
+  await expect(date).toHaveAccessibleDescription(/Please enter a valid date/);
+  await expect(date).toHaveCSS("border-bottom-color", "rgb(141, 41, 57)");
+  await form.getByLabel("Last name", { exact: true }).fill("Synthetic");
+  await form.getByLabel("Service").selectOption("surgery");
+  await form.getByRole("button", { name: "Review example" }).click();
+  await expect(form.getByText("Synthetic form accepted locally.")).toHaveCount(0);
+  await date.press("Home");
+  await date.press("Delete");
+  await date.press("2");
+  await expect(date).toHaveValue("21.02.2007");
+  await date.press("Tab");
+  await expect(date).not.toHaveAttribute("aria-invalid");
+
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("2122007"));
+  await date.press("ControlOrMeta+a");
+  await date.press("ControlOrMeta+v");
+  await date.press("Enter");
+  const clarification = form.getByRole("group", { name: "Possible dates" });
+  await expect(clarification.getByRole("button")).toHaveCount(2);
+  await clarification.getByRole("button", { name: "21.02.2007" }).click();
+  await expect(date).toHaveValue("21.02.2007");
+
+  const trigger = form.getByRole("button", { name: "Open calendar" });
+  await trigger.click();
+  const picker = page.getByRole("dialog", { name: "Choose a date" });
+  const control = (await trigger.boundingBox())!;
+  const bounds = (await picker.boundingBox())!;
+  expect(bounds.width).toBe(290);
+  expect(bounds.y).toBeGreaterThanOrEqual(control.y + control.height);
+  expect(bounds.y - control.y - control.height).toBeLessThan(24);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(900);
+  await picker.getByRole("button", { name: "22.02.2007" }).click();
+  await expect(date).toHaveValue("22.02.2007");
+  await expect(trigger).toBeFocused();
+
+  await page.setViewportSize({ width: 800, height: 520 });
+  await trigger.evaluate(element => element.scrollIntoView({ block: "end" }));
+  await trigger.click();
+  const lowControl = (await trigger.boundingBox())!;
+  const above = (await picker.boundingBox())!;
+  expect(above.y).toBeGreaterThanOrEqual(0);
+  expect(above.y + above.height).toBeLessThanOrEqual(lowControl.y + 2);
+  await picker.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await trigger.click();
+  const narrow = (await picker.boundingBox())!;
+  expect(narrow.x).toBeGreaterThanOrEqual(0);
+  expect(narrow.x + narrow.width).toBeLessThanOrEqual(320);
+  expect(narrow.y + narrow.height).toBeLessThanOrEqual(640);
+  const narrowYear = picker.getByRole("combobox", { name: "Year" });
+  await narrowYear.fill("2007");
+  const yearOption = picker.getByRole("option", { name: "2007", exact: true });
+  await expect(yearOption).toHaveCSS("white-space", "nowrap");
+  expect(await yearOption.evaluate(option => option.scrollWidth)).toBeLessThanOrEqual(
+    await yearOption.evaluate(option => option.clientWidth),
+  );
+  await yearOption.click();
 });

@@ -28,13 +28,81 @@ export function dateCandidates(digits: string) {
     `${prefix.slice(0, dayLength)}.${prefix.slice(dayLength)}.${year}`,
   )).filter((date): date is string => date !== null))];
 }
-export function maskPatientDate(input: string): string | null {
+export function pastedPatientDate(input: string): string | null {
   const date = input.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return displayPatientDate(date);
-  if (!/^[\d.]*$/.test(date)) return null;
-  const digits = date.replaceAll(".", "");
-  if (digits.length > 8) return null;
-  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join(".");
+  if (/^\d{0,2}(?:[./]\d{0,2}(?:[./]\d{0,4})?)?$/.test(date)) return date.replaceAll("/", ".");
+  if (!/^\d{3,8}$/.test(date)) return null;
+  const candidates = dateCandidates(date);
+  if (candidates.length > 1 || date.length < 8 && !candidates.length) return date;
+  return candidates.length === 1 ? displayPatientDate(candidates[0]) :
+    [date.slice(0, 2), date.slice(2, 4), date.slice(4)].join(".");
+}
+
+type DateSegments = [day: string, month: string, year: string];
+const dateSegmentCapacity = [2, 2, 4] as const;
+
+export function editPatientDate(value: string, start: number, end: number, key: string) {
+  if (value && start === 0 && end === value.length && /^[0-9]$/.test(key)) return editPatientDate("", 0, 0, key);
+  const parts = value.split(".");
+  const segments: DateSegments = [parts[0] ?? "", parts[1] ?? "", parts[2] ?? ""];
+  // An unresolved compact paste has no established segment boundaries.
+  if (segments[0].length > 2) {
+    if (start !== 0 || end !== value.length) {
+      if (key === "Backspace" && start === end) start = Math.max(0, start - 1);
+      else if (key === "Delete" && start === end) end++;
+      const text = key === "Backspace" || key === "Delete" ? value.slice(0, start) + value.slice(end) : value;
+      return { text, caret: start };
+    }
+    segments[0] = "";
+  }
+  const offsets = [0, segments[0].length + 1, segments[0].length + segments[1].length + 2];
+  const removing = key === "Backspace" || key === "Delete";
+  if (removing && start === end) {
+    if (key === "Backspace") {
+      if (!start) return { text: value, caret: start };
+      start -= value[start - 1] === "." ? 2 : 1;
+    } else {
+      end += value[end] === "." ? 2 : 1;
+    }
+  }
+  if (start <= 0 && end >= value.length && removing) return { text: "", caret: 0 };
+  const segment = start >= offsets[2] ? 2 : start >= offsets[1] ? 1 : 0;
+  const index = Math.max(0, start - offsets[segment]);
+  if ((key === "." || key === "/") && segment === 2 && segments[2].length > 0 && segments[2].length < 4) {
+    return { text: value, caret: start, invalidSeparator: true };
+  }
+  let last = Math.max(parts.length - 1, segment);
+  for (const [i, offset] of offsets.entries()) {
+    const from = Math.max(start - offset, 0);
+    const to = Math.max(end - offset, from);
+    segments[i] = segments[i].slice(0, from) + segments[i].slice(to);
+  }
+  let next = segment;
+  let caret = index;
+  const current = segments[segment];
+  if (!removing) {
+    if (key === "." || key === "/") {
+      if (segment < 2 && current.length && Number(current) > 0 && Number(current) <= (segment ? 12 : 31)) {
+        segments[segment] = current.padStart(2, "0");
+        next++;
+        caret = 0;
+      }
+    } else if (current.length < dateSegmentCapacity[segment]) {
+      segments[segment] = current.slice(0, index) + key + current.slice(index);
+      caret++;
+      const part = segments[segment];
+      if (segment < 2 && (part.length === 2 || Number(part) > (segment ? 1 : 3))) {
+        segments[segment] = part.padStart(2, "0");
+        next++;
+        caret = 0;
+      }
+    }
+  }
+  last = Math.max(last, next);
+  if (segments.every(part => !part)) return { text: "", caret: 0 };
+  const text = segments.slice(0, last + 1).join(".");
+  return { text, caret: segments.slice(0, next).reduce((sum, part) => sum + part.length + 1, caret) };
 }
 export function todayCalendar(persistent: boolean) {
   const parts = new Intl.DateTimeFormat("en", { year: "numeric", month: "2-digit", day: "2-digit",

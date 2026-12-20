@@ -1,11 +1,11 @@
-import { useId, useState, type ComponentPropsWithRef } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ComponentPropsWithRef } from "react";
 import type { SpecimenName } from "./report";
 import { IconButton } from "./actions";
 import { Field, Icon } from "./ui";
 
-function SelectorInput(props: ComponentPropsWithRef<"input">) {
+function SelectorInput({ periodIcon, ...props }: ComponentPropsWithRef<"input"> & { periodIcon?: boolean }) {
   return <span className="selector-input">
-    <Icon name="search" size="small" />
+    <Icon name={periodIcon ? "chevron" : "search"} size="small" />
     <input {...props} />
   </span>;
 }
@@ -69,6 +69,8 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [firstVisible, setFirstVisible] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
   const query = value.trim().toLowerCase().replace(/\s+/g, " ");
   const matches = period ? (open ? catalog.filter(period.filter).map(entry => ({ entry, rank: 0 })) : []) : catalog.map(entry => ({ entry, rank: selector
     ? (entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
@@ -77,11 +79,51 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
       || a.entry.name.localeCompare(b.entry.name));
   const visible = open && !disabled && (selector || matches.length > 0);
   const Control = selector ? SelectorInput : "input";
+  const virtual = Boolean(period?.numeric) && matches.length > 40;
+  const first = virtual ? Math.min(Math.max(0, firstVisible - 5), matches.length - 40) : 0;
+  const last = virtual ? first + 40 : matches.length;
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const field = list?.parentElement;
+    if (!selector || period || !list || !field || !visible) return;
+    function fitPanel() {
+      if (!field || !list) return;
+      const trigger = field.getBoundingClientRect();
+      const bounds = field.closest("dialog")?.getBoundingClientRect();
+      const left = Math.max(8, (bounds?.left ?? 0) + 8);
+      const right = Math.min(document.documentElement.clientWidth, bounds?.right ?? Infinity) - 8;
+      const target = Math.min(Math.max(trigger.width, 240), right - left);
+      list.style.setProperty("--selector-space", `${target}px`);
+      list.style.setProperty("--selector-shift", `${Math.min(0, right - trigger.left - target)}px`);
+    }
+    fitPanel();
+    window.addEventListener("resize", fitPanel);
+    return () => window.removeEventListener("resize", fitPanel);
+  }, [selector, period, visible]);
+
+  function scrollToOption(index: number) {
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      const option = document.getElementById(`${listId}-${index}`);
+      if (option) scrollOption(listId, option);
+      else if (list) {
+        const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
+        if (height) list.scrollTop = index * height;
+      }
+    });
+  }
 
   function openSelector(input: HTMLInputElement) {
     input.select();
     setOpen(true);
-    if (period) requestAnimationFrame(() => scrollOption(listId, document.getElementById(listId)?.querySelector('[aria-selected="true"]')));
+    if (period) requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (!list) return;
+      const index = catalog.filter(period.filter).findIndex(entry => entry === selected);
+      const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
+      if (index >= 0 && height && period.numeric) list.scrollTop = Math.max(0, index * height - list.clientHeight / 2);
+    });
   }
 
   function choose(entry: T) {
@@ -90,16 +132,16 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
     setActive(-1);
   }
 
-  return <div className={`specimen-name-field${selector ? " strict-selector" : ""}`}>
+  return <div className={`specimen-name-field${selector ? " strict-selector" : ""}${period?.numeric ? " period-year" : ""}`}>
     <Field label={label} hiddenLabel={Boolean(period)} error={error} required={required}
       action={clear && selected ? <IconButton icon="close" size="compact" label={`Clear ${label}`} disabled={disabled} onClick={clear} /> : undefined}>
-      <Control role="combobox" aria-autocomplete="list" aria-expanded={visible} disabled={disabled}
+      <Control {...(period ? { periodIcon: true } : {})} role="combobox" aria-autocomplete="list" aria-expanded={visible} disabled={disabled}
       aria-required={required} placeholder={selector && !period ? "Search…" : undefined} inputMode={period?.numeric ? "numeric" : undefined}
       aria-controls={visible ? listId : undefined}
-      aria-activedescendant={visible && matches[active] ? `${listId}-${active}` : undefined}
+      aria-activedescendant={visible && active >= first && active < last ? `${listId}-${active}` : undefined}
       autoComplete="off" value={value}
       onFocus={event => { if (selector) openSelector(event.currentTarget); }}
-      onChange={event => { onEdit(event.target.value); setActive(-1); setOpen(true); }}
+      onChange={event => { onEdit(event.target.value); setActive(-1); setFirstVisible(0); if (listRef.current) listRef.current.scrollTop = 0; setOpen(true); }}
       onClick={event => {
         if (selector && !open) openSelector(event.currentTarget);
         else setOpen(true);
@@ -123,7 +165,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           const next = event.key === "ArrowDown" ? Math.min(current + 1, matches.length - 1)
             : current < 0 ? matches.length - 1 : Math.max(current - 1, 0);
           setActive(next);
-          requestAnimationFrame(() => scrollOption(listId, document.getElementById(`${listId}-${next}`)));
+          scrollToOption(next);
         }
         if (event.key === "Enter" && visible && matches[active]) {
           event.preventDefault();
@@ -136,10 +178,21 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           else if (!selector) onFinish?.();
         }
       }} /></Field>
-    {visible && <ul id={listId} role="listbox" aria-label={suggestionsLabel}>
-      {matches.map(({ entry }, index) => <li key={index} id={`${listId}-${index}`} role="option"
-        data-active={index === active || undefined} aria-selected={selector ? selected === entry : index === active} onMouseDown={event => event.preventDefault()}
-        onClick={() => choose(entry)}>{entry.name}</li>)}
+    {visible && <ul ref={listRef} id={listId} role="listbox" aria-label={suggestionsLabel} onScroll={event => {
+      if (!virtual) return;
+      const list = event.currentTarget;
+      const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
+      if (height) setFirstVisible(Math.floor(list.scrollTop / height));
+    }}>
+      {first > 0 && <li role="presentation" className="year-spacer" style={{ "--spacer-rows": first } as CSSProperties} />}
+      {matches.slice(first, last).map(({ entry }, position) => {
+        const index = first + position;
+        return <li key={index} id={`${listId}-${index}`} role="option"
+          aria-posinset={virtual ? index + 1 : undefined} aria-setsize={virtual ? matches.length : undefined}
+          data-active={index === active || undefined} aria-selected={selector ? selected === entry : index === active}
+          onMouseDown={event => event.preventDefault()} onClick={() => choose(entry)}>{entry.name}</li>;
+      })}
+      {last < matches.length && <li role="presentation" className="year-spacer" style={{ "--spacer-rows": matches.length - last } as CSSProperties} />}
     </ul>}
     {selector && visible && matches.length === 0 && <p className="selector-empty" role="status">No matching options.</p>}
   </div>;

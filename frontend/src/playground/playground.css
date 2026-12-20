@@ -48,7 +48,9 @@
   margin: 0;
 }
 .playground-status svg { color: var(--text-secondary); }
-.form-example-choices { display: flex; flex-wrap: wrap; gap: var(--interaction-gap); }
+.form-example-choices { display: flex; flex-wrap: wrap; gap: var(--interaction-gap); border: 0; margin: 0; padding: 0; font-size: var(--type-action); font-weight: var(--weight-regular); }
+.form-example-choices legend { padding: 0; margin-bottom: var(--space-1); }
+.form-example-choices label { display: inline-flex; gap: var(--space-1); align-items: center; }
 .form-example-choices input { accent-color: var(--action-fill); }
 .playground-context { margin-block-start: var(--interaction-gap); }
 .playground-context label { font-size: var(--type-secondary); color: var(--text-secondary); }

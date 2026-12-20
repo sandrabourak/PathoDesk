@@ -20,9 +20,10 @@ export function DecisionDialog({ decision, choose }: { decision: Decision; choos
 
 export { Icon } from "./icons";
 
-export function Modal({ title, subtitle, close, size = "", width, children, initialFocus, returnFocus }: {
+export function Modal({ title, subtitle, close, size = "", width, children, initialFocus, returnFocus, compactAnchor }: {
   title: string; subtitle?: string; close: () => void; size?: string; children: ReactNode;
   width?: "small" | "medium" | "large";
+  compactAnchor?: RefObject<HTMLElement | null>;
   initialFocus?: RefObject<HTMLElement | null>; returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -32,21 +33,49 @@ export function Modal({ title, subtitle, close, size = "", width, children, init
     const dialog = ref.current;
     const previous = document.activeElement;
     dialog?.showModal();
-    initialFocus?.current?.focus();
+    function positionCompactDialog() {
+      const anchor = compactAnchor?.current;
+      if (!dialog || !anchor) return;
+      const origin = anchor.getBoundingClientRect();
+      const bounds = dialog.getBoundingClientRect();
+      const gap = 8;
+      const below = origin.bottom + gap;
+      const above = origin.top - gap - bounds.height;
+      const availableWidth = document.documentElement.clientWidth;
+      const availableHeight = document.documentElement.clientHeight;
+      const anchorVisible = origin.bottom > 0 && origin.top < availableHeight;
+      const top = !anchorVisible ? undefined : below + bounds.height <= availableHeight - gap
+        ? below : above >= gap ? above : undefined;
+      if (top === undefined) {
+        dialog.style.removeProperty("inset");
+        dialog.style.removeProperty("margin");
+      } else {
+        const left = Math.max(gap, Math.min(origin.left, availableWidth - bounds.width - gap));
+        dialog.style.inset = `${top}px auto auto ${left}px`;
+        dialog.style.margin = "0";
+      }
+    }
+    const observer = compactAnchor && dialog ? new ResizeObserver(positionCompactDialog) : undefined;
+    if (dialog) observer?.observe(dialog);
+    if (compactAnchor) window.addEventListener("resize", positionCompactDialog);
+    positionCompactDialog();
+    initialFocus?.current?.focus(compactAnchor ? { preventScroll: true } : undefined);
     return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", positionCompactDialog);
       dialog?.close();
       if (previous instanceof HTMLElement && previous.isConnected && !previous.matches(":disabled, [inert]")) previous.focus();
       else returnFocus?.current?.focus();
     };
-  }, [initialFocus, returnFocus]);
+  }, [initialFocus, returnFocus, compactAnchor]);
   return (
-    <dialog ref={ref} className={`modal ${size}`} data-dialog-width={width} aria-labelledby={titleId}
+    <dialog ref={ref} className={`modal ${size}`} data-dialog-width={width} aria-labelledby={compactAnchor ? undefined : titleId} aria-label={compactAnchor ? title : undefined}
       aria-describedby={subtitle ? subtitleId : undefined}
       onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
-      <header className="modal-header">
+      {!compactAnchor && <header className="modal-header">
         <div><h2 id={titleId}>{title}</h2>{subtitle && <p id={subtitleId}>{subtitle}</p>}</div>
         <IconButton icon="close" label="Close dialog" onClick={close} />
-      </header>
+      </header>}
       {children}
     </dialog>
   );

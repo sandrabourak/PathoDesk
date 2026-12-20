@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "./actions";
-import { calendarDate, dateCandidates, displayPatientDate, maskPatientDate } from "./patientRegistration";
+import { calendarDate, dateCandidates, displayPatientDate, editPatientDate, pastedPatientDate } from "./patientRegistration";
 import { Field, Modal } from "./ui";
 import { SearchableField } from "./SpecimenNameField";
 
@@ -53,8 +53,8 @@ function isoDay(day: Date) {
     String(day.getUTCDate()).padStart(2, "0")].join("-");
 }
 
-function CalendarPicker({ selected, today, min, max, clear, close, choose }: {
-  selected: string | null; today: string; min: string; max: string;
+function CalendarPicker({ selected, today, min, max, clear, close, choose, anchor }: {
+  anchor: React.RefObject<HTMLElement | null>; selected: string | null; today: string; min: string; max: string;
   close: () => void; clear?: () => void; choose: (value: string) => void;
 }) {
   const clamp = (date: string) => date < min ? min : date > max ? max : date;
@@ -88,7 +88,7 @@ function CalendarPicker({ selected, today, min, max, clear, close, choose }: {
     setActive(clamp(isoDay(dayAt(target.getUTCFullYear(), target.getUTCMonth() + 1,
       Math.min(day, dayAt(target.getUTCFullYear(), target.getUTCMonth() + 2, 0).getUTCDate())))));
   }
-  return <Modal title="Choose a date" size="calendar-modal" close={close} initialFocus={activeButton}>
+  return <Modal title="Choose a date" compactAnchor={anchor} size="calendar-modal" close={close} initialFocus={activeButton}>
     <div className="modal-scroll form-stack">
       <div className="calendar-navigation">
         <IconButton label="Previous month" icon="arrow" size="compact" className="calendar-previous"
@@ -136,11 +136,12 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
   const [open, setOpen] = useState(false);
   const [candidates, setCandidates] = useState<string[]>([]);
   const [localError, setLocalError] = useState("");
+  const [composition, setComposition] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
-  const autoValue = useRef<string | undefined>(undefined);
+  const rejectedSeparator = useRef<string | undefined>(undefined);
 
   function commit(date: string) {
-    autoValue.current = undefined;
+    rejectedSeparator.current = undefined;
     setCandidates([]);
     setLocalError("");
     onChange(date ? displayPatientDate(date) : "");
@@ -157,7 +158,7 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
   function finish() {
     const raw = value.trim();
     const digits = raw.replace(/\./g, "");
-    const options = (raw === digits || autoValue.current === raw) ? dateCandidates(digits) : [];
+    const options = raw === digits ? dateCandidates(digits) : [];
     if (options.length > 1) {
       setCandidates(options);
       problem("Choose the intended date.");
@@ -168,45 +169,70 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
     else if (raw) problem(check(valid ?? raw));
     else setLocalError("");
   }
+  function edit(text: string) {
+    rejectedSeparator.current = undefined;
+    setCandidates([]);
+    setLocalError(/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(text) ? check(text) : "");
+    onChange(text);
+  }
+  function applyKey(input: HTMLInputElement, start: number, end: number, key: string) {
+    if (rejectedSeparator.current === value && start === value.length && end === start && /^\d$/.test(key)) {
+      input.value = value;
+      input.setSelectionRange(start, start);
+      return;
+    }
+    const result = editPatientDate(value, start, end, key);
+    input.value = result.text;
+    input.setSelectionRange(result.caret, result.caret);
+    if (result.invalidSeparator) {
+      rejectedSeparator.current = value;
+      problem(invalidCalendarDate);
+    } else {
+      edit(result.text);
+    }
+  }
   return <div className="calendar-field">
     <Field label={label} required={required} error={error || localError} help="DD.MM.YYYY"
       action={<IconButton icon="calendar" size="compact" label={pickerLabel} onClick={() => setOpen(true)} />}>
       <input ref={inputRef} name={name} inputMode="numeric" required={nativeRequired}
-        placeholder="DD.MM.YYYY" value={value}
+        placeholder="DD.MM.YYYY" value={composition ?? value}
         onChange={event => {
           const input = event.currentTarget;
+          const native = event.nativeEvent as InputEvent;
+          if (native.isComposing) { setComposition(input.value); return; }
           const raw = input.value;
-          const edit = event.nativeEvent as InputEvent;
-          if (edit.isComposing) { onChange(raw); return; }
-          const explicit = /[./]/.test(edit.data ?? "");
-          const automatic = !explicit && (/^\d*$/.test(raw) || (value === autoValue.current && /^[\d.]*$/.test(raw)));
-          // Keep the ambiguous digit count visibly unsegmented until the user chooses.
-          const digits = raw.replace(/\./g, "");
-          const pastedIso = /^\d{4}-\d{2}-\d{2}$/.test(raw);
-          const text = pastedIso ? displayPatientDate(raw) :
-            automatic && digits.length !== 7 ? maskPatientDate(raw) ?? raw : automatic ? digits : raw;
-          autoValue.current = automatic ? text : undefined;
-          setCandidates([]);
-          if (localError) setLocalError(check(text));
-          onChange(text);
-          if (text !== raw && !edit.isComposing) {
-            const before = raw.slice(0, input.selectionStart ?? raw.length).replace(/\D/g, "").length;
-            let caret = 0;
-            for (let seen = 0; caret < text.length && seen < before; caret++) if (/\d/.test(text[caret])) seen++;
-            input.value = text;
-            input.setSelectionRange(caret, caret);
+          const caret = input.selectionStart ?? raw.length;
+          const inserting = native.inputType === "insertText" && /^[0-9./]$/.test(native.data ?? "");
+          const deleting = native.inputType?.startsWith("delete");
+          if (inserting || deleting) {
+            const start = inserting ? caret - 1 : caret;
+            const key = inserting ? native.data! : "Delete";
+            applyKey(input, start, value.length - (raw.length - caret), key);
+            return;
           }
+          const text = pastedPatientDate(raw);
+          if (text !== null) edit(text);
+          else problem(invalidCalendarDate);
+        }}
+        onCompositionStart={() => setComposition(value)}
+        onCompositionEnd={event => {
+          setComposition(undefined);
+          const text = pastedPatientDate(event.currentTarget.value.normalize("NFKC"));
+          if (text !== null) edit(text);
+          else problem(invalidCalendarDate);
         }}
         onKeyDown={event => {
-          const input = event.currentTarget;
-          const caret = input.selectionStart;
-          if (caret === null || caret !== input.selectionEnd || event.nativeEvent.isComposing) return;
-          if (event.key === "Enter" && dateCandidates(value).length > 1) {
+          if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+          if (event.key === "Enter" && (check(value) || dateCandidates(value).length > 1)) {
             event.preventDefault();
             finish();
+            return;
           }
-          if (event.key === "Backspace" && input.value[caret - 1] === ".") input.setSelectionRange(caret - 1, caret - 1);
-          if (event.key === "Delete" && input.value[caret] === ".") input.setSelectionRange(caret, caret + 2);
+          if (!/^(?:[0-9./]|Backspace|Delete)$/.test(event.key)) return;
+          const input = event.currentTarget;
+          if (input.selectionStart === null || input.selectionEnd === null) return;
+          event.preventDefault();
+          applyKey(input, input.selectionStart, input.selectionEnd, event.key);
         }} onBlur={finish} />
     </Field>
     {candidates.length > 0 && <div role="group" aria-label="Possible dates">
@@ -216,7 +242,7 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
         inputRef.current?.focus();
       }}>{displayPatientDate(date)}</Button>)}
     </div>}
-    {open && <CalendarPicker selected={calendarDate(value)} today={today} min={min} max={max}
+    {open && <CalendarPicker anchor={inputRef} selected={calendarDate(value)} today={today} min={min} max={max}
       clear={required || nativeRequired ? undefined : () => commit("")}
       close={() => setOpen(false)} choose={date => { if (!check(date)) { commit(date); setOpen(false); } }} />}
   </div>;

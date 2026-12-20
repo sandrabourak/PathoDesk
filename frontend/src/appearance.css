@@ -11,7 +11,9 @@
   --text-secondary: #65656e;
   --border-decorative: #e2e2e6;
   --border-control: #777780;
-  --border-field: #8e8e96;
+  --border-field: #dcdce0;
+  --border-field-hover: #c4c4cc;
+  --border-field-edge: #8e8e96;
   --action-foreground: #ffffff;
   --hover-neutral: #f5f5f7;
   --pressed-neutral: #ededf0;
@@ -45,7 +47,9 @@
 [data-appearance="hematoxylin-dark"], [data-appearance="eosin-dark"] {
   color-scheme: dark;
   --border-control: #88919f;
-  --border-field: #737d8e;
+  --border-field: #354057;
+  --border-field-hover: #46536a;
+  --border-field-edge: #737d8e;
   --action-foreground: #171719;
   --feedback-error: #ffc0c9;
   --feedback-error-surface: #44252c;
@@ -80,7 +84,9 @@
   --pressed-neutral: #2b3446;
 }
 [data-appearance="eosin-dark"] {
-  --border-field: #73747c;
+  --border-field: #3b3c42;
+  --border-field-hover: #4d4e56;
+  --border-field-edge: #73747c;
   --surface-workspace: #202124;
   --surface-secondary: #191a1d;
   --surface-elevated: #26272b;
@@ -107,7 +113,6 @@
   --focus-ring: var(--action-fill);
   --navigation-selected: var(--selection-surface);
   --contextual-action-foreground: var(--action-fill);
-  --border-field-hover: color-mix(in srgb, var(--border-field) 87%, var(--border-control));
   --navigation-selected-text: var(--contextual-action-foreground);
   --specimen-context: var(--surface-secondary);
   --disabled-surface: var(--surface-secondary);
