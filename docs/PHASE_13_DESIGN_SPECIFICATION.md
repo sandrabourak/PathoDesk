@@ -141,9 +141,19 @@ and label, existing dimensions and radius, and semantic current-page indication.
 Use hover, pressed and keyboard-focus feedback without a persistent accent notch.
 The playground illustrates this treatment before production navigation migration.
 
-Phase 13.3B acceptance includes reducing the visual weight of text-field outlines.
-Use the lightest accessible combination of an outline and surface differentiation.
-Editable, read-only, focused, disabled and invalid states must remain distinguishable.
+Phase 13.3B applies a dedicated field outline on neutral editable surfaces. Use
+34 CSS px desktop fields and 32 px where the compact case layout calls for them.
+Keep editable, read-only, focused, disabled and invalid states distinguishable.
+Required labels use primary text with medium weight and an accent asterisk.
+Optional labels use regular secondary text. Associate persistent helper text
+and inline errors, and focus the first invalid field on a failed submission.
+
+Calendar dates use DD.MM.YYYY entry, explicit disambiguation and a Monday-first
+picker. Standard selects use a placeholder and chevron. Searchable selectors
+have an editable query and require explicit identity selection. Clinical text
+areas grow to a bounded size and preserve manual height in the editing context.
+Native dialogs use responsive 390, 640 or 1040 px targets with an internally
+scrollable body. See the [form component contract](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
 
 In 13.3 the development-only playground uses the actual reusable production components
 with synthetic examples across appearances, typography, spacing, buttons, icons,

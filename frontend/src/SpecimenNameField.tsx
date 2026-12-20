@@ -1,6 +1,14 @@
-import { useId, useState } from "react";
+import { useId, useState, type ComponentPropsWithRef } from "react";
 import type { SpecimenName } from "./report";
-import { Field } from "./ui";
+import { IconButton } from "./actions";
+import { Field, Icon } from "./ui";
+
+function SelectorInput(props: ComponentPropsWithRef<"input">) {
+  return <span className="selector-input">
+    <Icon name="search" size="small" />
+    <input {...props} />
+  </span>;
+}
 
 function distance(first: string, second: string): number {
   const rows = Array.from({ length: first.length + 1 }, (_, row) =>
@@ -49,20 +57,25 @@ export function SpecimenNameField({ value, catalog, onEdit, onSelect }: {
     onCancel={() => setPending(null)} />;
 }
 
-export function SearchableField<T extends { name: string }>({ label, suggestionsLabel, value, catalog, onEdit, onSelect, onFinish, onCancel }: {
+export function SearchableField<T extends { name: string }>({ label, suggestionsLabel, value, catalog, onEdit, onSelect, onFinish, onCancel,
+  selector, error, required, disabled, clear, selected }: {
   label: string; suggestionsLabel: string; value: string; catalog: readonly T[];
   onEdit: (name: string) => void; onSelect: (entry: T) => void;
   onFinish?: () => void; onCancel?: () => void;
+  selector?: boolean; error?: string; required?: boolean; disabled?: boolean;
+  clear?: () => void; selected?: T;
 }) {
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const query = value.trim().toLowerCase().replace(/\s+/g, " ");
-  const matches = catalog.map(entry => ({ entry, rank: score(entry.name.toLowerCase(), query) }))
+  const matches = catalog.map(entry => ({ entry, rank: selector
+    ? (entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
     .filter(item => Number.isFinite(item.rank))
     .sort((a, b) => a.rank - b.rank || (query ? a.entry.name.length - b.entry.name.length : 0)
       || a.entry.name.localeCompare(b.entry.name));
-  const visible = open && matches.length > 0;
+  const visible = open && !disabled && (selector || matches.length > 0);
+  const Control = selector ? SelectorInput : "input";
 
   function choose(entry: T) {
     onSelect(entry);
@@ -70,17 +83,24 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
     setActive(-1);
   }
 
-  return <div className="specimen-name-field">
-    <Field label={label}><input role="combobox" aria-autocomplete="list" aria-expanded={visible}
+  return <div className={`specimen-name-field${selector ? " strict-selector" : ""}`}>
+    <Field label={label} error={error} required={required}
+      action={clear && selected ? <IconButton icon="close" size="compact" label={`Clear ${label}`} disabled={disabled} onClick={clear} /> : undefined}>
+      <Control role="combobox" aria-autocomplete="list" aria-expanded={visible} disabled={disabled}
+      aria-required={required} placeholder={selector ? "Search…" : undefined}
       aria-controls={visible ? listId : undefined}
       aria-activedescendant={visible && matches[active] ? `${listId}-${active}` : undefined}
       autoComplete="off" value={value}
+      onFocus={event => { if (selector) { event.currentTarget.select(); setOpen(true); } }}
       onChange={event => { onEdit(event.target.value); setActive(-1); setOpen(true); }}
-      onClick={() => setOpen(true)}
+      onClick={event => { if (selector && !open) event.currentTarget.select(); setOpen(true); }}
       onBlur={() => { setOpen(false); setActive(-1); onFinish?.(); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
-        if (event.key === "Escape") { setOpen(false); setActive(-1); onCancel?.(); }
+        if (event.key === "Escape") {
+          if (selector && visible) { event.preventDefault(); event.stopPropagation(); }
+          setOpen(false); setActive(-1); onCancel?.();
+        }
         if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {
           event.preventDefault();
           setOpen(true);
@@ -92,17 +112,18 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
         if (event.key === "Enter" && visible && matches[active]) {
           event.preventDefault();
           choose(matches[active].entry);
-        } else if (event.key === "Enter" && onFinish) {
+        } else if (event.key === "Enter" && (onFinish && !selector || selector && visible)) {
           event.preventDefault();
           setOpen(false);
           setActive(-1);
-          onFinish();
+          if (!selector) onFinish?.();
         }
       }} /></Field>
     {visible && <ul id={listId} role="listbox" aria-label={suggestionsLabel}>
-      {matches.map(({ entry }, index) => <li key={entry.name} id={`${listId}-${index}`} role="option"
-        aria-selected={index === active} onMouseDown={event => event.preventDefault()}
+      {matches.map(({ entry }, index) => <li key={index} id={`${listId}-${index}`} role="option"
+        data-active={index === active || undefined} aria-selected={selector ? selected === entry : index === active} onMouseDown={event => event.preventDefault()}
         onClick={() => choose(entry)}>{entry.name}</li>)}
     </ul>}
+    {selector && visible && matches.length === 0 && <p className="selector-empty" role="status">No matching options.</p>}
   </div>;
 }

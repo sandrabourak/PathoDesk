@@ -1,6 +1,6 @@
 import {
-  ArrowRight, CalendarDays, Check, ChevronRight, Clipboard, Ellipsis, Eye, FileText,
-  History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, UserRound,
+  ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Clipboard, Ellipsis, Eye, FileText,
+  History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, Search, UserRound,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -29,6 +29,8 @@ export const icons = {
   close: X,
   calendar: CalendarDays,
   chevron: ChevronRight,
+  dropdown: ChevronDown,
+  search: Search,
   more: Ellipsis,
   arrow: ArrowRight,
   check: Check,

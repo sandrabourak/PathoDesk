@@ -71,6 +71,12 @@ maintenance, compatibility, security and licensing review.
 
 ## Forms and calendar dates
 
+Use the [Phase 13.3B shared form controls](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
+Give required labels an accent asterisk and form-level legend. Use quieter
+optional labels and keep entered text readable. Allow users to complete values
+before validating, then report a nonempty invalid value on blur. Submission
+reveals missing requirements and moves focus to the first invalid field.
+
 Use persistent labels, explicit required or optional status, input modes appropriate to the
 data, and a logical tab order. Support normal typing, selection, pasting and corrections.
 Allow partial values during editing. Give timely contextual feedback for definitively invalid

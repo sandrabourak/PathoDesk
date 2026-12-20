@@ -163,24 +163,53 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .field-error { color: var(--feedback-error); margin: 0; font-size: var(--size-label); }
 .field [aria-invalid="true"] { border-color: var(--feedback-error); }
 .patient-calendar { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-.field > label, .field-label, legend { font-size: var(--size-label); font-weight: var(--weight-medium); color: var(--text-primary); }
+.field > label, .field-label, legend { font-size: var(--size-label); font-weight: var(--weight-regular); color: var(--text-secondary); }
+.field-required > .field-label { color: var(--text-primary); font-weight: var(--weight-medium); }
+.required-marker { color: var(--contextual-action-foreground); }
+.field-help { color: var(--text-secondary); font-size: var(--type-secondary); margin: 0; }
+.field > .field-help { margin-block-start: calc(.25rem - var(--label-gap)); }
 .field :is(input, textarea, select), .report-field textarea {
-  display: block; width: 100%; min-width: 0; min-height: var(--touch-size); border: 1px solid var(--border-control);
-  padding: var(--control-padding) var(--space-3); border-radius: var(--radius-control); background: var(--surface-editable); color: var(--text-primary); font-size: var(--type-action); font-weight: var(--weight-regular);
+  display: block; width: 100%; min-width: 0; min-height: var(--field-size); border: 1px solid var(--border-field);
+  padding: var(--action-padding-block) var(--space-3); border-radius: var(--radius-control); background: var(--surface-editable); color: var(--text-primary); font-size: var(--type-action); font-weight: var(--weight-regular);
 }
+.field :is([type="checkbox"], [type="radio"]) { display: inline-block; width: auto; min-height: 0; accent-color: var(--action-fill); }
+.field :is(input, select, textarea):not(:disabled, [readonly], [aria-invalid="true"], :focus):hover { border-color: var(--border-control); }
+.field :is(input, select, textarea):disabled { background: var(--disabled-surface); color: var(--disabled-text); cursor: not-allowed; }
+.field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--feedback-error); }
 .field input[type="date"] { padding-inline: 8px; }
-[data-field-density="compact"] .field > :is(input, select) {
+[data-field-density="compact"] .field :is(input, select):not([type="checkbox"], [type="radio"]) {
   min-height: var(--field-compact-size);
   padding-block: var(--action-padding-block);
 }
 [data-field-density="compact"] .field :is(label, .field-label) { color: var(--text-secondary); font-size: var(--type-secondary); font-weight: var(--weight-regular); }
+[data-field-density="compact"] .field-required .field-label,
+[data-field-density="compact"] .field-required .field-label label { color: var(--text-primary); font-weight: var(--weight-medium); }
 @media (any-pointer: coarse) {
-  [data-field-density="compact"] .field > :is(input, select) { min-height: var(--control-size); }
+  .field :is(input, select):not([type="checkbox"], [type="radio"]),
+  [data-field-density="compact"] .field :is(input, select):not([type="checkbox"], [type="radio"]) { min-height: var(--control-size); }
 }
 .field :is(input, textarea)[readonly] { background: var(--surface-readonly); }
 :is(.field, .report-field) textarea { resize: vertical; overflow: auto; min-height: 4.5rem; line-height: var(--leading-report); }
+:is(.field, .report-field) .resizable-textarea { min-height: 0; }
+.calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 5rem) auto; gap: var(--space-1); align-items: end; }
+.calendar-previous svg { transform: rotate(180deg); }
+.calendar-month { font-size: var(--type-secondary); color: var(--text-secondary); }
+.calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .125rem; text-align: center; }
+.calendar-days > span { font-size: var(--type-secondary); overflow-wrap: anywhere; }
+.calendar-days .action-button[data-size] { min-inline-size: 0; padding-inline: 0; }
+.calendar-days [aria-current="date"] { font-weight: var(--weight-semibold); text-decoration: underline; }
+.standard-select, .selector-input { display: grid; position: relative; min-width: 0; width: 100%; }
+.standard-select select { appearance: none; padding-inline-end: 2rem; }
+.standard-select > svg, .selector-input > svg { position: absolute; pointer-events: none; color: var(--icon-foreground); align-self: center; }
+.standard-select > svg { inset-inline-end: var(--space-2); align-self: center; }
+.strict-selector input { padding-inline-start: 2rem; }
+.selector-input > svg { inset-inline-start: var(--space-2); }
+.strict-selector [role="option"][data-active] { background: var(--navigation-selected); }
+.selector-empty { font-size: var(--type-secondary); color: var(--text-secondary); }
+.strict-selector ul:empty { display: none; }
 [data-field-density="compact"] .field > textarea { min-height: var(--field-compact-writing-size); padding-block: var(--space-1); }
 :is(.field, .report-field) :is(input, select, textarea):focus { border-color: var(--action-fill); }
+.field :is(input, select, textarea)[aria-invalid="true"]:focus { border-color: var(--feedback-error); }
 :is(.field, .report-field) :is(input, select, textarea):focus-visible { outline-width: 2px; outline-offset: 1px; }
 :is(.field, .report-field) :is(input, textarea)::placeholder { color: var(--text-placeholder); opacity: 1; font-weight: var(--weight-regular); }
 
@@ -275,6 +304,10 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .modal { border: 1px solid var(--border-decorative); border-radius: var(--radius-card); padding: 0; color: var(--text-primary); background: var(--surface-dialog);
   width: min(94vw, 740px); max-width: none; max-height: min(94dvh, 1050px); overflow: auto; }
 .modal[open], .modal form { display: flex; flex-direction: column; min-height: 0; }
+.modal[data-dialog-width="small"] { width: min(94vw, 390px); }
+.modal[data-dialog-width="medium"] { width: min(94vw, 640px); }
+.modal[data-dialog-width="large"] { width: min(94vw, 1040px); }
+.modal[data-dialog-width] :is(.modal-header, .modal-footer) { flex-shrink: 0; }
 .modal::backdrop { background: var(--overlay); }
 .modal-header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3);
   border-bottom: 1px solid var(--border-decorative); padding: var(--space-4) var(--space-card); }
@@ -443,8 +476,9 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .patient-modal .form-stack { gap: var(--space-2); }
 .patient-modal .field { gap: var(--space-1); }
 .patient-modal .field :is(input, select) { min-height: calc(2.25rem + var(--layout-adjust)); padding-block: var(--space-1); }
-.patient-modal .field-required .field-label { color: var(--text-secondary); }
-.patient-modal .field-required input { border-color: var(--border-control); }
+@media (any-pointer: coarse) {
+  .patient-modal .field :is(input, select):not([type="checkbox"], [type="radio"]) { min-height: var(--control-size); }
+}
 .patient-modal .field-required input:focus { border-color: var(--action-fill); }
 .patient-modal .field [aria-invalid="true"], .patient-modal .field [aria-invalid="true"]:focus {
   border-color: var(--feedback-error);

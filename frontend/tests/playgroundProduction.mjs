@@ -8,7 +8,7 @@ const artifacts = await readdir(new URL("../dist/", import.meta.url), { recursiv
 assert(!artifacts.some(name => /playground/i.test(name)));
 for (const name of artifacts.filter(name => /\.(?:html|css|js)$/.test(name))) {
   const content = await readFile(new URL(`../dist/${name.replaceAll("\\", "/")}`, import.meta.url), "utf8");
-  assert(!/component-playground|save-example|Example saved in this preview|playground-controls|Synthetic case workspace|name:"(?:microscope|flask-conical)"/i.test(content), name);
+  assert(!/component-playground|save-example|Example saved in this preview|playground-controls|Synthetic case workspace|Example patient registration|name:"(?:microscope|flask-conical)"/i.test(content), name);
 }
 
 const server = await preview({ root, preview: { host: "127.0.0.1", port: 0, strictPort: true, proxy: {} } });

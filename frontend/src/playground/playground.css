@@ -48,6 +48,8 @@
   margin: 0;
 }
 .playground-status svg { color: var(--text-secondary); }
+.form-example-choices { display: flex; flex-wrap: wrap; gap: var(--interaction-gap); }
+.form-example-choices input { accent-color: var(--action-fill); }
 .playground-context { margin-block-start: var(--interaction-gap); }
 .playground-context label { font-size: var(--type-secondary); color: var(--text-secondary); }
 
@@ -87,7 +89,7 @@
 .composition-patient { justify-content: space-between; flex-wrap: wrap; padding: var(--space-2) var(--space-4); background: var(--surface-readonly); border-radius: var(--radius-control); }
 .composition-patient strong { font-weight: var(--weight-medium); }
 .composition-content h3 { font-size: var(--type-section); font-weight: var(--weight-medium); }
-.composition-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.16fr); gap: var(--space-4); margin-block: var(--space-2) var(--space-3); }
+.composition-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.16fr); align-items: start; gap: var(--space-4); margin-block: var(--space-2) var(--space-3); }
 .composition-specimen-heading, .composition-footer { justify-content: space-between; flex-wrap: wrap; }
 .composition-table { overflow: auto; }
 .composition-table table { inline-size: 100%; min-inline-size: 28rem; border-collapse: collapse; text-align: left; }

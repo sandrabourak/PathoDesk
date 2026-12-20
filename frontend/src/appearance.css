@@ -11,6 +11,7 @@
   --text-secondary: #65656e;
   --border-decorative: #e2e2e6;
   --border-control: #777780;
+  --border-field: #8e8e96;
   --action-foreground: #ffffff;
   --hover-neutral: #f5f5f7;
   --pressed-neutral: #ededf0;
@@ -44,6 +45,7 @@
 [data-appearance="hematoxylin-dark"], [data-appearance="eosin-dark"] {
   color-scheme: dark;
   --border-control: #88919f;
+  --border-field: #737d8e;
   --action-foreground: #171719;
   --feedback-error: #ffc0c9;
   --feedback-error-surface: #44252c;
@@ -78,6 +80,7 @@
   --pressed-neutral: #2b3446;
 }
 [data-appearance="eosin-dark"] {
+  --border-field: #73747c;
   --surface-workspace: #202124;
   --surface-secondary: #191a1d;
   --surface-elevated: #26272b;
@@ -128,6 +131,7 @@
   --control-padding: calc(.5rem + var(--layout-adjust));
   --control-size: calc(2.75rem + var(--layout-adjust));
   --field-compact-size: calc(2rem + var(--layout-adjust));
+  --field-size: calc(2.125rem + var(--layout-adjust));
   --field-compact-writing-size: calc(4.125rem + var(--layout-adjust));
   --label-gap: calc(.375rem + var(--layout-adjust));
   --interaction-gap: calc(.5rem + var(--layout-adjust));

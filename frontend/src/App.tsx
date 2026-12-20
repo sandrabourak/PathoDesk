@@ -1,4 +1,5 @@
 import { useAccess } from "./access";
+import { ResizableTextarea } from "./ResizableTextarea";
 import { Button, IconButton } from "./actions";
 import { shortcuts, useShortcut } from "./shortcuts";
 import { PersonalSettings } from "./WorkspaceAppearance";
@@ -287,9 +288,9 @@ function SpecimenWorkspace({ draft, selected, select, update, add, catalog, onSp
   </section>;
 }
 
-function SectionField({ section, value, change, openTemplate, onRemove, placeholder, readOnly }: {
+function SectionField({ section, value, change, openTemplate, onRemove, placeholder, readOnly, resizeContext }: {
   section: Section; value: string; change: (value: string) => void; openTemplate?: () => void;
-  onRemove?: () => void; placeholder?: string; readOnly?: boolean;
+  onRemove?: () => void; placeholder?: string; readOnly?: boolean; resizeContext?: string;
 }) {
   const id = useId();
   const name = sectionNames[section];
@@ -305,7 +306,9 @@ function SectionField({ section, value, change, openTemplate, onRemove, placehol
           disabled={readOnly} onClick={openTemplate} />}
       </div>}
     </div>
-    <textarea id={id} rows={section === "diagnosis" ? 3 : 2}
+    <ResizableTextarea id={id} resizeContext={resizeContext}
+      rows={section === "gross_description" || section === "microscopic_description" ? 4 :
+        section === "diagnosis" || section === "clinical_information" ? 3 : 2}
       placeholder={placeholder ?? `Enter ${name.toLowerCase()}…`} value={value} readOnly={readOnly}
       onChange={event => change(event.target.value)} />
   </div>;
@@ -341,7 +344,7 @@ function OptionalFindingField({ specimen, section, update, openTemplate, hasSave
   }
 
   return expanded || value
-    ? <SectionField section={section} value={value} readOnly={readOnly} openTemplate={openTemplate} onRemove={remove}
+    ? <SectionField section={section} value={value} readOnly={readOnly} resizeContext={specimenId} openTemplate={openTemplate} onRemove={remove}
       placeholder={section === "immunohistochemistry" ? "Enter immunohistochemical findings..." : `Enter ${name.toLowerCase()} findings...`}
       change={text => update(previous => setExpanded(updateSection(previous, specimenId, section, text), true))} />
     : <button className="button report-section-toggle" type="button" disabled={readOnly} onClick={() => update(previous => setExpanded(previous, true))}>
@@ -357,6 +360,7 @@ function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosi
   function field(section: Section, withTemplate = false) {
     const specimenId = selected?.id ?? "";
     return <SectionField key={section} section={section} readOnly={readOnly} value={sectionText(draft, specimenId, section)}
+      resizeContext={`${draft.reportId}:${section === "diagnosis" || section === "clinical_information" || section === "comments" ? "" : specimenId}`}
       change={value => update(previous => updateSection(previous, specimenId, section, value))}
       openTemplate={withTemplate && can("template.use") && (selected || sectionContributions(draft, specimenId, section).length)
         ? () => onTemplate(section) : undefined} />;
@@ -1644,7 +1648,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           return <div key={item.number} className="form-stack">
             {provenance && <p>Historical Addendum {item.number} · {provenance.name} · {provenance.authorized_at.slice(0, 10)}</p>}
             {item.removal_reason ? <p>Marked for removal · {item.removal_reason}</p> :
-              <Field label={`Findings from Addendum ${item.number}`}><textarea readOnly={!writable} value={item.text}
+              <Field label={`Findings from Addendum ${item.number}`}><ResizableTextarea rows={4} resizeContext={draft.reportId} readOnly={!writable} value={item.text}
                 onChange={event => { const text = event.target.value; update(current => ({ ...current,
                   carriedFindings: current.carriedFindings?.map(entry => entry.number === item.number ? { ...entry, text } : entry),
                 })); }} /></Field>}
@@ -1658,7 +1662,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         })}</section>}
       {view === "report" && draft && revisionMetadata?.revision_type === "addendum" && <section className="panel form-stack">
         <h2>Supplementary findings</h2>
-        <Field label="Supplementary findings"><textarea readOnly={!writable} value={draft.supplementaryFindings ?? ""}
+        <Field label="Supplementary findings"><ResizableTextarea rows={4} resizeContext={draft.reportId} readOnly={!writable} value={draft.supplementaryFindings ?? ""}
           onChange={event => { const value = event.target.value; update(current => ({ ...current, supplementaryFindings: value })); }} /></Field>
       </section>}
       {view === "report" && draft && <div className="workspace-grid" inert={busy && !backgroundSave.current}>

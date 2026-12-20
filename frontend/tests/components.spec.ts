@@ -172,7 +172,7 @@ test("comfortable actions meet computed desktop and coarse-pointer dimensions", 
       await view.goto("/component-playground");
       expect(await view.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(coarse);
       for (const [label, desktopSize] of [
-        ["Save example", 34], ["Preview example", 34], ["Example history", 34], ["Compact history", 30],
+        ["Save example", 34], ["Preview example", 34], ["Example history", 34], ["Compact action example", 30],
         ["Open example dialog", 34], ["Remove example", 34], ["Print", 34],
       ] as const) {
         const action = view.getByRole("button", { name: label, exact: true });
@@ -184,7 +184,7 @@ test("comfortable actions meet computed desktop and coarse-pointer dimensions", 
         }
       }
       await expect(view.getByRole("button", { name: "Save example", exact: true }).locator("svg")).toHaveCSS("width", "18px");
-      await expect(view.getByRole("button", { name: "Compact history", exact: true }).locator("svg")).toHaveCSS("width", "16px");
+      await expect(view.getByRole("button", { name: "Compact action example", exact: true }).locator("svg")).toHaveCSS("width", "16px");
     } finally {
       if (coarse) await view.close();
     }
@@ -243,6 +243,13 @@ test("reference composition uses shared tokens at every appearance and reading p
   const cases = workspace.getByRole("link", { name: "Cases", exact: true });
   const changePatient = workspace.getByRole("button", { name: "Change patient" });
   const addSpecimen = workspace.getByRole("button", { name: "Add specimen", exact: true });
+  const fieldBounds = await workspace.locator(".composition-fields :is(input, select)").evaluateAll(controls =>
+    controls.map(control => {
+      const { y, height } = control.getBoundingClientRect();
+      return { y, height };
+    }));
+  expect(fieldBounds).toHaveLength(4);
+  expect(fieldBounds.every(bounds => bounds.height === 32 && Math.abs(bounds.y - fieldBounds[0].y) < 1)).toBe(true);
   await expect(cases).toHaveAttribute("aria-current", "location");
   await expect(cases).toHaveCSS("box-shadow", "none");
   for (const action of [changePatient, addSpecimen]) {

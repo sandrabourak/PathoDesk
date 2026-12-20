@@ -4,7 +4,8 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage, post, put } from "./api";
 import type { SerializedReportDraft } from "./draftSerialization";
 import { administrativeSexLabels, type AdministrativeSex, type Identifier } from "./report";
-import { ErrorText, Field, Icon, Modal, useDecision } from "./ui";
+import { ErrorText, Field, Icon, Modal, RequiredLegend, focusInvalidField, useDecision } from "./ui";
+import { invalidCalendarDate } from "./CalendarField";
 import { PatientBirthDate } from "./PatientBirthDate";
 import { LaboratorySearchInput, padLaboratorySequence, type LaboratorySearchValue } from "./LaboratorySearchInput";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
@@ -158,7 +159,7 @@ export function PatientSearch({ select, register, persistent = false, active = t
       }
       if (persistent) {
         const date = calendarDate(birth);
-        const invalidDate = birth && !date ? "Enter a valid Date of birth in DD.MM.YYYY format."
+        const invalidDate = birth && !date ? invalidCalendarDate
           : date && date > today ? "Date of birth cannot be in the future." : "";
         const invalidLaboratory = laboratory.malformed ? "Enter a valid laboratory patient number." : "";
         setBirthError(invalidDate);
@@ -383,7 +384,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       }
     }
     const birth = calendarDate(values.birth_date);
-    if (values.birth_date.trim() && !birth) invalid.birth_date = "Enter a valid Date of birth in DD.MM.YYYY format.";
+    if (values.birth_date.trim() && !birth) invalid.birth_date = invalidCalendarDate;
     else if (birth && birth > today) invalid.birth_date = "Date of birth cannot be in the future.";
     for (const key of ["first_name", "last_name"] as const) {
       if (searchNameReview[key] === "pending" && String(submitted[key]).trim())
@@ -398,7 +399,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     setAttempted(true);
     setFieldErrors(invalid);
     setError("");
-    if (Object.keys(invalid).length) return;
+    if (Object.keys(invalid).length) { focusInvalidField(form); return; }
     submitted.birth_date = birth ?? "";
     for (const key of requiredKeys) {
       if (persistent && reasons[key] && missing.includes(key)) submitted["reason_" + key] = reasons[key];
@@ -561,7 +562,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
     }
   }
 
-  return <><Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal patient-modal">
+  return <><Modal title={patient ? "Edit patient details" : "Register patient"} close={cancel} size="preview-modal patient-modal" width="medium">
     <form ref={registrationForm} onSubmit={submit} onChange={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) {
         const { name } = event.target;
@@ -572,6 +573,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
       <div className="modal-scroll form-stack">
         <fieldset disabled={pending} className="patient-fields form-stack">
           <legend>Patient identity</legend>
+          <RequiredLegend>{persistent ? "Required unless a reason for missing information is provided." : "Required fields"}</RequiredLegend>
           {suggestion?.reference && <p className="fine-print">Search reference {suggestion.reference}</p>}
           {nameField("first_name", "First name")}
           {nameField("middle_names", "Middle names")}

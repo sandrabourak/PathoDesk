@@ -1,0 +1,111 @@
+import { useState, type FormEvent } from "react";
+import { Button } from "../actions";
+import { CalendarField, invalidCalendarDate } from "../CalendarField";
+import { SearchSelect, StandardSelect } from "../FormSelections";
+import { ResizableTextarea } from "../ResizableTextarea";
+import { calendarDate } from "../patientRegistration";
+import { DecisionDialog, Field, Modal, RequiredLegend, focusInvalidField } from "../ui";
+
+const today = "2026-12-20";
+const options = [
+  { id: "s1", name: "Synthetic General Hospital" },
+  { id: "s2", name: "Synthetic Community Clinic" },
+  { id: "s3", name: "Synthetic University Hospital" },
+];
+
+function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?: () => void }) {
+  const [last, setLast] = useState("");
+  const [date, setDate] = useState("");
+  const [service, setService] = useState("");
+  const [organization, setOrganization] = useState("");
+  const [notes, setNotes] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const invalidDate = Boolean(date.trim() && (!calendarDate(date) || (patient && calendarDate(date)! > today)));
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitted(true);
+    if (!last.trim() || !service || invalidDate || (patient && !date.trim())) {
+      focusInvalidField(event.currentTarget);
+      return;
+    }
+    setSaved(true);
+  }
+  const content = <>
+    <RequiredLegend />
+    <Field label="Last name" required error={submitted && !last.trim() ? "Please enter a last name." : undefined}>
+      <input required autoFocus={patient} value={last} onChange={event => setLast(event.target.value)} />
+    </Field>
+    {!patient && <div className="field-pair">
+      <Field label="Reference"><input readOnly value="SYN-00217" /></Field>
+      <Field label="Finalized value"><input disabled value="Unavailable in this draft" /></Field>
+    </div>}
+    <CalendarField label={patient ? "Date of birth" : "Collection date"} value={date} today={today}
+      max={patient ? today : undefined} required={patient} nativeRequired={patient}
+      error={submitted && (invalidDate || patient && !date.trim()) ? invalidCalendarDate : undefined}
+      validate={patient ? value => value > today ? "Date of birth cannot be in the future." : undefined : undefined}
+      onChange={setDate} />
+    <Field label="Service" required error={submitted && !service ? "Please choose a service." : undefined}>
+      <StandardSelect required value={service} onChange={event => setService(event.target.value)}>
+        <option value="dermatology">Dermatology</option><option value="surgery">Surgery</option>
+      </StandardSelect>
+    </Field>
+    <SearchSelect label="Referring institution" options={options} value={organization} onChange={id => {
+      setOrganization(id); onDirty?.();
+    }} clearable />
+    {!patient && <fieldset className="form-example-choices">
+      <legend>Example preferences</legend>
+      <label><input type="checkbox" /> Include a copy</label>
+      <label><input type="radio" name="delivery" value="routine" /> Routine</label>
+      <label><input type="radio" name="delivery" value="review" /> For review</label>
+    </fieldset>}
+    {!patient && <Field label="Specimen count"><input type="number" min={0} step={1} /></Field>}
+    <Field label="Clinical information" help="The field grows as you type. Drag the lower-right corner to choose a height.">
+      <ResizableTextarea rows={3} value={notes} onChange={event => setNotes(event.target.value)} />
+    </Field>
+    {saved && <p role="status">Synthetic form accepted locally.</p>}
+  </>;
+
+  return <form className={patient ? "" : "form-stack"} noValidate onChange={() => { onDirty?.(); setSaved(false); }} onSubmit={submit}>
+    {patient ? <div className="modal-scroll form-stack">{content}</div> : content}
+    <footer className={patient ? "modal-footer" : "playground-actions"}>
+      <Button type="submit" variant="primary">Review example</Button>
+    </footer>
+  </form>;
+}
+
+export function FormExamples() {
+  const [dialog, setDialog] = useState<"small" | "medium" | "large">();
+  const [dirty, setDirty] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  function close() { if (dirty) setConfirm(true); else setDialog(undefined); }
+  return <section aria-label="Form controls and dialogs" className="form-stack">
+    <h2>Form controls and dialogs</h2>
+    <div className="playground-actions">
+      <Button variant="outlined" onClick={() => setDialog("small")}>Small dialog</Button>
+      <Button variant="outlined" onClick={() => setDialog("medium")}>Example patient registration</Button>
+      <Button variant="outlined" onClick={() => setDialog("large")}>Large scrolling dialog</Button>
+    </div>
+    <ExampleForm />
+    {dialog && <Modal width={dialog} title={dialog === "medium" ? "Example patient registration" :
+      dialog === "large" ? "Large scrolling dialog" : "Small dialog"} close={close}>
+      {dialog === "medium" ? <ExampleForm patient onDirty={() => setDirty(true)} /> : <>
+        <div className="modal-scroll form-stack">
+          {dialog === "small" ? <p>Review the synthetic selection before continuing.</p> :
+            Array.from({ length: 16 }, (_, index) =>
+              <Field key={index} label={`Example field ${index + 1}`}><input onChange={() => setDirty(true)} /></Field>)}
+        </div>
+        <footer className="modal-footer">
+          <Button onClick={close}>Cancel</Button>
+          <Button variant="primary" onClick={() => { setDirty(false); setDialog(undefined); }}>Done</Button>
+        </footer>
+      </>}
+    </Modal>}
+    {confirm && <DecisionDialog decision={{ title: "Discard example changes?", message: "Your unconfirmed example changes will be cleared.",
+      actions: [{ label: "Discard changes", value: "discard", destructive: true }] }} choose={value => {
+      setConfirm(false);
+      if (value) { setDirty(false); setDialog(undefined); }
+    }} />}
+  </section>;
+}

@@ -4,6 +4,7 @@ import { Button, IconButton } from "../actions";
 import { Icon, IconGlyph } from "../icons";
 import { iconCatalogue } from "./iconCatalogue";
 import { CaseComposition } from "./CaseComposition";
+import { FormExamples } from "./FormExamples";
 import { Logo } from "../Logo";
 import { useShortcut, type Shortcut } from "../shortcuts";
 import { Field, Modal } from "../ui";
@@ -24,6 +25,7 @@ function Playground() {
   const [size, setSize] = useState("comfortable");
   const [narrow, setNarrow] = useState(false);
   const [workspace, setWorkspace] = useState(false);
+  const [forms, setForms] = useState(false);
   const [selected, setSelected] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [modal, setModal] = useState(false);
@@ -65,7 +67,7 @@ function Playground() {
       }
     }, 850);
   }
-  useShortcut(exampleSave, scope, () => !workspace && !pending && !confirmed && !modal, save);
+  useShortcut(exampleSave, scope, () => !workspace && !forms && !pending && !confirmed && !modal, save);
 
   return <main className="workspace playground" data-composition={workspace} ref={scope}>
     <header>
@@ -81,10 +83,11 @@ function Playground() {
         {sizes.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></Field>
       <Button variant="outlined" aria-pressed={narrow} onClick={() => setNarrow(!narrow)}>Narrow preview</Button>
-      <Button variant="outlined" aria-pressed={workspace} onClick={() => setWorkspace(!workspace)}>Case workspace</Button>
+      <Button variant="outlined" aria-pressed={workspace} onClick={() => { setWorkspace(!workspace); setForms(false); }}>Case workspace</Button>
+      <Button variant="outlined" aria-pressed={forms} onClick={() => { setForms(!forms); setWorkspace(false); }}>Form controls</Button>
     </div>
     <div className="playground-example" data-narrow={narrow}>
-      {workspace ? <CaseComposition /> : <>
+      {workspace ? <CaseComposition /> : forms ? <FormExamples /> : <>
       <section>
         <h2>Typography and spacing</h2>
         <p>General reading text · 1.25 mm · α β γ</p>
@@ -120,7 +123,7 @@ function Playground() {
         <p className="playground-secondary" id="example-unavailable">This sample action is unavailable.</p>
         <div className="playground-actions playground-context">
           <Button size="compact" variant="ghost" icon="history" onClick={() => setMessage("Compact example history selected.")}>
-            Compact history
+            Compact action example
           </Button>
           <label><input type="checkbox" checked={failSave} onChange={event => setFailSave(event.target.checked)} /> Simulate save failure</label>
         </div>

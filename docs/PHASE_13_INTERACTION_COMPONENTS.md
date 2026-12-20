@@ -48,6 +48,21 @@ The editor uses the shared save button and template triggers. The existing nativ
 
 ## Verification
 
+### Phase 13.3B form controls
+
+Open the playground and select **Form controls**. Submit the empty form to see inline errors and focus land on the first invalid field. Try the native service selection, institution search and calendar. The synthetic registration dialog demonstrates nested Escape, cancellation and retention of unconfirmed values. **Case workspace** shows the same controls in the approved composition.
+
+- `Field` associates its persistent label, helper text and error with the control. Optional labels use the secondary foreground at weight 400. Required labels use primary text at weight 500 and an accent asterisk. `RequiredLegend` can explain an existing exception. Field presentation leaves domain rules and submission with the feature.
+- Standard desktop fields use a 34 CSS px minimum with a 32 px compact case variant, 6 px corners, a 4–6 px label gap, and a 4 px helper gap. Coarse-pointer editable controls use a 44 px minimum target. The field-specific outline is `#8E8E96` in light themes, `#737D8E` in Hematoxylin Dark and `#73747C` in Eosin Dark. Contrast at rest against the corresponding writable surfaces is 3.25:1, 4.11:1 and 3.46:1. The light border gives 3.04:1 against the secondary light surface. The reference’s faintest decorative outlines would not identify editable white fields. Hover, focus, invalid, read-only and disabled appearances have separate roles.
+- `ResizableTextarea` grows to a configurable line limit and preserves native vertical resizing. Manually resized heights stay with their editing context during the mounted editing session. The report editor uses two to four initial lines by section and four for addendum findings. The browser retains text editing and selection.
+- `CalendarField` keeps editable text separate from the Gregorian date parser. It accepts explicit day/month separators and ISO paste, offers full dates for ambiguous compact input, uses a Monday-first calendar and serializes canonical `YYYY-MM-DD` strings through existing feature owners. The calendar uses bounded previous and next navigation, direct month and year entry and arrow-key day movement. Birth-date registration and correction use an adapter that supplies the existing future-date rule and demographic exception behavior.
+- `StandardSelect` uses a native select with an empty placeholder and a trailing chevron. `SearchSelect` uses the established combobox interaction with local substring matching, explicit identity selection, a leading search icon and optional clearing. The query stays separate from the option ID. Existing referral and specimen adapters retain their current remote search and custom-entry rules.
+- Native `Modal` supports small (390 px), medium (640 px) and large (1040 px) widths bounded by the viewport. Existing specialized dialog classes remain supported. Sized dialogs keep the header and footer available while the body scrolls. Ownership of Cancel, Save and destructive decisions stays with the caller. Calendar selection is a nested native dialog, so Escape dismisses it before the editing dialog.
+
+The playground retains save-failure input recovery. Phase 13.3C acceptance will require a visible error indicator, actionable wording and feedback that persists until resolved.
+
+The synthetic captures and unscaled reference comparison are in `local-data/phase133b-acceptance`. The updated case frame follows the approved palette and shell proportions. The required-field legend, persistent date hint and three-line clinical writing field add vertical space relative to the reference.
+
 `frontend/tests/components.spec.ts` exercises palette and size combinations, native actions, tooltip hover and focus, modal Escape, pending requests, keyboard scopes, narrow reflow and synthetic isolation. The disposable persistent browser test verifies that the shortcut saves through the restricted PostgreSQL login. Run the separate production-exclusion check after building.
 
 ```powershell

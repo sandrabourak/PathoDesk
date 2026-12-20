@@ -9,8 +9,8 @@ export const requiredKeys = Object.keys(requiredDemographics) as RequiredDemogra
 
 export function calendarDate(input: string): string | null {
   const iso = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(input.trim());
-  const local = /^([0-9]{2})\.([0-9]{2})\.([0-9]{4})$/.exec(input.trim());
-  const parts = iso ? iso.slice(1) : local ? [local[3], local[2], local[1]] : null;
+  const local = /^([0-9]{1,2})[./]([0-9]{1,2})[./]([0-9]{4})$/.exec(input.trim());
+  const parts = iso ? iso.slice(1) : local ? [local[3], local[2].padStart(2, "0"), local[1].padStart(2, "0")] : null;
   if (!parts) return null;
   const [year, month, day] = parts;
   const y = Number(year), m = Number(month), d = Number(day);
@@ -20,6 +20,14 @@ export function calendarDate(input: string): string | null {
 }
 
 export const displayPatientDate = (iso: string) => iso.split("-").reverse().join(".");
+export function dateCandidates(digits: string) {
+  if (!/^\d{6,8}$/.test(digits)) return [];
+  const year = digits.slice(-4);
+  const prefix = digits.slice(0, -4);
+  return [...new Set([1, 2].map(dayLength => calendarDate(
+    `${prefix.slice(0, dayLength)}.${prefix.slice(dayLength)}.${year}`,
+  )).filter((date): date is string => date !== null))];
+}
 export function maskPatientDate(input: string): string | null {
   const date = input.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return displayPatientDate(date);

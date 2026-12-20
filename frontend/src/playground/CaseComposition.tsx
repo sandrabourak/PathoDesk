@@ -1,13 +1,19 @@
 import { useState } from "react";
 import { Button, IconButton } from "../actions";
 import { IconGlyph } from "../icons";
+import { CalendarField, invalidCalendarDate } from "../CalendarField";
+import { SearchSelect, StandardSelect } from "../FormSelections";
+import { ResizableTextarea } from "../ResizableTextarea";
 import { Logo } from "../Logo";
-import { Field, Modal } from "../ui";
+import { calendarDate } from "../patientRegistration";
+import { Field, Modal, RequiredLegend, focusInvalidField } from "../ui";
 import { iconCatalogue } from "./iconCatalogue";
 
 const navigation = iconCatalogue.Navigation;
 const initialSpecimens = ["Ascending colon", "Descending colon"];
 const initialPatient = "Anna Example";
+const institutions = [{ id: "clinic", name: "Synthetic General Hospital" }, { id: "centre", name: "Synthetic Medical Centre" }];
+const exampleDate = "18.12.2026";
 const links = [
   ["Home", navigation.home], ["Patients", navigation.patients], ["Cases", navigation.cases],
   ["Reports", iconCatalogue["Clinical workspace and report editor"].file], ["Templates", navigation.templates],
@@ -19,6 +25,9 @@ export function CaseComposition() {
   const [specimens, setSpecimens] = useState(initialSpecimens);
   const [editing, setEditing] = useState<number>();
   const [message, setMessage] = useState("");
+  const [date, setDate] = useState(exampleDate);
+  const [submitted, setSubmitted] = useState(false);
+  const [institution, setInstitution] = useState("");
 
   return <section className="case-composition" aria-label="Synthetic case workspace">
     <header className="composition-header">
@@ -38,9 +47,14 @@ export function CaseComposition() {
         </ul>
         <p><IconGlyph glyph={navigation.settings} size="inline" />Settings</p>
       </aside>}
-      <form id="playground-case" className="composition-content" data-field-density="compact"
-        onSubmit={event => { event.preventDefault(); setMessage("Synthetic case composed for this preview."); }}
-        onReset={() => { setPatient(initialPatient); setSpecimens(initialSpecimens); setMessage("Example reset."); }}>
+      <form id="playground-case" className="composition-content" data-field-density="compact" noValidate
+        onSubmit={event => {
+          event.preventDefault();
+          setSubmitted(true);
+          if (!calendarDate(date)) { focusInvalidField(event.currentTarget); return; }
+          setMessage("Synthetic case composed for this preview.");
+        }}
+        onReset={() => { setPatient(initialPatient); setSpecimens(initialSpecimens); setDate(exampleDate); setInstitution(""); setSubmitted(false); setMessage("Example reset."); }}>
         <header className="composition-title">
           <p>Cases › New case</p>
           <h2>New case</h2>
@@ -51,13 +65,17 @@ export function CaseComposition() {
         </div>
         <section>
           <h3>Case information</h3>
+          <RequiredLegend />
           <div className="composition-fields">
-            <Field label="Date received" required><input defaultValue="18.12.2026" required /></Field>
+            <CalendarField label="Date received" value={date} today="2026-12-20" required nativeRequired onChange={setDate}
+              error={submitted && !calendarDate(date) ? invalidCalendarDate : undefined} />
             <Field label="Referring clinician"><input placeholder="Select clinician" /></Field>
-            <Field label="Referring institution"><input placeholder="Select institution" /></Field>
-            <Field label="Reporting pathologist"><input placeholder="Select pathologist" /></Field>
+            <SearchSelect label="Referring institution" options={institutions} value={institution} onChange={setInstitution} clearable />
+            <Field label="Reporting pathologist"><StandardSelect placeholder="Select pathologist" defaultValue="">
+              <option value="example">Dr. Example</option>
+            </StandardSelect></Field>
           </div>
-          <Field label="Clinical information"><textarea rows={2} placeholder="Relevant clinical history…" /></Field>
+          <Field label="Clinical information"><ResizableTextarea rows={3} placeholder="Relevant clinical history…" /></Field>
         </section>
         <section>
           <header className="composition-specimen-heading">

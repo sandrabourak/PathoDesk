@@ -1,5 +1,5 @@
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, type ReactElement, type ReactNode, type RefObject } from "react";
-import { IconButton } from "./actions";
+import { Button, IconButton } from "./actions";
 
 export type Decision = { title: string; message: string; actions: { label: string; value: string; destructive?: boolean }[] };
 export type Decide = (options: Decision) => Promise<string | undefined>;
@@ -8,22 +8,22 @@ export function useDecision() { return useContext(DecisionContext); }
 
 export function DecisionDialog({ decision, choose }: { decision: Decision; choose: (value?: string) => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
-  return <Modal title={decision.title} close={() => choose()} initialFocus={cancel}>
+  return <Modal title={decision.title} close={() => choose()} initialFocus={cancel} width="small">
     <div className="modal-scroll"><p>{decision.message}</p></div>
     <footer className="modal-footer">
-      <button ref={cancel} type="button" className="button secondary" onClick={() => choose()}>Cancel</button>
-      {decision.actions.map(action => <button key={action.value} type="button"
-        className={`button ${action.destructive ? "destructive" : "secondary"}`}
-        onClick={() => choose(action.value)}>{action.label}</button>)}
+      <Button ref={cancel} onClick={() => choose()}>Cancel</Button>
+      {decision.actions.map(action => <Button key={action.value} variant={action.destructive ? "destructive" : "primary"}
+        onClick={() => choose(action.value)}>{action.label}</Button>)}
     </footer>
   </Modal>;
 }
 
 export { Icon } from "./icons";
 
-export function Modal({ title, subtitle, close, size = "", children, initialFocus }: {
+export function Modal({ title, subtitle, close, size = "", width, children, initialFocus, returnFocus }: {
   title: string; subtitle?: string; close: () => void; size?: string; children: ReactNode;
-  initialFocus?: RefObject<HTMLElement | null>;
+  width?: "small" | "medium" | "large";
+  initialFocus?: RefObject<HTMLElement | null>; returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -35,13 +35,14 @@ export function Modal({ title, subtitle, close, size = "", children, initialFocu
     initialFocus?.current?.focus();
     return () => {
       dialog?.close();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      if (previous instanceof HTMLElement && previous.isConnected && !previous.matches(":disabled, [inert]")) previous.focus();
+      else returnFocus?.current?.focus();
     };
-  }, [initialFocus]);
+  }, [initialFocus, returnFocus]);
   return (
-    <dialog ref={ref} className={`modal ${size}`} aria-labelledby={titleId}
+    <dialog ref={ref} className={`modal ${size}`} data-dialog-width={width} aria-labelledby={titleId}
       aria-describedby={subtitle ? subtitleId : undefined}
-      onCancel={event => { event.preventDefault(); close(); }}>
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
       <header className="modal-header">
         <div><h2 id={titleId}>{title}</h2>{subtitle && <p id={subtitleId}>{subtitle}</p>}</div>
         <IconButton icon="close" label="Close dialog" onClick={close} />
@@ -51,21 +52,35 @@ export function Modal({ title, subtitle, close, size = "", children, initialFocu
   );
 }
 
-export function Field({ label, children, required, error, action, fieldId }: {
-  label: string; children: ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
-  required?: boolean; error?: string; action?: ReactNode; fieldId?: string;
+export function Field({ label, children, required, error, help, action, fieldId }: {
+  label: string; children: ReactElement<{ id?: string; required?: boolean; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
+  required?: boolean; error?: string; help?: ReactNode; action?: ReactNode; fieldId?: string;
 }) {
   const generated = useId();
-  const id = fieldId ?? generated;
-  const control = error
-    ? cloneElement(children, { id, "aria-invalid": true, "aria-describedby": [children.props["aria-describedby"], id + "-error"].filter(Boolean).join(" ") })
-    : cloneElement(children, { id });
+  const id = fieldId ?? children.props.id ?? generated;
+  const markedRequired = required ?? children.props.required;
+  const description = [children.props["aria-describedby"], help && id + "-hint", error && id + "-error"].filter(Boolean).join(" ");
+  const control = cloneElement(children, { id,
+    "aria-invalid": error ? true : children.props["aria-invalid"], "aria-describedby": description || undefined });
   const caption = <label htmlFor={id}>{label}</label>;
-  return <div className={required ? "field field-required" : "field"}>
-    {required ? <div className="field-label">{caption}<span aria-hidden="true"> *</span></div> : caption}
+  return <div className={markedRequired ? "field field-required" : "field"}>
+    {markedRequired ? <div className="field-label">{caption}<span className="required-marker" aria-hidden="true"> *</span></div> : caption}
     {action ? <div className="field-control">{control}{action}</div> : control}
+    {help && <p className="field-help" id={id + "-hint"}>{help}</p>}
     {error && <p className="field-error" id={id + "-error"} role="alert">{error}</p>}
   </div>;
+}
+
+export function RequiredLegend({ children = "Required fields" }: { children?: ReactNode }) {
+  return <p className="field-help"><span className="required-marker" aria-hidden="true">*</span> {children}</p>;
+}
+
+export function focusInvalidField(form: HTMLFormElement) {
+  requestAnimationFrame(() => {
+    const invalid = [...form.querySelectorAll<HTMLElement>('[aria-invalid="true"], input:invalid, select:invalid, textarea:invalid')]
+      .find(control => control.getClientRects().length > 0 && !control.matches(":disabled"));
+    invalid?.focus();
+  });
 }
 
 export function ErrorText({ message }: { message: string }) {
