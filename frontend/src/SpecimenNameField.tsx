@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ComponentPropsWithRef } from "react";
+import { OptionRow, scrollOption, useOptionPanel } from "./OptionPanel";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ComponentPropsWithRef } from "react";
 import type { SpecimenName } from "./report";
 import { IconButton } from "./actions";
 import { Field, Icon } from "./ui";
@@ -71,6 +72,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   const [active, setActive] = useState(-1);
   const [firstVisible, setFirstVisible] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
+  const initialYear = useRef<number | null>(null);
   const query = value.trim().toLowerCase().replace(/\s+/g, " ");
   const matches = period ? (open ? catalog.filter(period.filter).map(entry => ({ entry, rank: 0 })) : []) : catalog.map(entry => ({ entry, rank: selector
     ? (entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
@@ -83,30 +85,23 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   const first = virtual ? Math.min(Math.max(0, firstVisible - 5), matches.length - 40) : 0;
   const last = virtual ? first + 40 : matches.length;
 
+  const [panel, setPanel] = useState<HTMLUListElement | null>(null);
+  const bindPanel = useCallback((element: HTMLUListElement | null) => { listRef.current = element; setPanel(element); }, []);
+  useOptionPanel(panel, period?.numeric ? "year" : period ? "month" : "ordinary");
   useLayoutEffect(() => {
-    const list = listRef.current;
-    const field = list?.parentElement;
-    if (!selector || period || !list || !field || !visible) return;
-    function fitPanel() {
-      if (!field || !list) return;
-      const trigger = field.getBoundingClientRect();
-      const bounds = field.closest("dialog")?.getBoundingClientRect();
-      const left = Math.max(8, (bounds?.left ?? 0) + 8);
-      const right = Math.min(document.documentElement.clientWidth, bounds?.right ?? Infinity) - 8;
-      const target = Math.min(Math.max(trigger.width, 240), right - left);
-      list.style.setProperty("--selector-space", `${target}px`);
-      list.style.setProperty("--selector-shift", `${Math.min(0, right - trigger.left - target)}px`);
-    }
-    fitPanel();
-    window.addEventListener("resize", fitPanel);
-    return () => window.removeEventListener("resize", fitPanel);
-  }, [selector, period, visible]);
+    if (!panel || initialYear.current === null) return;
+    const index = initialYear.current;
+    initialYear.current = null;
+    const option = document.getElementById(`${listId}-${index}`);
+    const height = option?.getBoundingClientRect().height;
+    if (height) panel.scrollTop = Math.max(0, index * height - panel.clientHeight / 2);
+  }, [panel, listId]);
 
   function scrollToOption(index: number) {
     requestAnimationFrame(() => {
       const list = listRef.current;
       const option = document.getElementById(`${listId}-${index}`);
-      if (option) scrollOption(listId, option);
+      if (option) scrollOption(list, option);
       else if (list) {
         const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
         if (height) list.scrollTop = index * height;
@@ -117,13 +112,13 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   function openSelector(input: HTMLInputElement) {
     input.select();
     setOpen(true);
-    if (period) requestAnimationFrame(() => {
-      const list = listRef.current;
-      if (!list) return;
+    if (period?.numeric) {
       const index = catalog.filter(period.filter).findIndex(entry => entry === selected);
-      const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
-      if (index >= 0 && height && period.numeric) list.scrollTop = Math.max(0, index * height - list.clientHeight / 2);
-    });
+      if (index >= 0) {
+        initialYear.current = index;
+        setFirstVisible(index);
+      }
+    }
   }
 
   function choose(entry: T) {
@@ -150,7 +145,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") {
-          if (selector && visible) { event.preventDefault(); event.stopPropagation(); }
+          if (visible) { event.preventDefault(); event.stopPropagation(); }
           setOpen(false); setActive(-1); onCancel?.();
         }
         if (period && !open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -158,12 +153,14 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           openSelector(event.currentTarget);
           return;
         }
-        if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {
+        const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 :
+          period?.numeric && event.key === "PageDown" ? 10 : period?.numeric && event.key === "PageUp" ? -10 : 0;
+        if (step && matches.length) {
           event.preventDefault();
           setOpen(true);
           const current = period && active < 0 ? matches.findIndex(item => item.entry === selected) : active;
-          const next = event.key === "ArrowDown" ? Math.min(current + 1, matches.length - 1)
-            : current < 0 ? matches.length - 1 : Math.max(current - 1, 0);
+          const next = current < 0 ? (step > 0 ? 0 : matches.length - 1)
+            : Math.min(Math.max(0, current + step), matches.length - 1);
           setActive(next);
           scrollToOption(next);
         }
@@ -178,7 +175,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           else if (!selector) onFinish?.();
         }
       }} /></Field>
-    {visible && <ul ref={listRef} id={listId} role="listbox" aria-label={suggestionsLabel} onScroll={event => {
+    {visible && <ul ref={bindPanel} id={listId} popover="manual" className="selection-panel" role="listbox" aria-label={suggestionsLabel} onScroll={event => {
       if (!virtual) return;
       const list = event.currentTarget;
       const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
@@ -187,22 +184,12 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
       {first > 0 && <li role="presentation" className="year-spacer" style={{ "--spacer-rows": first } as CSSProperties} />}
       {matches.slice(first, last).map(({ entry }, position) => {
         const index = first + position;
-        return <li key={index} id={`${listId}-${index}`} role="option"
+        return <OptionRow key={index} id={`${listId}-${index}`}
           aria-posinset={virtual ? index + 1 : undefined} aria-setsize={virtual ? matches.length : undefined}
-          data-active={index === active || undefined} aria-selected={selector ? selected === entry : index === active}
-          onMouseDown={event => event.preventDefault()} onClick={() => choose(entry)}>{entry.name}</li>;
+          active={index === active} selected={selected === entry} onChoose={() => choose(entry)}>{entry.name}</OptionRow>;
       })}
       {last < matches.length && <li role="presentation" className="year-spacer" style={{ "--spacer-rows": matches.length - last } as CSSProperties} />}
     </ul>}
     {selector && visible && matches.length === 0 && <p className="selector-empty" role="status">No matching options.</p>}
   </div>;
-}
-
-function scrollOption(listId: string, option: Element | null | undefined) {
-  const list = document.getElementById(listId);
-  if (!list || !option) return;
-  const panel = list.getBoundingClientRect();
-  const row = option.getBoundingClientRect();
-  if (row.top < panel.top) list.scrollTop += row.top - panel.top;
-  else if (row.bottom > panel.bottom) list.scrollTop += row.bottom - panel.bottom;
 }

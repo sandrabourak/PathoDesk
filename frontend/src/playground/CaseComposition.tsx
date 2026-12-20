@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, IconButton } from "../actions";
-import { IconGlyph } from "../icons";
+import { Icon, IconGlyph } from "../icons";
 import { CalendarField, invalidCalendarDate } from "../CalendarField";
 import { SearchSelect, StandardSelect } from "../FormSelections";
 import { ResizableTextarea } from "../ResizableTextarea";
@@ -49,7 +49,7 @@ export function CaseComposition() {
         <p><IconGlyph glyph={navigation.settings} size="inline" />Settings</p>
         <nav className="composition-condensed" aria-label="Case workspace preview navigation">
           {[...links, ["Settings", navigation.settings] as const].map(([label, glyph]) =>
-            <IconButton key={label} icon={glyph} label={label}
+            <IconButton key={label} icon={glyph} iconSize="inline" label={label}
               aria-current={label === "Cases" ? "location" : undefined}
               onClick={() => {
                 if (label === "Cases") document.getElementById("playground-case")?.scrollIntoView({ block: "nearest" });
@@ -68,29 +68,28 @@ export function CaseComposition() {
         onReset={() => { setPatient(initialPatient); setSpecimens(initialSpecimens); setDate(exampleDate); setInstitution(""); setSubmitted(false); setMessage("Example reset."); }}>
         <header className="composition-title">
           <p>Cases › New case</p>
-          <h2>New case</h2>
+          <h2 className="composition-heading-icon"><IconGlyph glyph={navigation.cases} size="inline" />New case</h2>
         </header>
         <div className="composition-patient">
-          <div><strong>{patient}</strong><p>SYN-000124 · 14.03.1972 · Female</p></div>
+          <div className="composition-heading-icon"><Icon name="user" size="inline" /><div><strong>{patient}</strong><p>SYN-000124 · 14.03.1972 · Female</p></div></div>
           <Button variant="contextual" size="compact" onClick={() => setPatient(patient === initialPatient ? "Elena Example" : initialPatient)}>Change patient</Button>
         </div>
         <section>
-          <h3>Case information</h3>
+          <h3 className="composition-heading-icon"><IconGlyph glyph={navigation.templates} size="inline" />Case information</h3>
           <RequiredLegend />
           <div className="composition-fields">
             <CalendarField label="Date received" value={date} today="2026-12-20" max="2026-12-20" required nativeRequired onChange={setDate}
               error={submitted && !calendarDate(date) ? invalidCalendarDate : undefined} />
             <Field label="Referring clinician"><input placeholder="Select clinician" /></Field>
             <SearchSelect label="Referring institution" options={institutions} value={institution} onChange={setInstitution} clearable />
-            <Field label="Reporting pathologist"><StandardSelect placeholder="Select pathologist" defaultValue="">
-              <option value="example">Dr. Example</option>
-            </StandardSelect></Field>
+            <Field label="Reporting pathologist"><StandardSelect name="pathologist" placeholder="Select pathologist"
+              options={[{ id: "example", name: "Dr. Example" }]} /></Field>
           </div>
           <Field label="Clinical information"><ResizableTextarea rows={3} placeholder="Relevant clinical history…" /></Field>
         </section>
         <section>
           <header className="composition-specimen-heading">
-            <h3>Specimens</h3>
+            <h3 className="composition-heading-icon"><Icon name="specimen" size="inline" />Specimens</h3>
             <Button variant="contextual" icon="plus" size="compact" onClick={() => setEditing(specimens.length)}>Add specimen</Button>
           </header>
           <div className="composition-table">

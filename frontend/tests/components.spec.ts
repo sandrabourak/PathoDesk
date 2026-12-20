@@ -237,13 +237,16 @@ test("reference composition uses shared tokens at every appearance and reading p
   await expect(specimen.locator("svg").first()).toHaveCSS("width", "22px");
   await expect(specimen.locator("svg").last()).toHaveCSS("width", "16px");
   await expect(specimen.locator("svg").last()).toHaveCSS("stroke-width", "1.75px");
+  const specimenGlyph = specimen.locator("svg").first();
+  const capWidth = await specimenGlyph.locator("rect").getAttribute("width");
+  const internalPlus = await specimenGlyph.locator("path").last().getAttribute("d");
   await specimen.screenshot({ path: testInfo.outputPath("specimen-container.png") });
   await page.getByRole("button", { name: "Case workspace" }).click();
   const workspace = page.getByRole("region", { name: "Synthetic case workspace" });
   const cases = workspace.getByRole("link", { name: "Cases", exact: true });
   const changePatient = workspace.getByRole("button", { name: "Change patient" });
   const addSpecimen = workspace.getByRole("button", { name: "Add specimen", exact: true });
-  const fieldBounds = await workspace.locator(".composition-fields :is(input, select)").evaluateAll(controls =>
+  const fieldBounds = await workspace.locator(".composition-fields :is(input:not(.select-proxy), .select-only)").evaluateAll(controls =>
     controls.map(control => {
       const { y, height } = control.getBoundingClientRect();
       return { y, height };
@@ -251,6 +254,20 @@ test("reference composition uses shared tokens at every appearance and reading p
   expect(fieldBounds).toHaveLength(4);
   expect(fieldBounds.every(bounds => bounds.height === 32 && Math.abs(bounds.y - fieldBounds[0].y) < 1)).toBe(true);
   await expect(cases).toHaveAttribute("aria-current", "location");
+  const heading = workspace.getByRole("heading", { name: "New case", exact: true });
+  const information = workspace.getByRole("heading", { name: "Case information", exact: true });
+  const specimens = workspace.getByRole("heading", { name: "Specimens", exact: true });
+  await expect(heading.locator("svg")).toHaveClass(/lucide-folder/);
+  await expect(information.locator("svg")).toHaveClass(/lucide-clipboard-list/);
+  await expect(workspace.locator(".composition-patient svg").first()).toHaveClass(/lucide-user-round/);
+  const specimenHeadingGlyph = specimens.locator("svg");
+  expect(await specimenHeadingGlyph.locator("rect").getAttribute("width")).toBe(capWidth);
+  expect(await specimenHeadingGlyph.locator("path").last().getAttribute("d")).toBe(internalPlus);
+  for (const glyph of [heading.locator("svg"), information.locator("svg"), specimenHeadingGlyph]) {
+    await expect(glyph).toHaveAttribute("aria-hidden", "true");
+    await expect(glyph).toHaveCSS("width", "18px");
+    await expect(glyph).toHaveCSS("stroke-width", "1.75px");
+  }
   await expect(cases).toHaveCSS("box-shadow", "none");
   for (const action of [changePatient, addSpecimen]) {
     await expect(action).toHaveAttribute("data-variant", "contextual");
@@ -332,7 +349,32 @@ test("reference composition uses shared tokens at every appearance and reading p
     await page.getByLabel("Reading size").selectOption(value);
     await workspace.screenshot({ path: testInfo.outputPath(`case-${value}.png`) });
   }
-  await page.getByRole("button", { name: "Narrow preview" }).click();
+  const narrowToggle = page.getByRole("button", { name: "Narrow preview" });
+  for (const preset of ["comfortable", "compact", "large", "extra-large"]) {
+    await page.getByLabel("Reading size").selectOption(preset);
+    const desktop = await cases.locator("svg").evaluate(icon => {
+      const { width, color } = getComputedStyle(icon);
+      return { width, color };
+    });
+    if (preset === "comfortable") expect(desktop.width).toBe("18px");
+    await narrowToggle.click();
+    const condensed = workspace.getByRole("navigation", { name: "Case workspace preview navigation" })
+      .getByRole("button", { name: "Cases" });
+    await expect(condensed.locator("svg")).toHaveCSS("width", desktop.width);
+    await expect(condensed.locator("svg")).toHaveCSS("color", desktop.color);
+    await expect(condensed.locator("svg")).toHaveCSS("stroke-width", "1.75px");
+    await expect(condensed).toHaveAttribute("aria-current", "location");
+    expect((await condensed.boundingBox())!.width).toBeGreaterThan(parseFloat(desktop.width));
+    if (preset === "comfortable") {
+      for (const appearance of ["hematoxylin-light", "hematoxylin-dark", "eosin-light", "eosin-dark"]) {
+        await page.getByLabel("Appearance").selectOption(appearance);
+        await workspace.screenshot({ path: testInfo.outputPath(`narrow-${appearance}.png`) });
+      }
+      await page.getByLabel("Appearance").selectOption("hematoxylin-light");
+    }
+    await narrowToggle.click();
+  }
+  await narrowToggle.click();
   await page.setViewportSize({ width: 320, height: 760 });
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   const width = await page.evaluate(() => ({

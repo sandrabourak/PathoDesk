@@ -84,7 +84,7 @@
 .composition-sidebar a[aria-current]:active {
   background: color-mix(in srgb, var(--navigation-selected) 80%, var(--pressed-neutral));
 }
-.composition-sidebar :is(span, p) > svg { color: var(--icon-foreground); }
+.composition-sidebar :is(.composition-nav-item, p):not([aria-current]) > svg { color: var(--icon-foreground); }
 .composition-content { min-inline-size: 0; padding: var(--space-3) var(--workspace-padding) var(--space-4); }
 .composition-content > * + * { margin-block-start: var(--section-spacing); }
 .composition-title h2 { font-size: var(--type-page); font-weight: var(--weight-semibold); margin-block-start: var(--space-1); }
@@ -122,3 +122,6 @@
   .composition-fields { grid-template-columns: minmax(0, 1fr); }
   .composition-content { padding-inline: var(--space-2); }
 }
+
+.composition-heading-icon { display: flex; align-items: center; gap: var(--interaction-gap); }
+.composition-heading-icon > svg { flex: none; color: var(--icon-foreground); }

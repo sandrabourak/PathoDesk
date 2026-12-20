@@ -8,6 +8,7 @@ type ButtonProps = Omit<ComponentPropsWithRef<"button">, "title"> & {
   variant?: Variant;
   size?: "standard" | "compact";
   icon?: IconName | LucideIcon;
+  iconSize?: "inline";
   pending?: boolean;
   feedback?: { confirmed: boolean; pendingLabel?: string; confirmedLabel?: string };
   tooltipContext?: string;
@@ -27,7 +28,7 @@ export function ShortcutLabel({ shortcut }: { shortcut: Shortcut }) {
   return <kbd className="shortcut-label">{shortcutLabel(shortcut)}</kbd>;
 }
 
-function Action({ variant = "secondary", size = "standard", icon, pending = false, feedback,
+function Action({ variant = "secondary", size = "standard", icon, iconSize, pending = false, feedback,
   tooltipContext, shortcut, iconLabel, className = "", type = "button", children, disabled,
   onFocus, onBlur, onPointerEnter, onPointerLeave, onClick, "aria-describedby": description,
   ...props }: ButtonProps & { iconLabel?: string }) {
@@ -171,8 +172,8 @@ function Action({ variant = "secondary", size = "standard", icon, pending = fals
       }}>
       {icon && glyph && <span className="action-icon" aria-hidden="true">
         {typeof glyph === "string"
-          ? <Icon name={glyph} size={size === "compact" ? "small" : iconLabel ? "standard" : "inline"} />
-          : <IconGlyph glyph={glyph} size={size === "compact" ? "small" : iconLabel ? "standard" : "inline"} />}
+          ? <Icon name={glyph} size={iconSize ?? (size === "compact" ? "small" : iconLabel ? "standard" : "inline")} />
+          : <IconGlyph glyph={glyph} size={iconSize ?? (size === "compact" ? "small" : iconLabel ? "standard" : "inline")} />}
       </span>}
       {children && (feedback ? <span className="action-label">
         <span data-current={labelState === "ready"}>{children}</span>

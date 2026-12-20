@@ -26,6 +26,11 @@ function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?
   const parsedDate = calendarDate(date);
   const invalidDate = Boolean(date.trim() && (!parsedDate || parsedDate > today));
 
+  function markEdited() {
+    onDirty?.();
+    setSaved(false);
+  }
+
   function normalizeName(key: "first" | "last") {
     const value = key === "first" ? first : last;
     const next = automaticPatientName(value, automatic.current[key]);
@@ -65,9 +70,8 @@ function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?
       validate={value => value > today ? `${patient ? "Date of birth" : "Collection date"} cannot be in the future.` : undefined}
       onChange={setDate} />
     <Field label="Service" required error={submitted && !service ? "Please choose a service." : undefined}>
-      <StandardSelect required value={service} onChange={event => setService(event.target.value)}>
-        <option value="dermatology">Dermatology</option><option value="surgery">Surgery</option>
-      </StandardSelect>
+      <StandardSelect required name="service" value={service} onChange={id => { setService(id); markEdited(); }}
+        options={[{ id: "dermatology", name: "Dermatology" }, { id: "surgery", name: "Surgery" }]} />
     </Field>
     <SearchSelect label="Referring institution" options={options} value={organization} onChange={id => {
       setOrganization(id); onDirty?.();
@@ -85,7 +89,7 @@ function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?
     {saved && <p role="status">Synthetic form accepted locally.</p>}
   </>;
 
-  return <form className={patient ? "" : "form-stack"} noValidate onChange={() => { onDirty?.(); setSaved(false); }} onSubmit={submit}>
+  return <form className={patient ? "" : "form-stack"} noValidate onChange={markEdited} onSubmit={submit}>
     {patient ? <div className="modal-scroll form-stack">{content}</div> : content}
     <footer className={patient ? "modal-footer" : "playground-actions"}>
       <Button type="submit" variant="primary">Review example</Button>

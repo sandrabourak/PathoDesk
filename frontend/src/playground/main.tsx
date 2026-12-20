@@ -1,3 +1,4 @@
+import { installFieldFocusTracking } from "../fieldFocus";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button, IconButton } from "../actions";
@@ -170,4 +171,6 @@ function Playground() {
   </main>;
 }
 
+const stopFieldFocusTracking = installFieldFocusTracking();
+if (import.meta.hot) import.meta.hot.dispose(stopFieldFocusTracking);
 createRoot(document.getElementById("root")!).render(<Playground />);

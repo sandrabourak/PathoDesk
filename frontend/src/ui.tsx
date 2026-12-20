@@ -1,3 +1,4 @@
+import { focusFieldForValidation } from "./fieldFocus";
 import { cloneElement, createContext, useContext, useEffect, useId, useRef, type ReactElement, type ReactNode, type RefObject } from "react";
 import { Button, IconButton } from "./actions";
 
@@ -107,8 +108,8 @@ export function RequiredLegend({ children = "Required fields" }: { children?: Re
 export function focusInvalidField(form: HTMLFormElement) {
   requestAnimationFrame(() => {
     const invalid = [...form.querySelectorAll<HTMLElement>('[aria-invalid="true"], input:invalid, select:invalid, textarea:invalid')]
-      .find(control => control.getClientRects().length > 0 && !control.matches(":disabled"));
-    invalid?.focus();
+      .find(control => control.getClientRects().length > 0 && !control.matches(':disabled, [aria-hidden="true"]'));
+    focusFieldForValidation(invalid);
   });
 }
 

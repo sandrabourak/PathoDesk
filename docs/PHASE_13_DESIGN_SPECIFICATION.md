@@ -138,7 +138,11 @@ and typography of the matching action size.
 
 For Phase 13.4, use the subtle selection background with an accent-colored icon
 and label, existing dimensions and radius, and semantic current-page indication.
-Use hover, pressed and keyboard-focus feedback without a persistent accent notch.
+Use hover, pressed and keyboard-focus feedback without a persistent accent notch. Desktop and condensed navigation use the same
+inline glyph role and 1.75-unit stroke. In the case workspace use Folder for New case,
+UserRound for the patient summary, ClipboardList for Case information, and the existing
+capped specimen glyph for Specimens. These neutral decorative icons accompany the
+existing labels. Production migration stays in its approved later phase.
 The playground illustrates this treatment before production navigation migration.
 
 Compact calendar period controls support typed and dropdown selection independently of
@@ -147,15 +151,18 @@ period. Preserve field-specific bounds, accessible labels and current-period ann
 Strict suggestion panels use compact wrapping rows, larger touch targets and internal
 scrolling for keyboard navigation.
 
-Phase 13.3B uses a soft decorative outline and a contrasting functional
-bottom edge on neutral writable surfaces. The exact appearance tokens are recorded in
+Phase 13.3B uses a uniform neutral one-pixel field border on writable surfaces.
+Pointer focus stays neutral. Keyboard and validation-driven focus use one two-pixel accent outline.
+The semantic invalid border remains visible independently of focus. The exact appearance tokens are recorded in
 the [interaction component guide](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
 Use the compact action role for control values, choice labels and calendar days, and
 the secondary role for weekdays and field help.
 
 Calendar dates use DD.MM.YYYY entry, explicit disambiguation and a Monday-first
-picker. Standard selects use a placeholder and chevron. Searchable selectors
-have an editable query and require explicit identity selection. Clinical text
+picker. The shared select-only combobox uses a placeholder and chevron. Searchable selectors
+have an editable query and require explicit identity selection. Both use flat option panels,
+a tinted committed selection with a checkmark, and an independent active option outline.
+Calendar period panels use thin native scrollbars and single-line year rows. Clinical text
 areas grow to a bounded size and preserve manual height in the editing context.
 Native dialogs use responsive 390, 640 or 1040 px targets with an internally
 scrollable body. See the [form component contract](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
