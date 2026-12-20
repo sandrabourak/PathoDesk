@@ -173,7 +173,7 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
   padding: var(--action-padding-block) var(--space-3); border-radius: var(--radius-control); background: var(--surface-editable); color: var(--text-primary); font-size: var(--type-action); font-weight: var(--weight-regular);
 }
 .field :is([type="checkbox"], [type="radio"]) { display: inline-block; width: auto; min-height: 0; accent-color: var(--action-fill); }
-.field :is(input, select, textarea):not(:disabled, [readonly], [aria-invalid="true"], :focus):hover { border-color: var(--border-control); }
+.field :is(input, select, textarea):not(:disabled, [readonly], [aria-invalid="true"], :focus):hover { border-color: var(--border-field-hover); }
 .field :is(input, select, textarea):disabled { background: var(--disabled-surface); color: var(--disabled-text); cursor: not-allowed; }
 .field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--feedback-error); }
 .field input[type="date"] { padding-inline: 8px; }
@@ -191,9 +191,16 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .field :is(input, textarea)[readonly] { background: var(--surface-readonly); }
 :is(.field, .report-field) textarea { resize: vertical; overflow: auto; min-height: 4.5rem; line-height: var(--leading-report); }
 :is(.field, .report-field) .resizable-textarea { min-height: 0; }
-.calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 5rem) auto; gap: var(--space-1); align-items: end; }
+.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.modal.calendar-modal { width: min(94vw, max(290px, 17rem)); }
+.calendar-modal :is(.modal-header, .modal-scroll, .modal-footer) { padding: var(--space-2); }
+.calendar-modal .modal-scroll { overflow: visible; }
+.calendar-modal .calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 4.25rem) auto; gap: var(--space-1); align-items: start; }
+.calendar-navigation .selector-input > svg { display: none; }
+.calendar-navigation .strict-selector input { padding-inline: var(--space-1); }
+.calendar-navigation .strict-selector .field { gap: 0; }
+.calendar-navigation .field-error { position: absolute; top: 100%; z-index: 2; background: var(--surface-dialog); padding: var(--space-1); }
 .calendar-previous svg { transform: rotate(180deg); }
-.calendar-month { font-size: var(--type-secondary); color: var(--text-secondary); }
 .calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .125rem; text-align: center; }
 .calendar-days > span { font-size: var(--type-secondary); overflow-wrap: anywhere; }
 .calendar-days .action-button[data-size] { min-inline-size: 0; padding-inline: 0; }
@@ -207,10 +214,15 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .strict-selector [role="option"][data-active] { background: var(--navigation-selected); }
 .selector-empty { font-size: var(--type-secondary); color: var(--text-secondary); }
 .strict-selector ul:empty { display: none; }
+.specimen-name-field.strict-selector [role="listbox"] { border-color: var(--border-decorative); box-shadow: 0 3px 8px var(--overlay); }
+.specimen-name-field.strict-selector [role="option"] { min-height: var(--action-compact-size); align-content: center; padding: 2px var(--space-2); overflow-wrap: anywhere; }
+@media (any-pointer: coarse) {
+  .specimen-name-field.strict-selector [role="option"] { min-height: var(--control-size); }
+}
 [data-field-density="compact"] .field > textarea { min-height: var(--field-compact-writing-size); padding-block: var(--space-1); }
 :is(.field, .report-field) :is(input, select, textarea):focus { border-color: var(--action-fill); }
 .field :is(input, select, textarea)[aria-invalid="true"]:focus { border-color: var(--feedback-error); }
-:is(.field, .report-field) :is(input, select, textarea):focus-visible { outline-width: 2px; outline-offset: 1px; }
+:is(.field, .report-field) :is(input, select, textarea):focus-visible { outline-width: 2px; outline-offset: 0; }
 :is(.field, .report-field) :is(input, textarea)::placeholder { color: var(--text-placeholder); opacity: 1; font-weight: var(--weight-regular); }
 
 .button, .icon-button { display: inline-flex; justify-content: center; align-items: center; gap: var(--interaction-gap);

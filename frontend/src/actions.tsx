@@ -1,12 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from "react";
-import { Icon, type IconName } from "./icons";
+import { Icon, IconGlyph, type IconName } from "./icons";
+import type { LucideIcon } from "lucide-react";
 import { ariaShortcut, shortcutLabel, type Shortcut } from "./shortcuts";
 
 type Variant = "primary" | "secondary" | "contextual" | "ghost" | "outlined" | "destructive";
 type ButtonProps = Omit<ComponentPropsWithRef<"button">, "title"> & {
   variant?: Variant;
   size?: "standard" | "compact";
-  icon?: IconName;
+  icon?: IconName | LucideIcon;
   pending?: boolean;
   feedback?: { confirmed: boolean; pendingLabel?: string; confirmedLabel?: string };
   tooltipContext?: string;
@@ -169,7 +170,9 @@ function Action({ variant = "secondary", size = "standard", icon, pending = fals
         } else onClick?.(event);
       }}>
       {icon && glyph && <span className="action-icon" aria-hidden="true">
-        <Icon name={glyph} size={size === "compact" ? "small" : iconLabel ? "standard" : "inline"} />
+        {typeof glyph === "string"
+          ? <Icon name={glyph} size={size === "compact" ? "small" : iconLabel ? "standard" : "inline"} />
+          : <IconGlyph glyph={glyph} size={size === "compact" ? "small" : iconLabel ? "standard" : "inline"} />}
       </span>}
       {children && (feedback ? <span className="action-label">
         <span data-current={labelState === "ready"}>{children}</span>
@@ -191,6 +194,6 @@ export function Button(props: ButtonProps) {
 }
 
 export function IconButton({ label, variant = "ghost", ...props }:
-  Omit<ButtonProps, "children" | "aria-label" | "icon"> & { label: string; icon: IconName }) {
+  Omit<ButtonProps, "children" | "aria-label" | "icon"> & { label: string; icon: IconName | LucideIcon }) {
   return <Action {...props} variant={variant} iconLabel={label} />;
 }

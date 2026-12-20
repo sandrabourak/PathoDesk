@@ -341,6 +341,14 @@ test("reference composition uses shared tokens at every appearance and reading p
       el.getBoundingClientRect().right > innerWidth + 1).map(el => el.className).slice(0, 5),
   }));
   expect(width.actual, JSON.stringify(width.overflow)).toBe(320);
+  const narrowNavigation = workspace.getByRole("navigation", { name: "Case workspace preview navigation" });
+  const narrowCases = narrowNavigation.getByRole("button", { name: "Cases" });
+  await expect(narrowCases).toHaveAttribute("aria-current", "location");
+  await expect(narrowCases).toHaveText("");
+  await narrowCases.hover();
+  await expect(workspace.getByRole("tooltip")).toHaveText("Cases");
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: testInfo.outputPath("narrow-navigation.png") });
   await workspace.screenshot({ path: testInfo.outputPath("case-narrow.png") });
   await workspace.getByRole("button", { name: "Add specimen" }).click();
   const dialog = page.getByRole("dialog", { name: "Add specimen" });

@@ -58,24 +58,31 @@ export function SpecimenNameField({ value, catalog, onEdit, onSelect }: {
 }
 
 export function SearchableField<T extends { name: string }>({ label, suggestionsLabel, value, catalog, onEdit, onSelect, onFinish, onCancel,
-  selector, error, required, disabled, clear, selected }: {
+  selector, error, required, disabled, clear, selected, period }: {
   label: string; suggestionsLabel: string; value: string; catalog: readonly T[];
   onEdit: (name: string) => void; onSelect: (entry: T) => void;
   onFinish?: () => void; onCancel?: () => void;
   selector?: boolean; error?: string; required?: boolean; disabled?: boolean;
   clear?: () => void; selected?: T;
+  period?: { filter: (entry: T) => boolean; commit: () => void; numeric?: boolean };
 }) {
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const query = value.trim().toLowerCase().replace(/\s+/g, " ");
-  const matches = catalog.map(entry => ({ entry, rank: selector
+  const matches = period ? (open ? catalog.filter(period.filter).map(entry => ({ entry, rank: 0 })) : []) : catalog.map(entry => ({ entry, rank: selector
     ? (entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
     .filter(item => Number.isFinite(item.rank))
     .sort((a, b) => a.rank - b.rank || (query ? a.entry.name.length - b.entry.name.length : 0)
       || a.entry.name.localeCompare(b.entry.name));
   const visible = open && !disabled && (selector || matches.length > 0);
   const Control = selector ? SelectorInput : "input";
+
+  function openSelector(input: HTMLInputElement) {
+    input.select();
+    setOpen(true);
+    if (period) requestAnimationFrame(() => scrollOption(listId, document.getElementById(listId)?.querySelector('[aria-selected="true"]')));
+  }
 
   function choose(entry: T) {
     onSelect(entry);
@@ -84,16 +91,19 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   }
 
   return <div className={`specimen-name-field${selector ? " strict-selector" : ""}`}>
-    <Field label={label} error={error} required={required}
+    <Field label={label} hiddenLabel={Boolean(period)} error={error} required={required}
       action={clear && selected ? <IconButton icon="close" size="compact" label={`Clear ${label}`} disabled={disabled} onClick={clear} /> : undefined}>
       <Control role="combobox" aria-autocomplete="list" aria-expanded={visible} disabled={disabled}
-      aria-required={required} placeholder={selector ? "Search…" : undefined}
+      aria-required={required} placeholder={selector && !period ? "Search…" : undefined} inputMode={period?.numeric ? "numeric" : undefined}
       aria-controls={visible ? listId : undefined}
       aria-activedescendant={visible && matches[active] ? `${listId}-${active}` : undefined}
       autoComplete="off" value={value}
-      onFocus={event => { if (selector) { event.currentTarget.select(); setOpen(true); } }}
+      onFocus={event => { if (selector) openSelector(event.currentTarget); }}
       onChange={event => { onEdit(event.target.value); setActive(-1); setOpen(true); }}
-      onClick={event => { if (selector && !open) event.currentTarget.select(); setOpen(true); }}
+      onClick={event => {
+        if (selector && !open) openSelector(event.currentTarget);
+        else setOpen(true);
+      }}
       onBlur={() => { setOpen(false); setActive(-1); onFinish?.(); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
@@ -101,22 +111,29 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           if (selector && visible) { event.preventDefault(); event.stopPropagation(); }
           setOpen(false); setActive(-1); onCancel?.();
         }
+        if (period && !open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+          event.preventDefault();
+          openSelector(event.currentTarget);
+          return;
+        }
         if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {
           event.preventDefault();
           setOpen(true);
-          const next = event.key === "ArrowDown" ? Math.min(active + 1, matches.length - 1)
-            : active < 0 ? matches.length - 1 : Math.max(active - 1, 0);
+          const current = period && active < 0 ? matches.findIndex(item => item.entry === selected) : active;
+          const next = event.key === "ArrowDown" ? Math.min(current + 1, matches.length - 1)
+            : current < 0 ? matches.length - 1 : Math.max(current - 1, 0);
           setActive(next);
-          requestAnimationFrame(() => document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" }));
+          requestAnimationFrame(() => scrollOption(listId, document.getElementById(`${listId}-${next}`)));
         }
         if (event.key === "Enter" && visible && matches[active]) {
           event.preventDefault();
           choose(matches[active].entry);
-        } else if (event.key === "Enter" && (onFinish && !selector || selector && visible)) {
+        } else if (event.key === "Enter" && (period || onFinish && !selector || selector && visible)) {
           event.preventDefault();
           setOpen(false);
           setActive(-1);
-          if (!selector) onFinish?.();
+          if (period) period.commit();
+          else if (!selector) onFinish?.();
         }
       }} /></Field>
     {visible && <ul id={listId} role="listbox" aria-label={suggestionsLabel}>
@@ -126,4 +143,13 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
     </ul>}
     {selector && visible && matches.length === 0 && <p className="selector-empty" role="status">No matching options.</p>}
   </div>;
+}
+
+function scrollOption(listId: string, option: Element | null | undefined) {
+  const list = document.getElementById(listId);
+  if (!list || !option) return;
+  const panel = list.getBoundingClientRect();
+  const row = option.getBoundingClientRect();
+  if (row.top < panel.top) list.scrollTop += row.top - panel.top;
+  else if (row.bottom > panel.bottom) list.scrollTop += row.bottom - panel.bottom;
 }

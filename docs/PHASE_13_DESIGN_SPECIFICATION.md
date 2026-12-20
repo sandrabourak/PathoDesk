@@ -141,6 +141,12 @@ and label, existing dimensions and radius, and semantic current-page indication.
 Use hover, pressed and keyboard-focus feedback without a persistent accent notch.
 The playground illustrates this treatment before production navigation migration.
 
+Compact calendar period controls support typed and dropdown selection independently of
+clinical date commitment. Optional date clearing keeps the calendar open on its current
+period. Preserve field-specific bounds, accessible labels and current-period announcements.
+Strict suggestion panels use compact wrapping rows, larger touch targets and internal
+scrolling for keyboard navigation.
+
 Phase 13.3B applies a dedicated field outline on neutral editable surfaces. Use
 34 CSS px desktop fields and 32 px where the compact case layout calls for them.
 Keep editable, read-only, focused, disabled and invalid states distinguishable.
@@ -190,7 +196,10 @@ Keep patient, case and specimen identity available independently of breadcrumbs.
 
 Start with approximately 216 px expanded sidebar, 56 px collapsed, 48 px header, 36 px
 navigation rows and 24 px workspace padding. Collapsed controls retain names, icon
-tooltips and appropriate logo variant. Remember expansion per approved preference
+tooltips and appropriate logo variant. At narrow container widths, automatically condense
+workspace navigation to a single icon row with accessible destination names, shared
+hover and keyboard-focus tooltips, and an accent icon on a tinted current-location
+background. Provide internal horizontal scrolling at extreme widths. Remember expansion per approved preference
 contract. Use compact navigation at intermediate widths and an accessible mobile drawer.
 Global search uses an icon and shortcut only when the authorized 13.8 feature is ready.
 

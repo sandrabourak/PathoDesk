@@ -52,9 +52,9 @@ export function Modal({ title, subtitle, close, size = "", width, children, init
   );
 }
 
-export function Field({ label, children, required, error, help, action, fieldId }: {
+export function Field({ label, children, required, error, help, action, fieldId, hiddenLabel }: {
   label: string; children: ReactElement<{ id?: string; required?: boolean; "aria-invalid"?: boolean; "aria-describedby"?: string }>;
-  required?: boolean; error?: string; help?: ReactNode; action?: ReactNode; fieldId?: string;
+  required?: boolean; error?: string; help?: ReactNode; action?: ReactNode; fieldId?: string; hiddenLabel?: boolean;
 }) {
   const generated = useId();
   const id = fieldId ?? children.props.id ?? generated;
@@ -62,7 +62,7 @@ export function Field({ label, children, required, error, help, action, fieldId 
   const description = [children.props["aria-describedby"], help && id + "-hint", error && id + "-error"].filter(Boolean).join(" ");
   const control = cloneElement(children, { id,
     "aria-invalid": error ? true : children.props["aria-invalid"], "aria-describedby": description || undefined });
-  const caption = <label htmlFor={id}>{label}</label>;
+  const caption = <label className={hiddenLabel ? "visually-hidden" : undefined} htmlFor={id}>{label}</label>;
   return <div className={markedRequired ? "field field-required" : "field"}>
     {markedRequired ? <div className="field-label">{caption}<span className="required-marker" aria-hidden="true"> *</span></div> : caption}
     {action ? <div className="field-control">{control}{action}</div> : control}

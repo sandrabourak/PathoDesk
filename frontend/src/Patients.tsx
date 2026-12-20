@@ -9,7 +9,7 @@ import { invalidCalendarDate } from "./CalendarField";
 import { PatientBirthDate } from "./PatientBirthDate";
 import { LaboratorySearchInput, padLaboratorySequence, type LaboratorySearchValue } from "./LaboratorySearchInput";
 import { patientRecord, persistentPath, persistentPatients, persistentPatient, uncertainWrite } from "./persistence";
-import { calendarDate, capitalizePatientName, displayPatientDate, patientFieldErrors, requiredDemographics,
+import { automaticPatientName, calendarDate, displayPatientDate, patientFieldErrors, requiredDemographics,
   requiredKeys, todayCalendar, type RegistrationSuggestion, type RequiredDemographic } from "./patientRegistration";
 
 const demographics = [
@@ -316,8 +316,7 @@ export function PatientForm({ patient, close, saved, select, persistent = false,
 
   function normalizeName(key: PatientNameField) {
     const raw = values[key];
-    if (raw === patient?.[key] || raw === automaticNames.current[key]) return raw;
-    const capitalized = capitalizePatientName(raw);
+    const capitalized = automaticPatientName(raw, automaticNames.current[key], patient?.[key]);
     if (!capitalized) return raw;
     automaticNames.current[key] = raw;
     editValue(key, capitalized);

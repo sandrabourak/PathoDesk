@@ -29,6 +29,7 @@ test("forms validate at submission and use explicit searchable and native select
   await service.selectOption("surgery");
   await search.fill("university");
   await expect(form.getByRole("option", { name: "Synthetic University Hospital" })).toBeVisible();
+  expect((await form.getByRole("option", { name: "Synthetic University Hospital" }).boundingBox())!.height).toBe(30);
   await page.screenshot({ path: testInfo.outputPath("search-options.png") });
   await search.press("ArrowDown");
   await search.press("Enter");
@@ -57,11 +58,11 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
     await expect(date).toHaveValue(output);
     await expect(date).not.toHaveAttribute("aria-invalid");
   }
-  for (const input of ["31.02.1990", "29.02.2025", "21.02.07", "21.02.20071", "01.01.0000"]) {
+  for (const input of ["31.02.1990", "29.02.2025", "21.02.07", "21.02.20071", "01.01.0000", "21.12.2026"]) {
     await date.fill(input);
     await date.press("Tab");
     await expect(date).toHaveValue(input);
-    await expect(date).toHaveAccessibleDescription(/Please enter a valid date/);
+    await expect(date).toHaveAttribute("aria-invalid", "true");
   }
   for (const input of ["2122007", "1122007"]) {
     await date.fill(input);
@@ -75,18 +76,45 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
   await expect(picker.getByRole("button", { name: "01.12.2007" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(picker.getByRole("button", { name: "02.12.2007" })).toBeFocused();
-  await picker.getByLabel("Year").fill("1980");
-  await picker.getByLabel("Year").press("Enter");
-  await expect(picker.getByText("December 1980", { exact: true })).toBeVisible();
+  await picker.getByRole("combobox", { name: "Year" }).fill("1980");
+  await picker.getByRole("combobox", { name: "Year" }).press("Enter");
+  await expect(picker.getByRole("status")).toHaveText("December 1980");
+  const year = picker.getByRole("combobox", { name: "Year" });
+  await year.fill("199");
+  await year.press("Enter");
+  await expect(year).toHaveAttribute("aria-invalid", "true");
+  await year.fill("19999");
+  await year.press("Enter");
+  await expect(year).toHaveAttribute("aria-invalid", "true");
+  await year.fill("1920");
+  await picker.getByRole("option", { name: "1920", exact: true }).click();
+  await expect(picker.getByRole("status")).toHaveText("December 1920");
+  await expect(date).toHaveValue("01.12.2007");
   await page.screenshot({ path: testInfo.outputPath("calendar.png") });
+  const month = picker.getByRole("combobox", { name: "Month" });
+  await month.fill("13");
+  await month.press("Enter");
+  await expect(month).toHaveAttribute("aria-invalid", "true");
+  await expect(picker.getByRole("status")).toHaveText("December 1920");
+  await month.fill("dEc");
+  await page.screenshot({ path: testInfo.outputPath("calendar-period-options.png") });
+  await month.press("Enter");
+  await expect(month).toHaveValue("December");
   await picker.getByRole("button", { name: "Clear date" }).click();
   await expect(date).toHaveValue("");
   await expect(date).not.toHaveAttribute("aria-invalid");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole("status")).toHaveText("December 1920");
+  await expect(picker.getByRole("button", { pressed: true })).toHaveCount(0);
+  await picker.getByRole("button", { name: "Close", exact: true }).click();
   await form.getByRole("button", { name: "Example patient registration" }).click();
   const patient = page.getByRole("dialog", { name: "Example patient registration" });
   await page.screenshot({ path: testInfo.outputPath("patient-registration.png") });
-  await patient.getByLabel("Last name").fill("Synthetic");
+  await patient.getByLabel("First name").fill("anna");
+  await patient.getByLabel("Last name").fill("müller");
+  await expect(patient.getByLabel("First name")).toHaveValue("Anna");
   await patient.getByRole("button", { name: "Open calendar" }).click();
+  await expect(picker.getByRole("button", { name: "Clear date" })).toHaveCount(0);
   await expect(picker.getByRole("button", { name: "21.12.2026" })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
@@ -97,7 +125,7 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
   const discard = page.getByRole("dialog", { name: "Discard example changes?" });
   await expect(discard).toBeVisible();
   await discard.getByRole("button", { name: "Cancel" }).click();
-  await expect(patient.getByLabel("Last name")).toHaveValue("Synthetic");
+  await expect(patient.getByLabel("Last name")).toHaveValue("Müller");
 });
 
 test("textarea growth is bounded and keeps manual height", async ({ page }, testInfo) => {

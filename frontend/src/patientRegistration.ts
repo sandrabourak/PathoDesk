@@ -50,6 +50,11 @@ export function capitalizePatientName(value: string) {
   return [...upper].length === 1 && upper !== first ? upper + rest.join("") : null;
 }
 
+export function automaticPatientName(value: string, previousAutomatic?: string, saved?: string | null) {
+  if (value === previousAutomatic || value === saved) return null;
+  return capitalizePatientName(value);
+}
+
 export function patientFieldErrors(cause: unknown, additional: Record<string, string>, addedIndexes: number[]): {
   fields: Record<string, string>; form: boolean;
 } | null {

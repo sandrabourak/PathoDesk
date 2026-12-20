@@ -61,6 +61,16 @@ Open the playground and select **Form controls**. Submit the empty form to see i
 
 The playground retains save-failure input recovery. Phase 13.3C acceptance will require a visible error indicator, actionable wording and feedback that persists until resolved.
 
+#### Owner review corrections
+
+- The compact calendar uses editable Month and Year comboboxes. Month accepts 1?12, full names and unambiguous prefixes. Year accepts four digits and offers a bounded, scrollable list. Changing the period leaves the underlying date unchanged. Selecting a valid day commits and closes. Clearing an optional date commits the clear immediately and keeps the displayed period and calendar open.
+- Date bounds follow the individual field. The synthetic birth, collection and case receipt examples use 20 December 2026 as their local reference. Calendar navigation can clamp its cursor to a permitted date. Manually entered or selected clinical dates still require validation.
+- The synthetic registration form uses the same conservative first- and last-name formatting as production. Formatting happens on blur or submit and preserves intentional casing and existing names.
+- Strict selector rows use compact desktop spacing and larger coarse-pointer targets. Results wrap and scroll within a bounded panel. Moving the active option scrolls the panel independently of the surrounding form.
+- At narrow container widths, the case preview condenses navigation into a single icon row with accessible names, shared tooltips and current-location semantics. The row can scroll internally at extreme widths. This treatment is approved for the Phase 13.4 shell.
+- Writable fields retain the accessible one-pixel resting border. The hover treatment blends toward the decorative boundary, focus sits flush with the control, and suggestion panels use a softer decorative border. A fainter sole field boundary on the existing white writable surface would fall below 3:1 against the secondary light surface. Changes to the editable surface or another identifying boundary remain visual alternatives for owner review.
+- Updated captures and the reference comparison are in `local-data/phase133b-owner-review`. Phase 13.3B remains pending final owner acceptance.
+
 The synthetic captures and unscaled reference comparison are in `local-data/phase133b-acceptance`. The updated case frame follows the approved palette and shell proportions. The required-field legend, persistent date hint and three-line clinical writing field add vertical space relative to the reference.
 
 `frontend/tests/components.spec.ts` exercises palette and size combinations, native actions, tooltip hover and focus, modal Escape, pending requests, keyboard scopes, narrow reflow and synthetic isolation. The disposable persistent browser test verifies that the shortcut saves through the restricted PostgreSQL login. Run the separate production-exclusion check after building.

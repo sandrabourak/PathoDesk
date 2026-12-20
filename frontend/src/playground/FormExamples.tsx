@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "../actions";
 import { CalendarField, invalidCalendarDate } from "../CalendarField";
 import { SearchSelect, StandardSelect } from "../FormSelections";
 import { ResizableTextarea } from "../ResizableTextarea";
-import { calendarDate } from "../patientRegistration";
+import { automaticPatientName, calendarDate } from "../patientRegistration";
 import { DecisionDialog, Field, Modal, RequiredLegend, focusInvalidField } from "../ui";
 
 const today = "2026-12-20";
@@ -15,18 +15,32 @@ const options = [
 
 function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?: () => void }) {
   const [last, setLast] = useState("");
+  const [first, setFirst] = useState("");
+  const automatic = useRef<Partial<Record<"first" | "last", string>>>({});
   const [date, setDate] = useState("");
   const [service, setService] = useState("");
   const [organization, setOrganization] = useState("");
   const [notes, setNotes] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [saved, setSaved] = useState(false);
-  const invalidDate = Boolean(date.trim() && (!calendarDate(date) || (patient && calendarDate(date)! > today)));
+  const parsedDate = calendarDate(date);
+  const invalidDate = Boolean(date.trim() && (!parsedDate || parsedDate > today));
+
+  function normalizeName(key: "first" | "last") {
+    const value = key === "first" ? first : last;
+    const next = automaticPatientName(value, automatic.current[key]);
+    if (next) {
+      automatic.current[key] = value;
+      (key === "first" ? setFirst : setLast)(next);
+    }
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (patient) normalizeName("first");
+    normalizeName("last");
     setSubmitted(true);
-    if (!last.trim() || !service || invalidDate || (patient && !date.trim())) {
+    if (!last.trim() || !service || invalidDate || (patient && (!date.trim() || !first.trim()))) {
       focusInvalidField(event.currentTarget);
       return;
     }
@@ -34,17 +48,21 @@ function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?
   }
   const content = <>
     <RequiredLegend />
+    {patient && <Field label="First name" required error={submitted && !first.trim() ? "Please enter a first name." : undefined}>
+      <input required value={first} onChange={event => setFirst(event.target.value)} onBlur={() => normalizeName("first")} />
+    </Field>}
     <Field label="Last name" required error={submitted && !last.trim() ? "Please enter a last name." : undefined}>
-      <input required autoFocus={patient} value={last} onChange={event => setLast(event.target.value)} />
+      <input required autoFocus={patient} value={last} onChange={event => setLast(event.target.value)}
+        onBlur={() => normalizeName("last")} />
     </Field>
     {!patient && <div className="field-pair">
       <Field label="Reference"><input readOnly value="SYN-00217" /></Field>
       <Field label="Finalized value"><input disabled value="Unavailable in this draft" /></Field>
     </div>}
     <CalendarField label={patient ? "Date of birth" : "Collection date"} value={date} today={today}
-      max={patient ? today : undefined} required={patient} nativeRequired={patient}
+      max={today} required={patient} nativeRequired={patient}
       error={submitted && (invalidDate || patient && !date.trim()) ? invalidCalendarDate : undefined}
-      validate={patient ? value => value > today ? "Date of birth cannot be in the future." : undefined : undefined}
+      validate={value => value > today ? `${patient ? "Date of birth" : "Collection date"} cannot be in the future.` : undefined}
       onChange={setDate} />
     <Field label="Service" required error={submitted && !service ? "Please choose a service." : undefined}>
       <StandardSelect required value={service} onChange={event => setService(event.target.value)}>

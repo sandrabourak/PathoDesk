@@ -50,9 +50,10 @@ test("registration guides name, masked date and optional contact entry on a narr
   await expect(birth).toHaveValue("29.02.1980");
   await form.getByRole("button", { name: "Open birth date calendar" }).click();
   const picker = page.getByRole("dialog", { name: "Choose a date" });
-  await picker.getByLabel("Year").fill("1984");
-  await picker.getByLabel("Year").press("Enter");
-  await picker.getByLabel("Month", { exact: true }).selectOption("3");
+  await picker.getByRole("combobox", { name: "Year" }).fill("1984");
+  await picker.getByRole("combobox", { name: "Year" }).press("Enter");
+  await picker.getByLabel("Month", { exact: true }).fill("03");
+  await picker.getByLabel("Month", { exact: true }).press("Enter");
   await picker.getByRole("button", { name: "01.03.1984" }).click();
   await expect(birth).toHaveValue("01.03.1984");
   const address = form.getByRole("button", { name: /^Address/ });

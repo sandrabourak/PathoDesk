@@ -28,6 +28,7 @@ export function CaseComposition() {
   const [date, setDate] = useState(exampleDate);
   const [submitted, setSubmitted] = useState(false);
   const [institution, setInstitution] = useState("");
+  const [navigationPreview, setNavigationPreview] = useState("");
 
   return <section className="case-composition" aria-label="Synthetic case workspace">
     <header className="composition-header">
@@ -46,6 +47,16 @@ export function CaseComposition() {
           </li>)}
         </ul>
         <p><IconGlyph glyph={navigation.settings} size="inline" />Settings</p>
+        <nav className="composition-condensed" aria-label="Case workspace preview navigation">
+          {[...links, ["Settings", navigation.settings] as const].map(([label, glyph]) =>
+            <IconButton key={label} icon={glyph} label={label}
+              aria-current={label === "Cases" ? "location" : undefined}
+              onClick={() => {
+                if (label === "Cases") document.getElementById("playground-case")?.scrollIntoView({ block: "nearest" });
+                else setNavigationPreview(`${label}: navigation preview only.`);
+              }} />)}
+        </nav>
+        {navigationPreview && <span className="visually-hidden" role="status">{navigationPreview}</span>}
       </aside>}
       <form id="playground-case" className="composition-content" data-field-density="compact" noValidate
         onSubmit={event => {
@@ -67,7 +78,7 @@ export function CaseComposition() {
           <h3>Case information</h3>
           <RequiredLegend />
           <div className="composition-fields">
-            <CalendarField label="Date received" value={date} today="2026-12-20" required nativeRequired onChange={setDate}
+            <CalendarField label="Date received" value={date} today="2026-12-20" max="2026-12-20" required nativeRequired onChange={setDate}
               error={submitted && !calendarDate(date) ? invalidCalendarDate : undefined} />
             <Field label="Referring clinician"><input placeholder="Select clinician" /></Field>
             <SearchSelect label="Referring institution" options={institutions} value={institution} onChange={setInstitution} clearable />

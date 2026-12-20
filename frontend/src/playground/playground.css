@@ -55,6 +55,7 @@
 
 .case-composition { container-type: inline-size; background: var(--surface-workspace); }
 .composition-sidebar { background: var(--surface-navigation); }
+.composition-sidebar .composition-condensed { display: none; }
 .composition-header { background: var(--surface-header); min-block-size: var(--control-size); }
 .composition-header, .composition-nav-item, .composition-sidebar > p, .composition-patient,
 .composition-specimen-heading, .composition-footer { display: flex; align-items: center; gap: var(--interaction-gap); }
@@ -106,8 +107,14 @@
 @container (max-width: 46rem) {
   .composition-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .composition-shell[data-sidebar="true"] { grid-template-columns: minmax(0, 1fr); }
-  .composition-sidebar, .composition-sidebar ul { display: flex; flex-wrap: wrap; align-items: center; }
-  .composition-sidebar { flex-direction: row; }
+  .composition-sidebar { display: block; min-inline-size: 0; padding: 0; }
+  .composition-sidebar > :is(ul, p) { display: none; }
+  .composition-sidebar .composition-condensed {
+    display: flex; gap: var(--space-1); overflow-x: auto; padding: var(--space-2);
+  }
+  .composition-condensed [aria-current] { color: var(--navigation-selected-text); background: var(--navigation-selected); }
+  .composition-condensed [aria-current]:hover { background: color-mix(in srgb, var(--navigation-selected) 80%, var(--hover-neutral)); }
+  .composition-condensed [aria-current]:active { background: color-mix(in srgb, var(--navigation-selected) 80%, var(--pressed-neutral)); }
 }
 @container (max-width: 23rem) {
   .composition-fields { grid-template-columns: minmax(0, 1fr); }

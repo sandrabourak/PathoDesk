@@ -1,7 +1,41 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "./actions";
 import { calendarDate, dateCandidates, displayPatientDate, maskPatientDate } from "./patientRegistration";
 import { Field, Modal } from "./ui";
+import { SearchableField } from "./SpecimenNameField";
+
+type PeriodOption = { name: string; number: number };
+
+function PeriodField({ label, options, value, choose }: {
+  label: "Month" | "Year"; options: PeriodOption[]; value: number; choose: (value: number) => void;
+}) {
+  const [query, setQuery] = useState<string>();
+  const [invalid, setInvalid] = useState(false);
+  const selected = options.find(option => option.number === value);
+  const text = query?.trim().toLowerCase() ?? "";
+  const numeric = /^\d+$/.test(text);
+  const isYear = label === "Year";
+  const filter = (option: PeriodOption) => !text || (isYear
+    ? option.name.includes(text)
+    : numeric ? option.number === Number(text) : option.name.toLowerCase().startsWith(text));
+  function apply(option: PeriodOption) {
+    choose(option.number);
+    setInvalid(false);
+    setQuery(undefined);
+  }
+  function commitPeriod() {
+    if (query === undefined) return;
+    const matches = isYear && !/^\d{4}$/.test(text) ? [] : options.filter(filter);
+    if (text && matches.length === 1) apply(matches[0]);
+    else setInvalid(true);
+  }
+  return <SearchableField selector label={label} suggestionsLabel={`${label} options`}
+    catalog={options} value={query ?? selected?.name ?? ""} selected={selected}
+    period={{ filter, commit: commitPeriod, numeric: isYear }}
+    onEdit={next => { setInvalid(false); setQuery(next); }} onSelect={apply}
+    onFinish={commitPeriod} onCancel={() => { setInvalid(false); setQuery(undefined); }}
+    error={invalid ? (isYear ? "Enter a four-digit year within the permitted range." : "Choose an available month.") : undefined} />;
+}
 
 export const invalidCalendarDate = "Please enter a valid date.";
 const months = Array.from({ length: 12 }, (_, index) =>
@@ -19,15 +53,22 @@ function isoDay(day: Date) {
     String(day.getUTCDate()).padStart(2, "0")].join("-");
 }
 
-function CalendarPicker({ selected, today, min, max, optional, close, choose }: {
-  selected: string | null; today: string; min: string; max: string; optional: boolean;
-  close: () => void; choose: (value: string) => void;
+function CalendarPicker({ selected, today, min, max, clear, close, choose }: {
+  selected: string | null; today: string; min: string; max: string;
+  close: () => void; clear?: () => void; choose: (value: string) => void;
 }) {
   const clamp = (date: string) => date < min ? min : date > max ? max : date;
   const [active, setActive] = useState(() => clamp(selected ?? today));
-  const [yearText, setYearText] = useState<string>();
-  const [yearInvalid, setYearInvalid] = useState(false);
   const [year, month, day] = active.split("-").map(Number);
+  const years = useMemo(() => {
+    const start = Number(min.slice(0, 4));
+    return Array.from({ length: Number(max.slice(0, 4)) - start + 1 }, (_, index) =>
+      ({ number: start + index, name: String(start + index).padStart(4, "0") }));
+  }, [min, max]);
+  const availableMonths = months.map((name, index) => ({ name, number: index + 1 })).filter(({ number }) => {
+    const key = `${String(year).padStart(4, "0")}-${String(number).padStart(2, "0")}`;
+    return key >= min.slice(0, 7) && key <= max.slice(0, 7);
+  });
   const first = dayAt(year, month, 1);
   const offset = (first.getUTCDay() + 6) % 7;
   const count = dayAt(year, month + 1, 0).getUTCDate();
@@ -47,35 +88,17 @@ function CalendarPicker({ selected, today, min, max, optional, close, choose }: 
     setActive(clamp(isoDay(dayAt(target.getUTCFullYear(), target.getUTCMonth() + 1,
       Math.min(day, dayAt(target.getUTCFullYear(), target.getUTCMonth() + 2, 0).getUTCDate())))));
   }
-  function commitYear() {
-    if (yearText !== undefined) {
-      if (!/^\d{4}$/.test(yearText) || Number(yearText) < Number(min.slice(0, 4)) ||
-          Number(yearText) > Number(max.slice(0, 4))) { setYearInvalid(true); return; }
-      moveMonth(Number(yearText), month);
-    }
-    setYearInvalid(false);
-    setYearText(undefined);
-  }
-
-  return <Modal title="Choose a date" width="small" close={close} initialFocus={activeButton}>
+  return <Modal title="Choose a date" size="calendar-modal" close={close} initialFocus={activeButton}>
     <div className="modal-scroll form-stack">
       <div className="calendar-navigation">
-        <IconButton label="Previous month" icon="arrow" className="calendar-previous"
+        <IconButton label="Previous month" icon="arrow" size="compact" className="calendar-previous"
           disabled={active.slice(0, 7) === min.slice(0, 7)} onClick={() => moveMonth(year, month - 1)} />
-        <Field label="Month"><select value={month} onChange={event => moveMonth(year, Number(event.target.value))}>
-          {months.map((label, index) => {
-            const key = `${String(year).padStart(4, "0")}-${String(index + 1).padStart(2, "0")}`;
-            return <option key={label} value={index + 1} disabled={key < min.slice(0, 7) || key > max.slice(0, 7)}>{label}</option>;
-          })}
-        </select></Field>
-        <Field label="Year" error={yearInvalid ? "Enter a four-digit year within the permitted range." : undefined}>
-          <input inputMode="numeric" value={yearText ?? String(year).padStart(4, "0")}
-          onChange={event => { setYearText(event.target.value); setYearInvalid(false); }} onBlur={commitYear}
-          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); commitYear(); } }} /></Field>
-        <IconButton label="Next month" icon="arrow" disabled={active.slice(0, 7) === max.slice(0, 7)}
+        <PeriodField label="Month" options={availableMonths} value={month} choose={next => moveMonth(year, next)} />
+        <PeriodField label="Year" options={years} value={year} choose={next => moveMonth(next, month)} />
+        <IconButton label="Next month" icon="arrow" size="compact" disabled={active.slice(0, 7) === max.slice(0, 7)}
           onClick={() => moveMonth(year, month + 1)} />
       </div>
-      <p className="calendar-month" id={titleId} role="status">{months[month - 1]} {year}</p>
+      <p className="visually-hidden" id={titleId} role="status">{months[month - 1]} {year}</p>
       <div className="calendar-days" role="group" aria-labelledby={titleId}>
         {weekdays.map(label => <span key={label} aria-hidden="true">{label}</span>)}
         {Array.from({ length: offset }, (_, i) => <span key={`space-${i}`} />)}
@@ -98,8 +121,8 @@ function CalendarPicker({ selected, today, min, max, optional, close, choose }: 
       </div>
     </div>
     <footer className="modal-footer">
-      {optional && <Button onClick={() => choose("")}>Clear date</Button>}
-      <Button onClick={close}>Cancel</Button>
+      {clear && <Button size="compact" onClick={clear}>Clear date</Button>}
+      <Button size="compact" onClick={close}>Close</Button>
     </footer>
   </Modal>;
 }
@@ -194,6 +217,7 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
       }}>{displayPatientDate(date)}</Button>)}
     </div>}
     {open && <CalendarPicker selected={calendarDate(value)} today={today} min={min} max={max}
-      optional={!required} close={() => setOpen(false)} choose={date => { commit(date); setOpen(false); }} />}
+      clear={required || nativeRequired ? undefined : () => commit("")}
+      close={() => setOpen(false)} choose={date => { if (!check(date)) { commit(date); setOpen(false); } }} />}
   </div>;
 }
