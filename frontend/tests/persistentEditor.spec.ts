@@ -460,7 +460,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic saved content.");
   await page.getByRole("button", { name: "Save draft" }).click();
-  await expect(page.getByText("Draft saved to PostgreSQL.")).toBeVisible();
+  await expect(page.getByText("All changes saved")).toBeVisible();
   expect(saved.draft.sections.comments).toBe("Synthetic saved content.");
   await page.getByRole("button", { name: "Open patient record" }).click();
   await expect.poll(() => released).toBe(1);
@@ -470,7 +470,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   unavailable = true;
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Could not reach the local PathoDesk API.", { exact: false })).toBeVisible();
-  await expect(page.getByText("Draft saved to PostgreSQL.")).toHaveCount(0);
+  await expect(page.getByText("All changes saved")).toHaveCount(0);
   await expect(comments).toHaveValue("Synthetic unsaved content.");
   unavailable = false;
   stale = true;

@@ -1,3 +1,4 @@
+import { InlineFeedback, OperationStatus } from "./feedback";
 import { useAccess } from "./access";
 import { ReportStatusBadge } from "./ReportStatus";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -143,7 +144,17 @@ export function PatientSearch({ select, register, persistent = false, active = t
       : api<PatientSummary[]>(`/patients?${submitted.query}`, { signal: controller.signal });
     request
       .then(items => { if (!controller.signal.aborted) setPatients(items); })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
+      .catch(cause => {
+        if (controller.signal.aborted) return;
+        const message = errorMessage(cause);
+        if (cause instanceof ApiError && cause.status === 403) {
+          setError("You do not have permission to retrieve patient results.");
+        } else if (message.startsWith("The running backend did not confirm the laboratory filter.")) {
+          setError("The running backend did not confirm the laboratory filter. Check the connection and search again.");
+        } else {
+          setError("Check the connection and search again.");
+        }
+      });
     return () => controller.abort();
   }, [submitted, persistent, active]);
 

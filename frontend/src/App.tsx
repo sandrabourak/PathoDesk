@@ -1,3 +1,4 @@
+import { InlineFeedback, NotificationProvider, OperationStatus, useSuccessNotification } from "./feedback";
 import { useAccess } from "./access";
 import { ResizableTextarea } from "./ResizableTextarea";
 import { Button, IconButton } from "./actions";
@@ -398,6 +399,12 @@ function ReportEditor({ draft, selected, update, onTemplate, acknowledgeDiagnosi
 
 export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {}) {
   const access = useAccess();
+  return <NotificationProvider scope={access.available ? access.id ?? "temporary" : null}><Workspace initialDraft={initialDraft} /></NotificationProvider>;
+}
+
+function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
+  const access = useAccess();
+  const notifySuccess = useSuccessNotification();
   const canReadReports = access.can("report.read");
   const canSeeRecent = canReadReports && access.can("patient.read") && access.can("case.read");
   const [preparedCase, setPreparedCase] = useState<PersistentCase>();
@@ -458,7 +465,8 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   const firstUnsavedAt = useRef<number | undefined>(undefined);
   const deferredNavigation = useRef<Parameters<typeof navigate> | undefined>(undefined);
   const unconfirmedSave = useRef<{ id: string; revision: number; saveId: string; epoch: number } | undefined>(undefined);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailure, setSaveFailure] = useState<{ reason?: string }>();
+  const saveFailed = saveFailure !== undefined;
   const [reportAccess, setReportAccess] = useState<ReportAccess>();
   const [finalization, setFinalization] = useState<{ reportId: string; revision: number; leaseId: string }>();
   const [finalizationError, setFinalizationError] = useState<unknown>();
@@ -644,6 +652,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       next.specimens[0]?.id ?? "");
     setRevision(record.revision);
     setDirty(false);
+    setSaveFailure(undefined);
     setSavedNotice(false);
     markOpened(next.reportId);
     if (navigateToEditor) showDestination({ page: "report", id: next.reportId });
@@ -671,7 +680,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setNeedsReload(false);
     firstUnsavedAt.current = undefined;
     unconfirmedSave.current = undefined;
-    setSaveFailed(false);
+    setSaveFailure(undefined);
     setSavedNotice(false);
     setModal(null);
   }
@@ -691,7 +700,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     setNeedsReload(false);
     firstUnsavedAt.current = undefined;
     unconfirmedSave.current = undefined;
-    setSaveFailed(false);
+    setSaveFailure(undefined);
   }
 
   function applyReportStatus(record: PersistentDraft) {
@@ -847,7 +856,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setSavedNotice(true);
       }
       setNeedsReload(false);
-      setSaveFailed(false);
+      setSaveFailure(undefined);
     } catch (cause) {
       if (held?.lease_id !== token.lease_id) void releaseLease(id, token).catch(() => {});
       throw cause;
@@ -957,6 +966,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setReviewedCases(undefined);
         throw new Error("Case registration may already have succeeded. Review the current cases before trying again.");
       }
+      notifySuccess({ id: `case:${registeredCase.id}`, title: "Case created successfully." });
       try {
         setReports(await patientCases(patient.id));
         if (!canReadReports) {
@@ -1155,6 +1165,14 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     return () => window.clearTimeout(timer);
   }, [manualSaveAcknowledgment]);
 
+  function acknowledgeSaveFailure(cause: unknown) {
+    const message = errorMessage(cause);
+    const reason = message.startsWith("Could not reach the local PathoDesk API.")
+      ? "Could not reach the local PathoDesk API."
+      : message.startsWith("Save cancelled.") ? "Save was cancelled." : undefined;
+    setSaveFailure({ reason });
+  }
+
   function save() {
     if (!draft || !canSaveNow()) return;
     const submitted = { reportId: draft.reportId, epoch: editEpoch.current };
@@ -1165,7 +1183,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         if (await saveWorkingCopy()) setManualSaveAcknowledgment(submitted);
       }
       catch (cause) {
-        if (persistent) setSaveFailed(true);
+        acknowledgeSaveFailure(cause);
         throw cause;
       } finally {
         setSavingManually(false);
@@ -1179,7 +1197,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       if (savedDraftRef.current && JSON.stringify(serializeDraft(savedDraftRef.current)) === JSON.stringify(serializeDraft(draft))) {
         setDirty(false);
         firstUnsavedAt.current = undefined;
-        setSaveFailed(false);
+        setSaveFailure(undefined);
         return;
       }
       const submittedEpoch = editEpoch.current;
@@ -1195,7 +1213,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         applyReportStatus(record);
         unconfirmedSave.current = undefined;
         firstUnsavedAt.current = Date.now();
-        setSaveFailed(false);
+        setSaveFailure(undefined);
       }
         return;
       }
@@ -1204,6 +1222,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       savedDraftRef.current = canonical;
       setDraft(current => current === draft ? canonical : current);
       setRevision(stored.revision);
+      setSaveFailure(undefined);
       setRemoval(current => current && { ...current, dirty: true });
       setDirty(false);
       setSavedNotice(true);
@@ -1308,7 +1327,6 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
   function update(edit: (draft: Draft) => Draft) {
     if (!writable || (activeRequest.current && !backgroundSave.current)) return;
     editEpoch.current += 1;
-    setSaveFailed(false);
     setRemoval(null);
     setDraft(previous => {
       if (!previous) return previous;
@@ -1332,7 +1350,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       void perform(async () => {
         try { await saveWorkingCopy(); }
         catch (cause) {
-          setSaveFailed(true);
+          acknowledgeSaveFailure(cause);
           throw cause;
         } finally { backgroundSave.current = false; }
       });
@@ -1396,7 +1414,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
     }
     setDraft(next);
     setDirty(true);
-    setSaveFailed(false);
+    setSaveFailure(undefined);
     setSpecimenAction(null);
   }
 
@@ -1519,7 +1537,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
               }}>{revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"}</button>}
           {revision !== undefined && <Button variant="primary" icon="save" onClick={save}
             aria-label={persistent ? "Save draft" : "Save for this session"} disabled={!writable} pending={savingManually}
-            feedback={{ confirmed: showManualSaveAcknowledgment, pendingLabel: "Saving…", confirmedLabel: "Saved" }}
+            feedback={{ confirmed: !persistent && showManualSaveAcknowledgment, pendingLabel: "Saving…", confirmedLabel: "Saved" }}
             aria-disabled={!saveAvailable || backgroundSave.current} shortcut={shortcuts.saveDraft}>Save</Button>}
           <button className="button secondary" onClick={() => {
             setPreviewVersion(!revisionMetadata ? reportAccess?.current_issued_version_id ?? undefined : undefined);
@@ -1574,7 +1592,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           setCaseOffset(caseOffset + page.length);
           setMoreCases(page.length === casePageSize);
         }) : undefined} />}
-      {!modal && <ErrorText message={error} />}
+      {!modal && !(view === "report" && saveFailed) && <ErrorText message={error} />}
       {view === "report" && !draft && canonicalCase && <section className="panel form-stack">
         <h2 className="editor-accession">{canonicalCase.accession_number}</h2>
         <ReportStatusBadge status={canonicalCase.report_status} />
@@ -1585,10 +1603,20 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
           loadPersistentReport(canonicalCase.report_id, canonicalCase.id, false, undefined, true))}>Edit report</button>}
         {!canClaim && reportAccess?.can_edit === false && <p role="status">{readOnlyReason}</p>}
       </section>}
-      {view === "report" && savedNotice && !dirty && <p role="status">{persistent ? "Draft saved to PostgreSQL." : "Saved for this session."}</p>}
+      {view === "report" && saveFailed && <InlineFeedback meaning={unconfirmedSave.current || needsReload ? "warning" : "error"}
+        title={unconfirmedSave.current ? "Save could not be confirmed" : "Changes could not be saved"}>
+        {saveFailure?.reason && <p>{saveFailure.reason}</p>}
+        {error.startsWith("The saved draft has changed.") && <p>The saved draft has changed. Review the saved version.</p>}
+        <p>Your edits remain in this editor. {writable ? "Use Save to try again." : "Review the saved draft or restore editing access before continuing."}</p>
+      </InlineFeedback>}
+      {view === "report" && !persistent && savedNotice && !dirty && <OperationStatus meaning="success">Saved for this session.</OperationStatus>}
       {persistent && view === "report" && draft && <div className="workspace-actions editor-actions">
         <p>{assignmentLabel}</p>
-        <p role="status">{backgroundSave.current ? "Saving" : dirty ? saveFailed ? "Save failed" : "Unsaved changes" : "All changes saved"}</p>
+        <OperationStatus meaning={savingManually || backgroundSave.current ? "pending" : saveFailed ? "error" :
+          !writable ? "neutral" : dirty || !savedNotice ? "neutral" : "success"} announce={!saveFailed || savingManually || backgroundSave.current}>
+          {savingManually || backgroundSave.current ? "Saving…" : saveFailed ? "Save failed" :
+            !writable ? "Editing unavailable" : dirty ? "Unsaved changes" : savedNotice ? "All changes saved" : "No unsaved changes"}
+        </OperationStatus>
         {claim}
         {canonicalCase && access.managed && reportAccess?.can_assign !== false && (access.can("case.assign") || access.can("case.handover")) &&
           <button type="button" className="button secondary" disabled={dirty || busy} onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</button>}
@@ -1728,9 +1756,13 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
       })} />}
     {(modal === "register" || modal === "editPatient") && <PatientForm patient={modal === "editPatient" ? patient : undefined}
       suggestion={modal === "register" ? registrationSuggestion : undefined}
-      navigationGuard={patientFormGuard} close={close} saved={id => finishPatientForm(id, persistent
+      navigationGuard={patientFormGuard} close={close} saved={id => {
+        notifySuccess(modal === "register"
+          ? { id: `patient:${id}`, title: "Patient registered successfully." }
+          : { id: crypto.randomUUID(), title: "Patient correction saved." });
+        finishPatientForm(id, persistent
         ? modal === "register" ? "The patient was registered." : "The patient correction was saved."
-        : undefined)} select={finishPatientForm} persistent={persistent} />}
+        : undefined); }} select={finishPatientForm} persistent={persistent} />}
     {modal === "specimen" && draft && persistent && <Modal title="Add specimen" close={close} size="small-modal">
       <div className="modal-scroll"><p>Use a provisional specimen to record findings before issuing a specimen identifier.</p></div>
       <footer className="modal-footer">
@@ -2041,7 +2073,7 @@ export function App({ initialDraft = null }: { initialDraft?: Draft | null } = {
         setRemoval(null);
         setDraft(next);
         setDirty(true);
-        setSaveFailed(false);
+        setSaveFailure(undefined);
         setTarget(null);
       }} />}
     {decision && <DecisionDialog decision={decision} choose={chooseDecision} />}

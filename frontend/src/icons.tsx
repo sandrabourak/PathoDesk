@@ -1,5 +1,5 @@
 import {
-  ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, Clipboard, Ellipsis, Eye, FileText,
+  ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert, Clipboard, Ellipsis, Eye, FileText,
   History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, Search, UserRound,
   X,
   type LucideIcon,
@@ -34,6 +34,9 @@ export const icons = {
   more: Ellipsis,
   arrow: ArrowRight,
   check: Check,
+  success: CircleCheck,
+  error: CircleAlert,
+  warning: TriangleAlert,
   info: Info,
   user: UserRound,
   loading: LoaderCircle,

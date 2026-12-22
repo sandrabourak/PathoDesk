@@ -1,3 +1,4 @@
+import { InlineFeedback, NotificationProvider, OperationStatus, useSuccessNotification } from "../feedback";
 import { installFieldFocusTracking } from "../fieldFocus";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,7 +9,7 @@ import { CaseComposition } from "./CaseComposition";
 import { FormExamples } from "./FormExamples";
 import { Logo } from "../Logo";
 import { useShortcut, type Shortcut } from "../shortcuts";
-import { Field, Modal } from "../ui";
+import { DecisionDialog, Field, Modal } from "../ui";
 import "../appearance.css";
 import "../styles.css";
 import "../actions.css";
@@ -22,6 +23,12 @@ const sizes = [["compact", "Compact"], ["comfortable", "Comfortable"], ["large",
 const exampleSave = { id: "save-example", label: "Save example", key: "S" } as const satisfies Shortcut;
 
 function Playground() {
+  const notifySuccess = useSuccessNotification();
+  const [feedbackDemo, setFeedbackDemo] = useState(false);
+  const [showSaveFailure, setShowSaveFailure] = useState(false);
+  const [note, setNote] = useState("Synthetic working text.");
+  const [result, setResult] = useState<"empty" | "loading" | "unavailable">("empty");
+  const [decision, setDecision] = useState(false);
   const [appearance, setAppearance] = useState("hematoxylin-light");
   const [size, setSize] = useState("comfortable");
   const [narrow, setNarrow] = useState(false);
@@ -57,18 +64,20 @@ function Playground() {
       if (failSave) {
         timer.current = undefined;
         setSaveState("failed");
+        setShowSaveFailure(true);
         setMessage("The example could not be saved. Turn off Simulate save failure and try again.");
       } else {
         setSaveState("confirmed");
+        setShowSaveFailure(false);
         setMessage("Example saved in this preview.");
         timer.current = window.setTimeout(() => {
           timer.current = undefined;
-          setSaveState("ready");
+          if (!feedbackDemo) setSaveState("ready");
         }, 1800);
       }
     }, 850);
   }
-  useShortcut(exampleSave, scope, () => !workspace && !forms && !pending && !confirmed && !modal, save);
+  useShortcut(exampleSave, scope, () => !workspace && !forms && !feedbackDemo && !pending && !confirmed && !modal, save);
 
   return <main className="workspace playground" data-composition={workspace} ref={scope}>
     <header>
@@ -84,11 +93,55 @@ function Playground() {
         {sizes.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></Field>
       <Button variant="outlined" aria-pressed={narrow} onClick={() => setNarrow(!narrow)}>Narrow preview</Button>
-      <Button variant="outlined" aria-pressed={workspace} onClick={() => { setWorkspace(!workspace); setForms(false); }}>Case workspace</Button>
-      <Button variant="outlined" aria-pressed={forms} onClick={() => { setForms(!forms); setWorkspace(false); }}>Form controls</Button>
+      <Button variant="outlined" aria-pressed={workspace} onClick={() => { setWorkspace(!workspace); setForms(false); setFeedbackDemo(false); }}>Case workspace</Button>
+      <Button variant="outlined" aria-pressed={forms} onClick={() => { setForms(!forms); setWorkspace(false); setFeedbackDemo(false); }}>Form controls</Button>
+      <Button variant="outlined" aria-pressed={feedbackDemo} onClick={() => {
+        setFeedbackDemo(!feedbackDemo); setWorkspace(false); setForms(false);
+      }}>Feedback examples</Button>
     </div>
     <div className="playground-example" data-narrow={narrow}>
-      {workspace ? <CaseComposition /> : forms ? <FormExamples /> : <>
+      {workspace ? <CaseComposition /> : forms ? <FormExamples /> : feedbackDemo ? <section className="form-stack" aria-label="Synthetic feedback examples">
+      <h2>Feedback examples</h2>
+      <div className="playground-actions">
+        <Button onClick={() => notifySuccess({ id: "synthetic-registration", title: "Patient registered successfully." })}>Confirm sample registration</Button>
+        <Button onClick={() => notifySuccess({ id: crypto.randomUUID(), title: "Task completed successfully." })}>Complete sample task</Button>
+      </div>
+      <InlineFeedback meaning="warning" title="Review specimen context">Confirm that the findings still apply before continuing.</InlineFeedback>
+      <InlineFeedback meaning="info" title="Synthetic workspace">These operations affect only this preview.</InlineFeedback>
+      <Field label="Example working text"><textarea value={note} disabled={pending} onChange={event => {
+        setNote(event.target.value);
+        if (!showSaveFailure) setSaveState("ready");
+      }} /></Field>
+      {showSaveFailure && <InlineFeedback meaning="error" title="Changes could not be saved">
+        Your edits remain in this preview. Turn off Simulate save failure and try again.
+      </InlineFeedback>}
+      <label><input type="checkbox" checked={failSave} onChange={event => setFailSave(event.target.checked)} /> Simulate save failure</label>
+      <div className="composition-footer">
+        <OperationStatus meaning={pending ? "pending" : showSaveFailure ? "error" : confirmed ? "success" : "neutral"}
+          announce={!showSaveFailure}>{pending ? "Saving…" : showSaveFailure ? "Save failed" : confirmed ? "All changes saved" : "Unsaved changes"}</OperationStatus>
+        <Button variant="primary" pending={pending} aria-disabled={confirmed} onClick={save}>Save example</Button>
+      </div>
+      <div className="playground-actions">
+        <Button onClick={() => setResult("loading")}>Show loading</Button>
+        <Button onClick={() => setResult("empty")}>Show empty results</Button>
+        <Button onClick={() => setResult("unavailable")}>Show unavailable results</Button>
+        <Button onClick={() => setDecision(true)}>Review example decision</Button>
+      </div>
+      {result === "loading" ? <OperationStatus meaning="pending">Searching examples…</OperationStatus> :
+        result === "empty" ? <p role="status">No examples match the search.</p> :
+          <InlineFeedback meaning="error" title="Example results unavailable">Use Show loading to retry the demonstration.</InlineFeedback>}
+      {decision && <DecisionDialog decision={{ title: "Discard sample edits?", message: "Only the preview text will be reset.",
+        actions: [{ label: "Discard", value: "discard" }] }} choose={value => {
+        if (value) {
+          window.clearTimeout(timer.current);
+          timer.current = undefined;
+          setNote("Synthetic working text.");
+          setSaveState("ready");
+          setShowSaveFailure(false);
+        }
+        setDecision(false);
+      }} />}
+      </section> : <>
       <section>
         <h2>Typography and spacing</h2>
         <p>General reading text · 1.25 mm · α β γ</p>
@@ -173,4 +226,4 @@ function Playground() {
 
 const stopFieldFocusTracking = installFieldFocusTracking();
 if (import.meta.hot) import.meta.hot.dispose(stopFieldFocusTracking);
-createRoot(document.getElementById("root")!).render(<Playground />);
+createRoot(document.getElementById("root")!).render(<NotificationProvider scope="synthetic-preview"><Playground /></NotificationProvider>);

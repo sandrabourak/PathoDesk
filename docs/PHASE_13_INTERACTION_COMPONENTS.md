@@ -59,7 +59,7 @@ Open the playground and select **Form controls**. Submit the empty form to see i
 - `StandardSelect` is a button-based select-only combobox with a trailing chevron. It supports explicit commitment, keyboard navigation and type-ahead. Its form proxy stays outside the tab order and accessibility tree. It supplies the selected ID to FormData and native required validation, then directs validation focus to the visible trigger. Uncontrolled values reset to their default and controlled values remain caller-owned. `SearchSelect` keeps the leading search icon and preserves the separate query, active option and committed ID. Both use a shared top-layer listbox and option presentation with neutral hover, tinted selection and a trailing checkmark. The active option has its own outline. Legacy native selects outside this checkpoint retain their present contracts.
 - Native `Modal` supports small (390 px), medium (640 px) and large (1040 px) widths bounded by the viewport. Existing specialized dialog classes remain supported. Sized dialogs keep the header and footer available while the body scrolls. Ownership of Cancel, Save and destructive decisions stays with the caller. Calendar selection is a nested native dialog, so Escape dismisses it before the editing dialog.
 
-The playground retains save-failure input recovery. Phase 13.3C acceptance will require a visible error indicator, actionable wording and feedback that persists until resolved.
+The playground retains save-failure input recovery. The Phase 13.3C feedback example uses the same simulated save to demonstrate persistent error and recovery.
 
 #### Owner review corrections
 
@@ -75,7 +75,7 @@ The playground retains save-failure input recovery. Phase 13.3C acceptance will 
 - Guided keyboard entry enforces day, month and year capacities throughout editing. Typing `2122007` yields `21.02.2007`. Pasting the same string requires choosing between February 21 and December 2. Invalid completed dates remain editable and fail clinical validation. No date formats or backend rules changed.
 - The shared native dialog anchors the 290 CSS px Comfortable picker below the input, flips above when needed, and centers within the viewport when there is insufficient space on either side. Its accessible name replaces the visible header. The year combobox renders a scroll-driven window of at most 40 rows, with all permitted years searchable and keyboard-accessible.
 - Standard and searchable controls, option rows, calendar days and choice labels resolve to 14 CSS px and weight 400 at Comfortable. Weekdays and field help resolve to 13 CSS px and weight 400. Ordinary suggestion panels grow only when measured content needs more width. Year options remain on a single line; ordinary long names wrap naturally.
-- Updated captures and the reference comparison are in `local-data/phase133b-option-a-owner-review`. Phase 13.3B remains pending final owner acceptance.
+- Updated captures and the reference comparison are in `local-data/phase133b-option-a-owner-review`. The owner accepted Phase 13.3B at `44d17d4`.
 
 The synthetic captures and unscaled reference comparison are in `local-data/phase133b-acceptance`. The updated case frame follows the approved palette and shell proportions. The required-field legend, persistent date hint and three-line clinical writing field add vertical space relative to the reference.
 
@@ -95,3 +95,15 @@ The unscaled calibration comparison is `local-data/phase133a-calibration-final/c
 - Phase 13.3B will refine text-field outlines using the lightest accessible combination of boundary and surface contrast. Editable, read-only, focused, disabled and invalid states must remain distinct.
 
 The final suite passed 147 Playwright tests. The one live PostgreSQL workflow skipped by that command passed separately with the restricted application login and zero disposable schemas remaining. The lease regression measures exactly one periodic heartbeat after the recovery step completes, which can include a separate renewal. TypeScript, Vite, production exclusion, and the 320 CSS px reflow and focus-restoration checks passed.
+
+### Phase 13.3C feedback
+
+The owner accepted Phase 13.3B at `44d17d4`. Phase 13.3C is pending review. Use **Feedback examples** in the synthetic component playground.
+
+- Green Check or CircleCheck confirms a completed operation. Pending actions use the existing loader and selected options use the contextual accent. Accent-filled buttons retain their contrasting action foreground and can use adjacent semantic status.
+- A neutral elevated success notification uses a 320 CSS px preferred width, a 6 px radius, a 1 px decorative border, 12 px horizontal and 10 px vertical padding, a shared 18 px glyph and the existing subtle shadow. Notifications appear at the viewport's lower inline end, with clearance for the focused control where space permits. A host keeps at most three notifications, uses a five-second timer paused during hover or focus, and clears on lock or account change. The polite announcement region stays mounted and reports each new acknowledgment once.
+- Inline feedback uses a semantic tint, a 6 px radius, 12 px padding and the shared 18 px glyph. The failure survives unrelated edits and retry attempts. Use the existing guarded action to retry or reconcile. Field validation continues to use its existing local treatment.
+- The report editor uses a transparent contextual status driven by the existing draft owner. Green confirmation requires the current saved edit epoch. Autosaves produce contextual feedback only. Pending, unsaved, unavailable, failed and uncertain states remain distinct from confirmed save.
+- Patient registration and case creation acknowledge confirmed results without including patient details. Patient search distinguishes loading, empty records, no matching results, unavailable results and denied retrieval. The backend remains authoritative for permissions, persistence and reconciliation.
+
+Review captures are stored under `local-data/phase133c-owner-review`.
