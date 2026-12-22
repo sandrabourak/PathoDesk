@@ -33,7 +33,7 @@ export function CaseComposition() {
   return <section className="case-composition" aria-label="Synthetic case workspace">
     <header className="composition-header">
       <IconButton icon="sidebar" label="Toggle sidebar" size="compact" aria-pressed={!sidebar} onClick={() => setSidebar(!sidebar)} />
-      <Logo variant="wordmark" />
+      <Logo variant={sidebar ? "horizontal" : "monogram"} />
     </header>
     <div className="composition-shell" data-sidebar={sidebar}>
       {sidebar && <aside className="composition-sidebar">

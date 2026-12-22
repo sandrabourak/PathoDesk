@@ -98,13 +98,10 @@ svg { flex-shrink: 0; }
 .topbar-inner { max-width: 1520px; margin: auto; min-height: 66px; padding: 8px 36px; display: flex;
   align-items: center; flex-wrap: wrap; gap: 8px 24px; }
 .brand { display: inline-flex; text-decoration: none; }
-.pathodesk-logo { display: inline-flex; align-items: center; gap: .375em; white-space: nowrap;
-  font-family: var(--font-ui); font-size: var(--size-wordmark);
-  color: var(--brand-wordmark); font-weight: var(--weight-bold); line-height: var(--leading-heading); }
-.pathodesk-logo__desk { color: var(--brand-wordmark-accent); }
-.pathodesk-logo__cell { width: 1.5em; height: 1.5em; object-fit: contain; flex-shrink: 0; }
-.pathodesk-logo--stacked { flex-direction: column; }
-.pathodesk-logo--dark { --brand-wordmark: #fff; --brand-wordmark-accent: #9fb0e8; }
+.pathodesk-logo { display: inline-block; vertical-align: middle; min-inline-size: 0; max-inline-size: 100%; block-size: auto;
+  font-size: var(--size-wordmark); object-fit: contain; }
+.pathodesk-logo--horizontal { inline-size: 7em; aspect-ratio: 680 / 180; }
+.pathodesk-logo--monogram { inline-size: 1.5em; aspect-ratio: 818 / 732; }
 .topbar nav { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; }
 .topbar nav a, .topbar nav button { display: inline-flex; align-items: center; gap: 8px; border: 0;
   min-height: var(--touch-size); border-radius: 6px; padding: 8px 10px; background: transparent; color: var(--text-primary);

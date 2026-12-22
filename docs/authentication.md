@@ -37,7 +37,7 @@ Copy-Item -LiteralPath $theme -Destination .\local-data\keycloak-26.8.2\keycloak
 
 In the local Keycloak Admin Console, select the **pathodesk** realm and open **Realm settings ? Themes**. Set **Login theme** to **pathodesk** and save. If a browser still shows the old theme, restart the existing Keycloak process with the same startup command and reload in a fresh tab. Keep the existing realm database and client configuration.
 
-The theme inherits the Keycloak forms for credentials, password updates, authenticator enrollment and verification. Its footer, messages and stylesheet supply the PathoDesk branding, and a small presentation script arranges supporting text and labels. Keycloak continues to handle credentials, form validation, security tokens and authentication actions. The React sign-in gate uses the same palette and spacing, including a retry action when session verification is unavailable.
+The theme inherits the Keycloak forms for credentials, password updates, authenticator enrollment and verification. Its footer, messages and stylesheet supply the PathoDesk branding, and a small presentation script arranges supporting text and labels. Keycloak continues to handle credentials, form validation, security tokens and authentication actions. The React sign-in gate uses the same branding, palette and spacing, including a retry action when session verification is unavailable. Rebuild and copy the theme after a branding update so Keycloak receives the same outlined horizontal SVG as the application.
 
 Verification screenshots are stored locally under `local-data/authentication-screenshots/`. Keep account names, passwords, OTP codes and enrollment secrets out of screenshot captures.
 

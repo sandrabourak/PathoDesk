@@ -4,7 +4,7 @@
         <p>${msg("pathodeskSynthetic")}</p>
     </footer>
     <template id="pd-auth-brand">
-        <img src="${url.resourcesPath}/img/logo-horizontal.svg" alt="PathoDesk" width="240">
+        <img src="${url.resourcesPath}/img/pathodesk-horizontal.svg" alt="PathoDesk" width="240">
         <p>${msg("pathodeskSubtitle")}</p>
     </template>
     <template id="pd-auth-password-help">

@@ -1,2 +1,3 @@
-# Preserve the approved cell master byte for byte across checkouts.
-/frontend/public/brand/logo-cell.svg -text
+# Preserve the supplied production mark and favicon byte for byte across checkouts.
+/frontend/public/brand/pathodesk-monogram.svg -text
+/frontend/public/brand/favicon-v2.svg -text

@@ -9,5 +9,5 @@ Get-ChildItem -LiteralPath $source | ForEach-Object {
 New-Item -ItemType Directory -Force "$target\login\resources\fonts", "$target\login\resources\img" | Out-Null
 Copy-Item "$root\frontend\public\fonts\AtkinsonHyperlegibleNext.woff2" "$target\login\resources\fonts"
 Copy-Item "$root\frontend\public\fonts\OFL-Atkinson-Hyperlegible-Next.txt" "$target\login\resources\fonts"
-Copy-Item "$root\frontend\public\brand\logo-horizontal.svg" "$target\login\resources\img"
+Copy-Item "$root\frontend\public\brand\pathodesk-horizontal.svg" "$target\login\resources\img"
 Write-Output $target

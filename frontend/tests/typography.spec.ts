@@ -17,9 +17,9 @@ test("loads the shipped wordmark and fonts for identifiers, measurements and Gre
   });
   await page.goto("/?storage=temporary");
   const wordmark = page.getByRole("link", { name: "PathoDesk" });
-  await expect(wordmark).toHaveText("PathoDesk");
   await expect(wordmark.locator(".pathodesk-logo")).toHaveCSS("font-size", "30px");
-  await expect(wordmark.locator("img")).toHaveAttribute("src", "/brand/logo-cell.svg");
+  await expect(wordmark.locator("img")).toHaveAttribute("src", "/brand/pathodesk-horizontal.svg");
+  await expect(wordmark.locator("img")).toHaveAttribute("alt", "");
   await expect(wordmark.locator("img")).toHaveJSProperty("complete", true);
   expect(await wordmark.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.evaluate(async () => {
@@ -43,65 +43,49 @@ test("loads the shipped wordmark and fonts for identifiers, measurements and Gre
   expect(externalFonts).toEqual([]);
 });
 
-test("serves the approved cell, outlined lockups, favicon and app icons", async ({ page, request }, testInfo) => {
+test("serves the approved monogram, outlined lockup, favicon and app icons", async ({ page, request }) => {
   await page.goto("/?storage=temporary");
-  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/brand/favicon.svg");
-  await expect(page.locator('link[rel="icon"][sizes="any"]')).toHaveAttribute("href", "/brand/favicon.ico");
-  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", "/brand/app-icon-192.png");
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/brand/favicon-v2.svg");
+  await expect(page.locator('link[rel="icon"][sizes="any"]')).toHaveAttribute("href", "/brand/favicon-v2.ico");
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", "/brand/apple-touch-icon-v2.png");
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/brand/manifest.webmanifest");
 
-  const cell = await request.get("/brand/logo-cell.svg");
-  expect(cell.ok()).toBe(true);
-  expect(createHash("sha256").update(await cell.body()).digest("hex"))
-    .toBe("1813146e21bd52cc52b4d0319f5a5ca33d2fd7848a9c2ec45c5908b5f5f08d5b");
+  const monogram = await request.get("/brand/pathodesk-monogram.svg");
+  expect(monogram.ok()).toBe(true);
+  expect(createHash("sha256").update(await monogram.body()).digest("hex"))
+    .toBe("0c374ba0749cd837aead8ec2506539bc3a8b99bd18d89b9e0b05b719b82c33dc");
   const manifestResponse = await request.get("/brand/manifest.webmanifest");
   const manifest = await manifestResponse.json();
   expect(manifest).toMatchObject({
     name: "PathoDesk",
-    icons: [192, 512].map(size => ({ src: `app-icon-${size}.png`, sizes: `${size}x${size}`, purpose: "any" })),
+    icons: [192, 512].map(size => ({ src: `app-icon-v2-${size}.png`, sizes: `${size}x${size}`, purpose: "any" })),
   });
-  const vectors = ["horizontal", "horizontal-dark", "stacked", "monochrome", "wordmark"];
-  for (const variant of vectors) {
-    const response = await request.get(`/brand/logo-${variant}.svg`);
-    expect(response.ok()).toBe(true);
-    const svg = await response.text();
-    expect(svg).toContain("Atkinson Hyperlegible Next 2.001, weight 700");
-    expect(svg).not.toMatch(/<(?:text|tspan)\b/);
-  }
-  const sizes = await page.evaluate(async variants => {
-    const assets: [string, number][] = [
-      ...variants.map((variant): [string, number] => [`logo-${variant}.svg`, 0]),
-      ["favicon.svg", 0], ["favicon.ico", 0],
-      ...[192, 512, 1024].map((size): [string, number] => [`logo-cell-${size}.png`, size]),
-      ...[192, 512].map((size): [string, number] => [`app-icon-${size}.png`, size]),
+  const response = await request.get("/brand/pathodesk-horizontal.svg");
+  expect(response.ok()).toBe(true);
+  const svg = await response.text();
+  expect(svg).toContain("Atkinson Hyperlegible Next 2.001, weight 700");
+  expect(svg).toContain('<g fill="#1B2D52">');
+  expect(svg).toContain('<g fill="#4C5BA8">');
+  expect(svg).not.toMatch(/<(?:text|tspan|script|foreignObject)\b/);
+  const sizes = await page.evaluate(async () => {
+    const assets: [string, number, number][] = [
+      ["pathodesk-horizontal.svg", 680, 180], ["pathodesk-monogram.svg", 818, 732],
+      ["favicon-v2.svg", 0, 0], ["favicon-v2.ico", 0, 0],
+      ["apple-touch-icon-v2.png", 180, 180], ["app-icon-v2-192.png", 192, 192], ["app-icon-v2-512.png", 512, 512],
     ];
-    const gallery = document.createElement("section");
-    gallery.setAttribute("aria-label", "Standalone brand assets");
-    for (const variant of variants) {
-      const tile = document.createElement("div");
-      tile.style.backgroundColor = variant === "horizontal-dark" ? "#1b2d52" : "#fff";
-      const image = new Image();
-      image.src = `/brand/logo-${variant}.svg`;
-      image.alt = variant;
-      image.style.cssText = "width: 350px; max-width: 100%; height: auto; display: block";
-      tile.append(image);
-      gallery.append(tile);
-    }
-    document.body.append(gallery);
-    return Promise.all(assets.map(async ([name, expected]) => {
+    return Promise.all(assets.map(async ([name, expectedWidth, expectedHeight]) => {
       const image = new Image();
       image.src = `/brand/${name}`;
       await image.decode();
-      return { name, expected, width: image.naturalWidth, height: image.naturalHeight };
+      return { name, expectedWidth, expectedHeight, width: image.naturalWidth, height: image.naturalHeight };
     }));
-  }, vectors);
-  for (const { name, expected, width, height } of sizes) {
+  });
+  for (const { name, expectedWidth, expectedHeight, width, height } of sizes) {
     expect(width, name).toBeGreaterThan(0);
     expect(height, name).toBeGreaterThan(0);
-    if (expected) expect([width, height], name).toEqual([expected, expected]);
+    if (expectedWidth) expect(width / height, name).toBeCloseTo(expectedWidth / expectedHeight, 2);
+    if (name.endsWith(".png")) expect([width, height], name).toEqual([expectedWidth, expectedHeight]);
   }
-  await page.getByRole("region", { name: "Standalone brand assets" })
-    .screenshot({ path: testInfo.outputPath("brand-lockups.png") });
 });
 
 test("reading size updates and persists without changing report text or print typography", async ({ page }) => {
@@ -250,7 +234,7 @@ test("clinical headings align with ghost template buttons and every report field
 
 test("interface color pairs meet their text and control contrast thresholds", async ({ page }) => {
   await openExample(page);
-  const ratios = await page.evaluate(() => {
+    const ratios = await page.evaluate(async () => {
     function luminance(color: string) {
       const channels = color.match(/\d+/g)!.slice(0, 3).map(value => {
         const channel = Number(value) / 255;
@@ -273,11 +257,17 @@ test("interface color pairs meet their text and control contrast thresholds", as
     const diagnosisSurface = styles('.report-field[data-section="diagnosis"]').backgroundColor;
     const iconSurface = styles(".section-icon");
     const notice = styles(".session-notice");
+    const logo = document.querySelector<HTMLImageElement>(".brand .pathodesk-logo")!;
+    const logoSvg = new DOMParser().parseFromString(await (await fetch(logo.src)).text(), "image/svg+xml");
+    const logoColors = Array.from(logoSvg.querySelectorAll("svg > g[fill]"), group => {
+      const hex = group.getAttribute("fill")!.slice(1);
+      return "rgb(" + [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16)).join(", ") + ")";
+    });
     return {
+      wordmark: logoColors.map(color => contrast(color, styles(".topbar").backgroundColor)),
       normal: [
         contrast(styles("h1").color, styles("html").backgroundColor),
         contrast(styles(".workspace-subtitle").color, styles("html").backgroundColor),
-        contrast(styles(".pathodesk-logo").color, white),
         contrast(primary.color, primary.backgroundColor),
         contrast(tab.color, tab.backgroundColor),
         contrast(field.color, field.backgroundColor),
@@ -285,7 +275,6 @@ test("interface color pairs meet their text and control contrast thresholds", as
         contrast(notice.color, notice.backgroundColor),
       ],
       largeAndControls: [
-        contrast(styles(".pathodesk-logo__desk").color, white),
         contrast(field.borderBottomColor, white),
         contrast(field.borderBottomColor, diagnosisSurface),
         contrast(trigger.color, diagnosisSurface),
@@ -296,4 +285,6 @@ test("interface color pairs meet their text and control contrast thresholds", as
   });
   expect(Math.min(...ratios.normal)).toBeGreaterThanOrEqual(4.5);
   expect(Math.min(...ratios.largeAndControls)).toBeGreaterThanOrEqual(3);
+  expect(ratios.wordmark).toHaveLength(2);
+  expect(Math.min(...ratios.wordmark)).toBeGreaterThanOrEqual(4.5);
 });

@@ -1,10 +1,10 @@
 # PathoDesk brand guidelines
 
 ## Identity
-PathoDesk is a professional pathology reporting workspace. Calm, approachable, precise and legible. Write PathoDesk with uppercase P and D, no space. Preserve the approved cell master SVG unchanged.
+PathoDesk is a professional pathology reporting workspace. Calm, approachable, precise and legible. Write PathoDesk with uppercase P and D, no space. The owner-approved `PathoDesk-brand-assets-v2` identity supersedes the earlier cell artwork. Integration is pending owner acceptance.
 
 ## Logo usage
-Use horizontal for navigation/login; cell alone for collapsed navigation; stacked for centered layouts; wordmark where the cell is unnecessary. Use dark variant on midnight navy, monochrome for single-color printing on white. The favicon is deliberately simplified for small sizes. Keep clear space at least 1/4 of the cell height; preserve proportions. Suggested minimums: horizontal 160 CSS px wide, cell 32 px, favicon 16 px. Do not stretch, rotate, add shadows or recolor the master. Avoid busy backgrounds. Check readability in context.
+Use the horizontal lockup for navigation and sign-in. Use the standalone PD monogram for compact navigation and the supplied square assets for browser and application icons. Use the same full-color artwork in all appearances. Keep clear space of at least 12% of the mark height on every side where the surrounding layout permits. Preserve proportions, silhouette, gradient and transparency. The stacked lockup and monochrome special-use variants remain in the supplied package for future placements.
 
 ## Colors
 
@@ -15,20 +15,17 @@ dusty-pink surfaces. The current implementation retains its legacy styling until
 
 | Token | Hex | Role |
 |---|---|---|
-| Cornflower | #6281DC | Desk wordmark, primary accent |
-| Periwinkle | #9FB0E8 | Selection, nucleus |
+| Hematoxylin blue | #4C5BA8 | Desk wordmark, monogram blue |
+| Eosin magenta | #B24C8E | Monogram gradient endpoint |
+| Periwinkle | #9FB0E8 | Interface selection accent |
 | Midnight navy | #1B2D52 | Patho wordmark, headings |
 | Slate | #4C608F | Secondary controls |
 | Dusty pink | #E0BACF | Decorative accents |
 | White | #FFFFFF | Workspace |
 | Black | #000000 | Report content |
-| Membrane | #5E74AF | Cell outline |
-| Cytoplasm | #F5C2DC | Cell fill |
-| Granules | #E37BAF | Cell granules |
-| Nuclear highlight | #E2E8F7 | Cell highlight |
 | Accessible action | #4C60A8 | Primary buttons, focus rings and active indicators |
 
-The legacy interface uses black or navy on pale backgrounds. Do not assume brand colors pass contrast for text. Reserve cornflower on white for the large wordmark and verify small-text colors separately. Verify WCAG AA: 4.5:1 normal text, 3:1 qualifying large text and relevant non-text controls. Never encode clinical status by color alone.
+Verify WCAG AA for interface text and controls. The fixed navy and blue wordmark is difficult to read on the dark workspace headers. A localized neutral light backing is a proposed owner-review adjustment. Keep the approved artwork and theme palettes unchanged.
 
 ## Approved Phase 13 appearance direction
 
@@ -63,7 +60,7 @@ verification follow in later milestones. Both light appearances share the neutra
 Hematoxylin Dark uses midnight blue and Eosin Dark uses neutral charcoal. Clinical and
 system status, including destructive actions, retain independently identifiable semantic
 colors. Document and obtain owner approval for accessibility-driven palette adjustments.
-Preserve official cell, wordmark and light/dark logo colors, local typography and fallbacks,
+Preserve the PD artwork and fixed wordmark colors, local typography and fallbacks,
 and reading-size personalization.
 
 The approved future shell has a compact header, collapsible vertical navigation with neutral
@@ -74,11 +71,13 @@ behavior and page hierarchy follow the [approved Phase 13 design specification](
 See the [technical baseline](docs/PHASE_13_BASELINE.md) for existing behavior.
 
 ## Typography
-Use the self-hosted Atkinson Hyperlegible Next font in `frontend/public/fonts/`. The application uses Noto Sans Greek and system sans-serif fallbacks when needed. Set the wordmark at weight 700, with Patho in navy and Desk in cornflower. On midnight navy, use white and periwinkle.
+Use the self-hosted Atkinson Hyperlegible Next font in `frontend/public/fonts/`. The application uses Noto Sans Greek and system sans-serif fallbacks when needed. The supplied wordmark uses Atkinson Hyperlegible Next at weight 700, with Patho in `#1B2D52` and Desk in `#4C5BA8` in every context.
 
-Use the React `Logo` component for interface placements. Its lettering uses the local font and its cell uses the approved SVG master. The standalone wordmark and lockup SVGs in `frontend/public/brand/` use outlines from Atkinson Hyperlegible Next 2.001 at weight 700. They render independently of installed fonts. The dark lockup has a transparent canvas for use over midnight navy. The supplied monochrome variant is for single-color use.
+Use the React `Logo` component for interface placements. Canonical production assets live in `frontend/public/brand/`. The monogram is byte-for-byte identical to the supplied `logo/pathodesk.svg`. The horizontal lockup retains the supplied canvas and artwork. Its live text was converted to vector outlines from the local Atkinson Hyperlegible Next 2.001 font at weight 700, using the supplied layout with the intended font loaded in Chromium. The same standalone SVG serves React, newly printed invitations and the packaged Keycloak theme without a font request.
 
-The favicon uses the supplied simplified SVG with an ICO fallback. The web manifest references the supplied 192 px and 512 px application tiles with purpose `any`.
+The browser uses the supplied favicon SVG and ICO. The Apple touch icon uses the supplied white 180 px tile. The manifest uses the supplied transparent 192 px and 512 px application icons with purpose `any`. New asset URLs distinguish the updated graphics from browser-cached legacy files.
+
+The shared logo appears in the application header, signed-out and locked workspaces, administrative reauthentication, account activation, administration and the development playground. Expanded and collapsed navigation are currently playground previews. Keycloak ships a generated copy of the horizontal SVG, and new account invitations use it in print. Clinical report previews, print layouts and exports have no legacy logo asset to replace. Existing clinical documents and historical reference screenshots retain their original presentation.
 
 | Element | Size (px equivalent) | Weight |
 |---|---:|---:|

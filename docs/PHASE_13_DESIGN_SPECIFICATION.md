@@ -20,9 +20,9 @@ The [approved palette](../BRAND_GUIDELINES.md#approved-phase-13-appearance-direc
 defines Hematoxylin Light, Hematoxylin Dark, Eosin Light and Eosin Dark. Maintain all four.
 Light appearances share the neutral foundation. Hematoxylin Dark stays midnight blue.
 Eosin Dark stays charcoal with the Azalea accent. Accent denotes interaction and selection.
-Status colors have independent semantic meaning and non-color cues. Preserve the official
-cell master, wordmark, logo proportions and original colors, existing lockup variants,
-local Atkinson Hyperlegible Next and Noto Sans Greek and established fallbacks.
+Status colors have independent semantic meaning and non-color cues. Preserve the approved
+PD monogram, wordmark proportions and fixed logo colors across appearances. Keep local
+Atkinson Hyperlegible Next, Noto Sans Greek and established fallbacks.
 
 Use semantic roles for workspace, secondary, elevated and dialog surfaces, writable
 fields, read-only content, primary/secondary/muted/placeholder text, functional and

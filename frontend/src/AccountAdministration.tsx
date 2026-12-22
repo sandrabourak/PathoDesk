@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errorMessage, post, put } from "./api";
 import { ErrorText, Field, Modal } from "./ui";
-import { Logo } from "./Logo";
+import { horizontalLogo, Logo } from "./Logo";
 import { SensitiveActionError } from "./FreshAuthentication";
 
 export type Account = {
@@ -126,7 +126,7 @@ function ActivationHandoff({ result, done }: { result: Invitation; done: () => v
     printDocument.head.append(style);
     const image = printDocument.createElement("img");
     image.alt = "PathoDesk";
-    image.src = new URL("/brand/logo-horizontal.svg", location.origin).href;
+    image.src = new URL(horizontalLogo, location.origin).href;
     printDocument.body.append(image);
     const heading = printDocument.createElement("h1");
     heading.textContent = "Account activation";

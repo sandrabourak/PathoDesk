@@ -10,7 +10,7 @@
 - Document each template's source, version, clinical review status, and licensing or redistribution constraints. Use original educational prototype content and label it accordingly. Obtain permission before redistributing proprietary protocols.
 - Add automated tests alongside implemented functionality. Cover normal workflows and relevant failure cases, including cross-specimen isolation, draft preservation, and version integrity when those features are introduced. Run the relevant checks and report what was verified.
 - Keep implemented and planned functionality accurately distinguished. The README, roadmap and other documents may summarize or link to requirements and must not establish conflicting requirements. Include relevant requirement compliance and any exceptions in the implementation completion report.
-- Follow [the PathoDesk brand guidelines](BRAND_GUIDELINES.md) for all user interface work. Use the existing typography tokens and Logo component, and preserve the approved cell master.
+- Follow [the PathoDesk brand guidelines](BRAND_GUIDELINES.md) for all user interface work. Use the existing typography tokens and Logo component, and preserve the approved PD monogram and wordmark.
 - Follow the [UX/UI design and engineering guidelines](docs/ux-ui-guidelines.md) when planning, implementing or reviewing interface work.
 
 ## Cross-layer architectural consistency

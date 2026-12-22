@@ -34,8 +34,6 @@
   --destructive-hover: #702030;
   --destructive-foreground: #ffffff;
   --overlay: #101523a6;
-  --brand-wordmark: #1b2d52;
-  --brand-wordmark-accent: #6281dc;
 }
 :root, [data-appearance="hematoxylin-light"] {
   --action-fill: #4c60a8;
@@ -73,8 +71,6 @@
   --destructive-hover: #873345;
   --destructive-foreground: #ffffff;
   --overlay: #090b12bf;
-  --brand-wordmark: #ffffff;
-  --brand-wordmark-accent: #9fb0e8;
 }
 [data-appearance="hematoxylin-dark"] {
   --surface-workspace: #161c28;

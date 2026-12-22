@@ -310,6 +310,9 @@ test("an administrator can prepare a local invitation and the recipient can acti
   await expect(page.locator("body")).toHaveAttribute("data-clipboard", /Assigned roles: Pathologist/);
   await invite.getByRole("button", { name: "Print / Save invitation as PDF" }).click();
   await expect(page.frameLocator('iframe[title="Printable PathoDesk invitation"]').getByText("Recipient: Synthetic Invite")).toHaveCount(1);
+  const printedLogo = page.frameLocator('iframe[title="Printable PathoDesk invitation"]').getByRole("img", { name: "PathoDesk" });
+  await expect(printedLogo).toHaveAttribute("src", /\/brand\/pathodesk-horizontal\.svg$/);
+  expect(await printedLogo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(page.locator("body")).toHaveAttribute("data-invitation-print", "requested");
   await invite.getByRole("button", { name: "Done" }).click();
 
