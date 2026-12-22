@@ -88,7 +88,7 @@ function CalendarPicker({ selected, today, min, max, clear, close, choose, ancho
     setActive(clamp(isoDay(dayAt(target.getUTCFullYear(), target.getUTCMonth() + 1,
       Math.min(day, dayAt(target.getUTCFullYear(), target.getUTCMonth() + 2, 0).getUTCDate())))));
   }
-  return <Modal title="Choose a date" compactAnchor={anchor} size="calendar-modal" close={close} initialFocus={activeButton}>
+  return <Modal title="Choose a date" compactAnchor={anchor} dismissOnBackdrop size="calendar-modal" close={close} initialFocus={activeButton}>
     <div className="modal-scroll form-stack">
       <div className="calendar-navigation">
         <IconButton label="Previous month" icon="arrow" size="compact" className="calendar-previous"

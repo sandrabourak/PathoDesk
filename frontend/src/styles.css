@@ -1,4 +1,4 @@
-@font-face {
+﻿@font-face {
   font-family: "Atkinson Hyperlegible Next";
   src: url("/fonts/AtkinsonHyperlegibleNext.woff2") format("woff2");
   font-style: normal;
@@ -196,7 +196,8 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .modal.calendar-modal :is(.modal-scroll, .modal-footer) { padding: .75rem; }
 .modal.calendar-modal::backdrop { background: transparent; }
 .calendar-modal .modal-scroll { overflow: visible; container-type: inline-size; }
-.calendar-modal .calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 5rem) auto; gap: var(--space-1); align-items: start; }
+.calendar-modal .calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, var(--calendar-year-track, 5rem)) auto; gap: var(--space-1); align-items: start; }
+[data-report-reading-size="extra-large"] .calendar-navigation { --calendar-year-track: 4.375rem; }
 @container (max-width: 15rem) {
   .calendar-modal .calendar-navigation { grid-template-columns: auto minmax(0, 1fr) auto; }
   .calendar-navigation .strict-selector:not(.period-year) { grid-area: 1 / 1 / 2 / -1; }
@@ -228,22 +229,35 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .selection-panel:empty { display: none; }
 .selection-panel {
   position: fixed; inset: auto; margin: 0; padding: 4px; max-height: min(15rem, var(--list-available, 50vh));
-  overflow: auto; list-style: none; border: 1px solid var(--border-control); border-radius: var(--radius-control);
-  background: var(--surface-workspace); color: var(--text-primary);
+  overflow: auto; list-style: none; border: 1px solid var(--border-option-panel); border-radius: 6px;
+  background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-option-panel);
 }
 .selection-option {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1);
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--icon-small); align-items: center; gap: var(--space-1);
   min-height: var(--action-compact-size); padding: 2px var(--space-2); border-radius: 4px; cursor: pointer;
   font-size: var(--type-action); font-weight: var(--weight-regular); line-height: 1.4286; overflow-wrap: break-word;
 }
-.selection-option:hover { background: var(--hover-neutral); }
-.selection-option[aria-selected="true"] { background: var(--selection-surface); }
+.selection-option:not([aria-disabled="true"]):hover { background: var(--hover-neutral); }
+.selection-option[aria-selected="true"]:not([aria-disabled="true"]) { background: var(--selection-surface); }
+.selection-check { display: grid; place-items: center; color: var(--contextual-action-foreground); }
+.selection-option[aria-disabled="true"] .selection-check { visibility: hidden; }
 .selection-option[data-active] { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
 .selection-option[aria-disabled="true"] { color: var(--disabled-text); cursor: not-allowed; }
 .calendar-navigation .selection-panel {
   max-height: min(11rem, 42vh, var(--list-available, 42vh));
-  scrollbar-width: thin; scrollbar-color: var(--border-field) var(--surface-workspace);
+  scrollbar-width: thin; scrollbar-color: var(--period-scrollbar) transparent;
   --year-row-height: max(var(--action-compact-size), calc(var(--type-action) * 1.4286 + 4px));
+}
+.selection-panel[data-panel-kind="month"] .selection-option > span:first-child { white-space: nowrap; overflow-wrap: normal; }
+@supports selector(::-webkit-scrollbar) {
+  @media (pointer: fine) and (forced-colors: none) {
+    .calendar-navigation .selection-panel { scrollbar-width: auto; scrollbar-color: auto; }
+    .calendar-navigation .selection-panel::-webkit-scrollbar { width: 5px; }
+    .calendar-navigation .selection-panel::-webkit-scrollbar-track { background: transparent; }
+    .calendar-navigation .selection-panel::-webkit-scrollbar-thumb { background: var(--period-scrollbar); border-radius: 999px; min-height: 18px; }
+    .calendar-navigation .selection-panel::-webkit-scrollbar-thumb:hover { background: var(--period-scrollbar-hover); }
+    .calendar-navigation .selection-panel::-webkit-scrollbar-button { display: none; }
+  }
 }
 .calendar-navigation .period-year .selection-option {
   height: var(--year-row-height); white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums;
@@ -252,21 +266,30 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .calendar-navigation .year-spacer { block-size: calc(var(--year-row-height) * var(--spacer-rows)); }
 @media (any-pointer: coarse) {
   .selection-option, .field .select-only { min-height: var(--control-size); }
-  .calendar-navigation .selection-panel { --year-row-height: var(--control-size); }
+  .calendar-navigation .selection-panel { --year-row-height: var(--control-size); scrollbar-width: auto; }
 }
 @media (forced-colors: active) {
-  .calendar-navigation .selection-panel { scrollbar-color: auto; }
+  .calendar-navigation .selection-panel { scrollbar-width: auto; scrollbar-color: auto; }
   .selection-option[data-active] { outline-color: Highlight; }
 }
 [data-field-density="compact"] .field > textarea { min-height: var(--field-compact-writing-size); padding-block: var(--space-1); }
-:is(.field :is(input:not(.select-proxy), select, textarea, .select-only), .report-field textarea):focus:not([data-field-focus="pointer"]) {
-  outline: 2px solid var(--focus-ring); outline-offset: 0;
+:is(.field :is(input, select, textarea, .select-only), .report-field textarea):where(:not([type="checkbox"], [type="radio"], [type="hidden"], .select-proxy)):focus {
+  --field-focus-color: var(--focus-ring);
+  border-color: var(--field-focus-color);
+  outline: 2px solid var(--field-focus-color);
+  outline-offset: -2px;
 }
-:is(.field :is(input, select, textarea, .select-only), .report-field textarea)[data-field-focus="pointer"]:focus-visible {
+:is(.field :is(input, select, textarea, .select-only), .report-field textarea):where(:not([type="checkbox"], [type="radio"], [type="hidden"], .select-proxy))[data-field-focus="pointer"]:focus {
+  --field-focus-color: var(--border-field-focus);
   outline: none;
 }
+:is(.field :is(input, select, textarea, .select-only), .report-field textarea)[aria-invalid="true"]:focus {
+  --field-focus-color: var(--feedback-error);
+}
 @media (forced-colors: active) {
-  :is(.field :is(input, select, textarea, .select-only), .report-field textarea):focus:not([data-field-focus="pointer"]) { outline-color: Highlight; }
+  :is(.field :is(input, select, textarea, .select-only), .report-field textarea):where(:not([type="checkbox"], [type="radio"], .select-proxy)):focus:not([data-field-focus="pointer"]) {
+    border-color: Highlight; outline-color: Highlight;
+  }
 }
 :is(.field, .report-field) :is(input, textarea)::placeholder { color: var(--text-placeholder); opacity: 1; font-weight: var(--weight-regular); }
 
@@ -595,12 +618,14 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
   font: inherit;
 }
 .laboratory-search-input:not(:has([aria-invalid="true"])):hover { border-color: var(--border-field-hover); }
-.laboratory-search-input:has(input:focus:not([data-field-focus="pointer"])) { outline: 2px solid var(--focus-ring); outline-offset: 0; }
+.laboratory-search-input:focus-within { --field-focus-color: var(--focus-ring); border-color: var(--field-focus-color); }
+.laboratory-search-input:has(input[data-field-focus="pointer"]:focus:not([aria-invalid="true"])) { --field-focus-color: var(--border-field-focus); }
+.laboratory-search-input:has(input:focus:not([data-field-focus="pointer"])) { outline: 2px solid var(--field-focus-color); outline-offset: -2px; }
 .field .laboratory-search-input input:focus { outline: none; }
 @media (forced-colors: active) {
   .laboratory-search-input:has(input:focus:not([data-field-focus="pointer"])) { outline-color: Highlight; }
 }
-.laboratory-search-input:has([aria-invalid="true"]) { border-color: var(--feedback-error); }
+.laboratory-search-input:has([aria-invalid="true"]) { --field-focus-color: var(--feedback-error); border-color: var(--feedback-error); }
 
 .workspace-grid:has(.editor-metadata) { grid-template-columns: minmax(0, 1fr); }
 .editor-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }

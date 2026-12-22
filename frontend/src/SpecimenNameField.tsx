@@ -72,7 +72,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   const [active, setActive] = useState(-1);
   const [firstVisible, setFirstVisible] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
-  const initialYear = useRef<number | null>(null);
+  const initialPeriod = useRef<number | null>(null);
   const query = value.trim().toLowerCase().replace(/\s+/g, " ");
   const matches = period ? (open ? catalog.filter(period.filter).map(entry => ({ entry, rank: 0 })) : []) : catalog.map(entry => ({ entry, rank: selector
     ? (entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
@@ -89,13 +89,14 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   const bindPanel = useCallback((element: HTMLUListElement | null) => { listRef.current = element; setPanel(element); }, []);
   useOptionPanel(panel, period?.numeric ? "year" : period ? "month" : "ordinary");
   useLayoutEffect(() => {
-    if (!panel || initialYear.current === null) return;
-    const index = initialYear.current;
-    initialYear.current = null;
+    if (!panel || initialPeriod.current === null) return;
+    const index = initialPeriod.current;
+    initialPeriod.current = null;
     const option = document.getElementById(`${listId}-${index}`);
     const height = option?.getBoundingClientRect().height;
-    if (height) panel.scrollTop = Math.max(0, index * height - panel.clientHeight / 2);
-  }, [panel, listId]);
+    if (period?.numeric && height) panel.scrollTop = Math.max(0, index * height - panel.clientHeight / 2);
+    else scrollOption(panel, option);
+  }, [panel, listId, period?.numeric]);
 
   function scrollToOption(index: number) {
     requestAnimationFrame(() => {
@@ -112,11 +113,11 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   function openSelector(input: HTMLInputElement) {
     input.select();
     setOpen(true);
-    if (period?.numeric) {
+    if (period) {
       const index = catalog.filter(period.filter).findIndex(entry => entry === selected);
       if (index >= 0) {
-        initialYear.current = index;
-        setFirstVisible(index);
+        initialPeriod.current = index;
+        if (period.numeric) setFirstVisible(index);
       }
     }
   }

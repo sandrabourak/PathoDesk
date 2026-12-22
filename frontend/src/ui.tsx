@@ -21,13 +21,15 @@ export function DecisionDialog({ decision, choose }: { decision: Decision; choos
 
 export { Icon } from "./icons";
 
-export function Modal({ title, subtitle, close, size = "", width, children, initialFocus, returnFocus, compactAnchor }: {
+export function Modal({ title, subtitle, close, size = "", width, children, initialFocus, returnFocus, compactAnchor, dismissOnBackdrop }: {
   title: string; subtitle?: string; close: () => void; size?: string; children: ReactNode;
   width?: "small" | "medium" | "large";
   compactAnchor?: RefObject<HTMLElement | null>;
+  dismissOnBackdrop?: boolean;
   initialFocus?: RefObject<HTMLElement | null>; returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef<{ id: number; x: number; y: number; released: boolean } | null>(null);
   const titleId = useId();
   const subtitleId = useId();
   useEffect(() => {
@@ -69,9 +71,36 @@ export function Modal({ title, subtitle, close, size = "", width, children, init
       else returnFocus?.current?.focus();
     };
   }, [initialFocus, returnFocus, compactAnchor]);
+  function outside(dialog: HTMLDialogElement, target: EventTarget, x: number, y: number) {
+    if (target !== dialog) return false;
+    const rect = dialog.getBoundingClientRect();
+    return x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom;
+  }
   return (
     <dialog ref={ref} className={`modal ${size}`} data-dialog-width={width} aria-labelledby={compactAnchor ? undefined : titleId} aria-label={compactAnchor ? title : undefined}
       aria-describedby={subtitle ? subtitleId : undefined}
+      onPointerDown={dismissOnBackdrop ? event => {
+        backdropPress.current = event.isPrimary && event.button === 0 &&
+          outside(event.currentTarget, event.target, event.clientX, event.clientY)
+          ? { id: event.pointerId, x: event.clientX, y: event.clientY, released: false } : null;
+      } : undefined}
+      onPointerUp={dismissOnBackdrop ? event => {
+        const press = backdropPress.current;
+        if (press?.id === event.pointerId) {
+          press.released = Math.hypot(event.clientX - press.x, event.clientY - press.y) < 10 &&
+            outside(event.currentTarget, event.target, event.clientX, event.clientY);
+        }
+      } : undefined}
+      onPointerCancel={dismissOnBackdrop ? () => { backdropPress.current = null; } : undefined}
+      onClick={dismissOnBackdrop ? event => {
+        const press = backdropPress.current;
+        backdropPress.current = null;
+        if (press?.released && outside(event.currentTarget, event.target, event.clientX, event.clientY)) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      } : undefined}
       onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
       {!compactAnchor && <header className="modal-header">
         <div><h2 id={titleId}>{title}</h2>{subtitle && <p id={subtitleId}>{subtitle}</p>}</div>

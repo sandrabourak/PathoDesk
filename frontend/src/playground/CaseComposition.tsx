@@ -75,8 +75,10 @@ export function CaseComposition() {
           <Button variant="contextual" size="compact" onClick={() => setPatient(patient === initialPatient ? "Elena Example" : initialPatient)}>Change patient</Button>
         </div>
         <section>
-          <h3 className="composition-heading-icon"><IconGlyph glyph={navigation.templates} size="inline" />Case information</h3>
-          <RequiredLegend />
+          <header className="composition-information-heading">
+            <h3 className="composition-heading-icon"><IconGlyph glyph={navigation.templates} size="inline" />Case information</h3>
+            <RequiredLegend />
+          </header>
           <div className="composition-fields">
             <CalendarField label="Date received" value={date} today="2026-12-20" max="2026-12-20" required nativeRequired onChange={setDate}
               error={submitted && !calendarDate(date) ? invalidCalendarDate : undefined} />

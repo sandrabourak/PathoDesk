@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 async function openForms(page: Page) {
   await page.goto("/component-playground");
   await page.getByRole("button", { name: "Form controls", exact: true }).click();
@@ -77,6 +79,9 @@ test("forms validate at submission and use explicit searchable and select-only c
   await pathologist.press("Enter");
   await expect(pathologist).toHaveText("Dr. Example");
   expect(await pathologist.evaluate(button => new FormData(button.closest("form")!).get("pathologist"))).toBe("example");
+  await pathologist.click();
+  await page.screenshot({ path: testInfo.outputPath("narrow-standard.png") });
+  await pathologist.press("Escape");
   await pathologist.evaluate(button => button.closest("form")!.reset());
   await expect(pathologist).toHaveText("Select pathologist");
   await institution.click();
@@ -84,13 +89,22 @@ test("forms validate at submission and use explicit searchable and select-only c
   const control = (await institution.boundingBox())!;
   const bounds = (await panel.boundingBox())!;
   expect(bounds.width).toBeGreaterThan(control.width);
-  expect(bounds.width).toBeGreaterThanOrEqual(240);
+  expect(bounds.width).toBeLessThan(240);
+  expect(bounds.x).toBeCloseTo(control.x, 0);
+  expect(bounds.y - control.y - control.height).toBeCloseTo(4, 0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(1050);
   const option = panel.getByRole("option").first();
   await expect(option).toHaveCSS("font-size", "14px");
   await expect(option).toHaveCSS("font-weight", "400");
   expect((await option.boundingBox())!.height).toBe(30);
   await page.screenshot({ path: testInfo.outputPath("narrow-search-options.png") });
+  await institution.press("Escape");
+  await page.setViewportSize({ width: 1050, height: 500 });
+  await pathologist.evaluate(el => el.scrollIntoView({ block: "end" }));
+  await pathologist.click();
+  const flipped = (await page.getByRole("listbox").boundingBox())!;
+  const lowControl = (await pathologist.boundingBox())!;
+  expect(lowControl.y - flipped.y - flipped.height).toBeCloseTo(4, 0);
 });
 
 test("dates preserve segments, distinguish ambiguity and operate inside patient dialogs", async ({ page }, testInfo) => {
@@ -141,7 +155,7 @@ test("dates preserve segments, distinguish ambiguity and operate inside patient 
   await page.screenshot({ path: testInfo.outputPath("calendar.png") });
   await year.click();
   const options = picker.getByRole("listbox", { name: "Year options" });
-  await expect(options).toHaveCSS("scrollbar-width", "thin");
+  await expect.poll(() => options.evaluate(el => getComputedStyle(el, "::-webkit-scrollbar").width)).toBe("5px");
   const selectedYear = options.getByRole("option", { name: "1920", exact: true });
   await expect(selectedYear).toBeVisible();
   await expect(selectedYear).toHaveAttribute("aria-selected", "true");
@@ -225,11 +239,11 @@ test("textarea growth is bounded and keeps manual height", async ({ page }, test
 
 test("forms retain contrast and dialog containment in all appearances and narrow layouts", async ({ page }, testInfo) => {
   const form = await openForms(page);
-  for (const [appearance, size, outline, hover] of [
-    ["hematoxylin-light", "comfortable", "142, 142, 150", "133, 133, 142"],
-    ["hematoxylin-dark", "compact", "110, 120, 137", "123, 133, 150"],
-    ["eosin-light", "large", "142, 142, 150", "133, 133, 142"],
-    ["eosin-dark", "extra-large", "111, 112, 120", "123, 124, 132"],
+  for (const [appearance, size, outline, hover, focus, error, panelBorder, shadow] of [
+    ["hematoxylin-light", "comfortable", "142, 142, 150", "115, 115, 124", "69, 69, 77", "141, 41, 57", "220, 220, 224", "16, 21, 35, 0.09"],
+    ["hematoxylin-dark", "compact", "110, 120, 137", "135, 146, 165", "181, 189, 203", "255, 192, 201", "53, 64, 87", "0, 0, 0, 0.2"],
+    ["eosin-light", "large", "142, 142, 150", "115, 115, 124", "69, 69, 77", "141, 41, 57", "220, 220, 224", "16, 21, 35, 0.09"],
+    ["eosin-dark", "extra-large", "111, 112, 120", "137, 138, 147", "181, 182, 191", "255, 192, 201", "59, 60, 66", "0, 0, 0, 0.2"],
   ]) {
     await openForms(page);
     await page.getByLabel("Appearance").selectOption(appearance);
@@ -247,7 +261,9 @@ test("forms retain contrast and dialog containment in all appearances and narrow
     await expect(field).toHaveCSS("border-bottom-color", `rgb(${hover})`);
     await page.screenshot({ path: testInfo.outputPath(`hover-${appearance}.png`) });
     await field.click();
+    await page.mouse.move(0, 0);
     await field.pressSequentially("a");
+    await expect(field).toHaveCSS("border-top-color", `rgb(${focus})`);
     await expect(field).toHaveCSS("outline-style", "none");
     await page.screenshot({ path: testInfo.outputPath(`pointer-${appearance}.png`) });
     await field.press("Tab");
@@ -255,8 +271,9 @@ test("forms retain contrast and dialog containment in all appearances and narrow
     await expect(field).toBeFocused();
     await expect(field).toHaveCSS("outline-width", "2px");
     await expect(field).toHaveCSS("outline-style", "solid");
+    await expect(field).toHaveCSS("outline-offset", "-2px");
     await page.screenshot({ path: testInfo.outputPath(`keyboard-${appearance}.png`) });
-    await field.fill("");
+    await field.press("Tab");
     await page.mouse.move(0, 0);
     const ratio = await field.evaluate(el => {
       function luminance(value: string) {
@@ -278,16 +295,35 @@ test("forms retain contrast and dialog containment in all appearances and narrow
       }));
     });
     expect(ratio).toBeGreaterThanOrEqual(3);
+    await field.fill("");
     await form.getByRole("button", { name: "Review example" }).click();
     await expect(field).toBeFocused();
     await expect(field).toHaveCSS("outline-width", "2px");
     await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveCSS("outline-color", `rgb(${error})`);
+    await expect(field).toHaveCSS("border-bottom-color", `rgb(${error})`);
     await page.screenshot({ path: testInfo.outputPath(`invalid-${appearance}.png`), fullPage: true });
+    await field.press("Tab");
+    await field.hover();
+    await expect(field).toHaveCSS("border-top-color", `rgb(${error})`);
+    await expect(field).not.toBeFocused();
+    await expect(field).toHaveCSS("outline-style", "none");
+    await page.screenshot({ path: testInfo.outputPath(`invalid-unfocused-${appearance}.png`) });
     await field.fill("Synthetic");
     const service = form.getByRole("combobox", { name: "Service" });
     await service.click();
     await form.getByRole("option", { name: "Surgery" }).click();
     await service.click();
+    const panel = form.getByRole("listbox");
+    await expect(panel).toHaveCSS("border-top-color", `rgb(${panelBorder})`);
+    await expect(panel).toHaveCSS("box-shadow", `rgba(${shadow}) 0px 2px 6px 0px`);
+    const control = (await service.boundingBox())!;
+    const menu = (await panel.boundingBox())!;
+    expect(menu.width).toBeCloseTo(control.width, 0);
+    expect(menu.x).toBeCloseTo(control.x, 0);
+    const gap = menu.y > control.y ? menu.y - control.y - control.height : control.y - menu.y - menu.height;
+    expect(gap).toBeCloseTo(4, 0);
+    await form.getByRole("option", { name: "Dermatology" }).hover();
     await page.screenshot({ path: testInfo.outputPath(`standard-${appearance}.png`) });
     await service.press("Escape");
     const search = form.getByRole("combobox", { name: "Referring institution" });
@@ -303,7 +339,26 @@ test("forms retain contrast and dialog containment in all appearances and narrow
     await page.screenshot({ path: testInfo.outputPath(`year-${appearance}.png`) });
     await picker.getByRole("combobox", { name: "Year" }).press("Escape");
     await picker.getByRole("combobox", { name: "Month" }).click();
-    await page.screenshot({ path: testInfo.outputPath(`month-${appearance}.png`) });
+    const months = picker.getByRole("listbox", { name: "Month options" });
+    await expect(months.getByRole("option")).toHaveCount(12);
+    expect(await months.getByRole("option").evaluateAll(rows => rows.every(row => {
+      const label = row.firstElementChild!;
+      return getComputedStyle(label).whiteSpace === "nowrap" && label.scrollWidth <= label.clientWidth;
+    }))).toBe(true);
+    await expect(months.getByRole("option", { name: "December", exact: true })).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath(`month-december-${appearance}.png`) });
+    await months.getByRole("option", { name: "September", exact: true }).click();
+    await picker.getByRole("combobox", { name: "Month" }).click();
+    await expect(months.getByRole("option", { name: "September", exact: true })).toHaveAttribute("aria-selected", "true");
+    const triggerSpace = await picker.getByRole("combobox", { name: "Month" }).evaluate((input: HTMLInputElement) => {
+      const style = getComputedStyle(input);
+      const canvas = document.createElement("canvas").getContext("2d")!;
+      canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      return { needed: canvas.measureText(input.value).width, available: input.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) -
+        parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth), value: input.value };
+    });
+    expect(triggerSpace.needed, JSON.stringify({ appearance, ...triggerSpace })).toBeLessThanOrEqual(triggerSpace.available);
+    await page.screenshot({ path: testInfo.outputPath(`month-september-${appearance}.png`) });
     await picker.getByRole("combobox", { name: "Month" }).press("Escape");
     await picker.getByRole("button", { name: "Close", exact: true }).click();
   }
@@ -317,7 +372,7 @@ test("forms retain contrast and dialog containment in all appearances and narrow
   }
   await page.setViewportSize({ width: 320, height: 640 });
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await form.getByLabel("Last name").scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("forms-narrow.png") });
 });
@@ -453,4 +508,37 @@ test("select-only controls in native dialogs support keyboard, touch and forced 
   } finally {
     await context.close();
   }
+});
+
+test("calendar backdrop closes only the picker without activating the underlying form", async ({ page }) => {
+  const form = await openForms(page);
+  await form.getByRole("button", { name: "Example patient registration" }).click();
+  const parent = page.getByRole("dialog", { name: "Example patient registration" });
+  const date = parent.getByLabel("Date of birth", { exact: true });
+  const trigger = parent.getByRole("button", { name: "Open calendar" });
+  await date.fill("21.02.2007");
+  await trigger.click();
+  const picker = page.getByRole("dialog", { name: "Choose a date" });
+  const month = picker.getByRole("combobox", { name: "Month" });
+  await month.click();
+  await picker.getByRole("option", { name: "September", exact: true }).click();
+  await expect(month).toHaveValue("September");
+  await expect(picker).toBeVisible();
+
+  const bounds = (await picker.boundingBox())!;
+  await page.mouse.move(bounds.x + 2, bounds.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(2, 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(picker).toBeVisible();
+  const submit = (await parent.getByRole("button", { name: "Review example" }).boundingBox())!;
+  const target = { x: submit.x + submit.width / 2, y: submit.y + submit.height / 2 };
+  const backdrop = target.x < bounds.x || target.x > bounds.x + bounds.width ||
+    target.y < bounds.y || target.y > bounds.y + bounds.height ? target : { x: 2, y: 2 };
+  await page.mouse.click(backdrop.x, backdrop.y);
+  await expect(picker).toBeHidden();
+  await expect(parent).toBeVisible();
+  await expect(parent.getByLabel("First name")).not.toHaveAttribute("aria-invalid");
+  await expect(date).toHaveValue("21.02.2007");
+  await expect(trigger).toBeFocused();
 });

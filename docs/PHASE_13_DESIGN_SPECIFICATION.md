@@ -142,7 +142,9 @@ Use hover, pressed and keyboard-focus feedback without a persistent accent notch
 inline glyph role and 1.75-unit stroke. In the case workspace use Folder for New case,
 UserRound for the patient summary, ClipboardList for Case information, and the existing
 capped specimen glyph for Specimens. These neutral decorative icons accompany the
-existing labels. Production migration stays in its approved later phase.
+existing labels. The Required fields legend uses 12 CSS px regular text at Comfortable
+and sits at the inline end of the Case information heading row when space permits.
+Production migration stays in its approved later phase.
 The playground illustrates this treatment before production navigation migration.
 
 Compact calendar period controls support typed and dropdown selection independently of
@@ -152,8 +154,8 @@ Strict suggestion panels use compact wrapping rows, larger touch targets and int
 scrolling for keyboard navigation.
 
 Phase 13.3B uses a uniform neutral one-pixel field border on writable surfaces.
-Pointer focus stays neutral. Keyboard and validation-driven focus use one two-pixel accent outline.
-The semantic invalid border remains visible independently of focus. The exact appearance tokens are recorded in
+Pointer focus strengthens the neutral border. Keyboard and validation-driven focus use one two-pixel boundary.
+The semantic error color takes precedence in all invalid states. The exact appearance tokens are recorded in
 the [interaction component guide](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
 Use the compact action role for control values, choice labels and calendar days, and
 the secondary role for weekdays and field help.
@@ -162,7 +164,10 @@ Calendar dates use DD.MM.YYYY entry, explicit disambiguation and a Monday-first
 picker. The shared select-only combobox uses a placeholder and chevron. Searchable selectors
 have an editable query and require explicit identity selection. Both use flat option panels,
 a tinted committed selection with a checkmark, and an independent active option outline.
-Calendar period panels use thin native scrollbars and single-line year rows. Clinical text
+Selector panels use an elevated surface, a subtle decorative border and shadow,
+and a 4 CSS px trigger gap. Month panels reserve width for full names and a checkmark.
+Calendar period panels use thin neutral native scrollbars with single-line options.
+The calendar alone supports backdrop dismissal. Clinical text
 areas grow to a bounded size and preserve manual height in the editing context.
 Native dialogs use responsive 390, 640 or 1040 px targets with an internally
 scrollable body. See the [form component contract](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).

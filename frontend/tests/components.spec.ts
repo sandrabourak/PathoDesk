@@ -258,6 +258,12 @@ test("reference composition uses shared tokens at every appearance and reading p
   const information = workspace.getByRole("heading", { name: "Case information", exact: true });
   const specimens = workspace.getByRole("heading", { name: "Specimens", exact: true });
   await expect(heading.locator("svg")).toHaveClass(/lucide-folder/);
+  const legend = workspace.getByText("Required fields", { exact: false });
+  await expect(legend).toHaveCSS("font-size", "12px");
+  const legendBounds = (await legend.boundingBox())!;
+  const informationBounds = (await information.boundingBox())!;
+  expect(legendBounds.x).toBeGreaterThan(informationBounds.x + informationBounds.width);
+  expect(legendBounds.y + legendBounds.height / 2).toBeCloseTo(informationBounds.y + informationBounds.height / 2, 0);
   await expect(information.locator("svg")).toHaveClass(/lucide-clipboard-list/);
   await expect(workspace.locator(".composition-patient svg").first()).toHaveClass(/lucide-user-round/);
   const specimenHeadingGlyph = specimens.locator("svg");

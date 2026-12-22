@@ -125,3 +125,8 @@
 
 .composition-heading-icon { display: flex; align-items: center; gap: var(--interaction-gap); }
 .composition-heading-icon > svg { flex: none; color: var(--icon-foreground); }
+
+.composition-information-heading {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-1) var(--interaction-gap);
+}
+.composition-information-heading .field-help { margin-inline-start: auto; font-size: calc(var(--type-secondary) - .0625rem); }
