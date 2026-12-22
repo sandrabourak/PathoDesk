@@ -377,6 +377,7 @@ test("accessioning prepares and assigns a case without opening the draft editor"
   await registration.getByRole("button", { name: "Create", exact: true }).click();
   const prepared = page.getByRole("dialog", { name: "Prepare case" });
   await expect(prepared).toBeVisible();
+  await expect(prepared.getByRole("status").filter({ hasText: "Case created successfully." })).toBeVisible();
   await expect(registration).toBeHidden();
   await prepared.getByRole("button", { name: "Register specimen" }).click();
   const specimen = page.getByRole("dialog", { name: "Register specimen" });

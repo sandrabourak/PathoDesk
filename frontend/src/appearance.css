@@ -25,7 +25,8 @@
   --feedback-error-surface: #fbebee;
   --feedback-warning: #594211;
   --feedback-warning-surface: #fbefce;
-  --feedback-success: #294a34;
+  --feedback-success: #16834a;
+  --feedback-success-text: #294a34;
   --feedback-success-surface: #e4f0e5;
   --feedback-info: #2b4371;
   --feedback-info-surface: #eef2fa;
@@ -63,7 +64,8 @@
   --feedback-error-surface: #44252c;
   --feedback-warning: #f8d990;
   --feedback-warning-surface: #453722;
-  --feedback-success: #b6e4c4;
+  --feedback-success: #4ade80;
+  --feedback-success-text: #b6e4c4;
   --feedback-success-surface: #233a30;
   --feedback-info: #c1d4fa;
   --feedback-info-surface: #263750;

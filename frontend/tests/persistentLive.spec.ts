@@ -36,6 +36,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await patientForm.getByLabel("Issuing institution or system 1").selectOption({ label: "Synthetic Browser Hospital" });
   await patientForm.getByLabel("External patient number 1").fill(`000${suffix}`);
   await patientForm.getByRole("button", { name: "Register patient", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Notifications" })).toContainText("Patient registered successfully.");
   await expect(page.getByText(/^LAB-\d{6}-\d$/)).toBeVisible();
   const laboratoryNumber = await page.getByText(/^LAB-\d{6}-\d$/).innerText();
   await expect(page.getByText("29.02.1980", { exact: true })).toBeVisible();
@@ -47,6 +48,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await form.getByLabel("Requesting physician").fill("Dr. Synthetic Referrer");
   await form.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Notifications" })).toContainText("Case created successfully.");
   await expect(editorMetadataValue(page, "Patient identifier")).toHaveText(laboratoryNumber);
   const accession = await editorMetadataValue(page, "Accession number").innerText();
   expect(accession).toBeTruthy();
@@ -95,10 +97,30 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
     await waitForEdit;
     await route.fulfill({ response: saved });
   });
+  await autosaveComments.fill("First synthetic manual save.");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByRole("status").filter({ hasText: /^Saving\u2026$/ })).toBeVisible();
+  await expect(autosaveComments).toBeFocused();
+  await autosaveComments.fill("Later synthetic input while the manual save is pending.");
+  releaseResponse();
+  await expect(autosaveComments).toHaveValue("Later synthetic input while the manual save is pending.");
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  // Delay the next autosave independently of the manual save above.
+  await page.unroute(draftRoute);
+  let releaseAutosave = () => {};
+  const waitForAutosaveEdit = new Promise<void>(resolve => { releaseAutosave = resolve; });
+  firstAutosave = true;
+  await page.route(draftRoute, async route => {
+    if (route.request().method() !== "PUT" || !firstAutosave) return route.continue();
+    firstAutosave = false;
+    const saved = await route.fetch();
+    await waitForAutosaveEdit;
+    await route.fulfill({ response: saved });
+  });
   await autosaveComments.fill("First synthetic autosave.");
   await expect(page.getByRole("status").filter({ hasText: /^Saving\u2026$/ })).toBeVisible();
   await autosaveComments.fill("Later synthetic input while the save is pending.");
-  releaseResponse();
+  releaseAutosave();
   await expect(autosaveComments).toHaveValue("Later synthetic input while the save is pending.");
   await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
   await expect(page.getByRole("list", { name: "Notifications" }).getByText("All changes saved")).toHaveCount(0);

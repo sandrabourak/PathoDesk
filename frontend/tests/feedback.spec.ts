@@ -39,15 +39,29 @@ test("feedback states preserve input and reflect confirmed recovery across appea
     await text.fill("Retained synthetic note.");
     await expect(examples.getByText("Unsaved changes")).toBeVisible();
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-unsaved-warning-information-empty.png`)});
-    await examples.getByLabel("Simulate save failure").check();
     const save = examples.getByRole("button", { name: "Save example" });
+    const textStyle = () => text.evaluate(el => {
+      const style = getComputedStyle(el);
+      return { background: style.backgroundColor, color: style.color, opacity: style.opacity, width: style.width,
+        height: style.height, padding: style.padding, font: style.font, resize: style.resize };
+    });
+    const original = await textStyle();
     await save.click();
+    await expect(text).toBeEditable();
+    expect(await textStyle()).toEqual(original);
     await expect(examples.getByText("Saving…")).toBeVisible();
     await expect(examples.locator('[data-meaning="success"]')).toHaveCount(0);
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-pending.png`)});
+    await text.fill("Edited while the save was pending.");
+    await expect(examples.getByText("Unsaved changes")).toBeVisible();
+    await expect(text).toHaveValue("Edited while the save was pending.");
+    await expect(examples.locator('[data-meaning="success"]')).toHaveCount(0);
+    await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-newer-unsaved.png`) });
+    await examples.getByLabel("Simulate save failure").check();
+    await save.click();
     const failure = examples.getByRole("alert");
     await expect(failure).toContainText("Changes could not be saved");
-    await expect(text).toHaveValue("Retained synthetic note.");
+    await expect(text).toHaveValue("Edited while the save was pending.");
     await page.screenshot({ animations: "disabled", fullPage: true, path: testInfo.outputPath(`${appearance}-failure.png`)});
     await save.click();
     await expect(failure).toBeVisible();
@@ -55,7 +69,19 @@ test("feedback states preserve input and reflect confirmed recovery across appea
     await expect(examples.getByRole("alert")).toHaveCount(1);
     await examples.getByLabel("Simulate save failure").uncheck();
     await save.click();
-    await expect(examples.getByText("All changes saved")).toBeVisible();
+    const saved = examples.getByText("All changes saved");
+    await expect(saved).toBeVisible();
+    const emerald = appearance.endsWith("dark") ? "rgb(74, 222, 128)" : "rgb(22, 131, 74)";
+    await expect(saved.locator("svg")).toHaveCSS("color", emerald);
+    const secondary = await saved.evaluate(el => {
+      const sample = document.createElement("span");
+      sample.style.color = "var(--text-secondary)";
+      el.append(sample);
+      const color = getComputedStyle(sample).color;
+      sample.remove();
+      return color;
+    });
+    await expect(saved).toHaveCSS("color", secondary);
     await expect(failure).toHaveCount(0);
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-recovery.png`)});
     await examples.getByRole("button", { name: "Show loading" }).click();
@@ -63,6 +89,7 @@ test("feedback states preserve input and reflect confirmed recovery across appea
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-loading.png`)});
     await examples.getByRole("button", { name: "Confirm sample registration" }).click();
     await expect(page.getByRole("list", { name: "Notifications" }).getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByRole("list", { name: "Notifications" }).locator(".lucide-circle-check")).toHaveCSS("color", emerald);
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-notification.png`)});
     await examples.getByRole("button", { name: "Complete sample task" }).click();
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-notifications.png`)});

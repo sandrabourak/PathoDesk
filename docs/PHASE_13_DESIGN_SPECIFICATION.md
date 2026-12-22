@@ -176,7 +176,7 @@ In 13.3 the development-only playground uses the actual reusable production comp
 with synthetic examples across appearances, typography, spacing, buttons, icons,
 fields, dates, dropdowns, tables, tabs, dialogs, focus, validation, read-only, empty,
 loading and failure states, narrow layouts and enlarged type. Keep privileged operations,
-clinical data and debug surfaces outside production. The owner accepted Phase 13.3B at `44d17d4`. Phase 13.3C remains pending owner review. The [feedback contract](PHASE_13_INTERACTION_COMPONENTS.md#phase-133c-feedback) defines successful operation confirmation, transient notifications, persistent inline recovery and contextual status.
+clinical data and debug surfaces outside production. The owner accepted Phase 13.3B at `44d17d4`. Phase 13.3C remains pending owner review. The [feedback contract](PHASE_13_INTERACTION_COMPONENTS.md#phase-133c-feedback) defines Emerald completion checkmarks (`#16834A` in light appearances and `#4ADE80` in dark appearances), transient notifications, persistent inline recovery and contextual status. Ordinary saves preserve writable field styling and acknowledge the submitted edit snapshot. The existing notification lifecycle and amber warnings are retained.
 
 ## Forms and dates
 

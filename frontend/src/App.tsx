@@ -408,6 +408,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const canReadReports = access.can("report.read");
   const canSeeRecent = canReadReports && access.can("patient.read") && access.can("case.read");
   const [preparedCase, setPreparedCase] = useState<PersistentCase>();
+  const [preparedCaseAcknowledgment, setPreparedCaseAcknowledgment] = useState<string>();
   const [specimenForCase, setSpecimenForCase] = useState(false);
   const [assignmentCase, setAssignmentCase] = useState<PersistentCase>();
   const [storage, setStorage] = useState<StorageMode>(initialDraft ? "temporary" : "checking");
@@ -966,15 +967,16 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         setReviewedCases(undefined);
         throw new Error("Case registration may already have succeeded. Review the current cases before trying again.");
       }
-      notifySuccess({ id: `case:${registeredCase.id}`, title: "Case created successfully." });
       try {
         setReports(await patientCases(patient.id));
         if (!canReadReports) {
           setModal(null);
           setPreparedCase(registeredCase);
+          setPreparedCaseAcknowledgment(registeredCase.id);
           return;
         }
         await loadPersistentReport(registeredCase.report_id, registeredCase.id);
+        notifySuccess({ id: `case:${registeredCase.id}`, title: "Case created successfully." });
       } catch {
         setUncertainCase(true);
         setReviewedCases(undefined);
@@ -1193,6 +1195,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
 
   async function saveWorkingCopy() {
     if (!draft || revision === undefined) return;
+      const submittedEpoch = editEpoch.current;
       if (persistent) {
       if (savedDraftRef.current && JSON.stringify(serializeDraft(savedDraftRef.current)) === JSON.stringify(serializeDraft(draft))) {
         setDirty(false);
@@ -1200,7 +1203,6 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         setSaveFailure(undefined);
         return;
       }
-      const submittedEpoch = editEpoch.current;
       const record = await savePersistent(draft);
       if (editEpoch.current === submittedEpoch) {
         applyPersistentDraft(record);
@@ -1220,9 +1222,10 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
       const stored = await put<StoredReport>(`/reports/drafts/${draft.reportId}`, { draft: serializeDraft(draft), revision });
       const canonical = restoreDraft(stored.draft);
       savedDraftRef.current = canonical;
-      setDraft(current => current === draft ? canonical : current);
       setRevision(stored.revision);
       setSaveFailure(undefined);
+      if (editEpoch.current !== submittedEpoch) return;
+      setDraft(current => current === draft ? canonical : current);
       setRemoval(current => current && { ...current, dirty: true });
       setDirty(false);
       setSavedNotice(true);
@@ -1325,7 +1328,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   }
 
   function update(edit: (draft: Draft) => Draft) {
-    if (!writable || (activeRequest.current && !backgroundSave.current)) return;
+    if (!writable || (activeRequest.current && !backgroundSave.current && !savingManually)) return;
     editEpoch.current += 1;
     setRemoval(null);
     setDraft(previous => {
@@ -1693,7 +1696,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         <Field label="Supplementary findings"><ResizableTextarea rows={4} resizeContext={draft.reportId} readOnly={!writable} value={draft.supplementaryFindings ?? ""}
           onChange={event => { const value = event.target.value; update(current => ({ ...current, supplementaryFindings: value })); }} /></Field>
       </section>}
-      {view === "report" && draft && <div className="workspace-grid" inert={busy && !backgroundSave.current}>
+      {view === "report" && draft && <div className="workspace-grid" inert={busy && !backgroundSave.current && !savingManually}>
         <EditorMetadata draft={draft} persistent={persistent} readOnly={!writable || !!revisionMetadata}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
           openPatient={revision === undefined && !reportAccess?.has_authorized_snapshot ? undefined : () => openPatient(draft.patientId)} />
@@ -1719,8 +1722,9 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
       </div>}
     </main>
     {preparedCase && !specimenForCase && !assignmentCase && <Modal title="Prepare case" subtitle={preparedCase.accession_number}
-      close={() => setPreparedCase(undefined)} size="small-modal">
+      close={() => { setPreparedCase(undefined); setPreparedCaseAcknowledgment(undefined); }} size="small-modal">
       <div className="modal-scroll form-stack">
+        {preparedCaseAcknowledgment === preparedCase.id && <OperationStatus meaning="success">Case created successfully.</OperationStatus>}
         <p>Received {preparedCase.date_received}</p>
         <p>{preparedCase.assigned_pathologist_id ? preparedCase.assigned_pathologist_name ?? "Assigned" : "Unassigned"}</p>
         {preparedCase.specimens.map(item => <p key={item.id}>{item.specimen_name}</p>)}

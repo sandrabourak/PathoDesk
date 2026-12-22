@@ -137,7 +137,7 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .draft-label { border-radius: 6px; border: 1px solid var(--border-decorative); background: var(--surface-secondary);
   padding: 4px 10px; font-size: var(--size-help); font-weight: var(--weight-semibold); }
 .draft-label[data-report-status="ready_for_review"] { background: var(--feedback-warning-surface); border-color: var(--border-decorative); color: var(--feedback-warning); }
-.draft-label[data-report-status="finalized"] { background: var(--feedback-success-surface); border-color: var(--border-decorative); color: var(--feedback-success); }
+.draft-label[data-report-status="finalized"] { background: var(--feedback-success-surface); border-color: var(--border-decorative); color: var(--feedback-success-text); }
 .draft-label[data-report-status="amended"], .draft-label[data-report-status="appended"] { background: var(--feedback-info-surface); border-color: var(--border-decorative); color: var(--feedback-info); }
 .session-notice { display: flex; align-items: flex-start; gap: var(--space-2); margin-bottom: var(--space-card); font-size: var(--size-help);
   padding: var(--space-2) var(--space-3); border-left: 3px solid var(--feedback-info);

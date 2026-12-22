@@ -27,6 +27,7 @@ function Playground() {
   const [feedbackDemo, setFeedbackDemo] = useState(false);
   const [showSaveFailure, setShowSaveFailure] = useState(false);
   const [note, setNote] = useState("Synthetic working text.");
+  const [savedNote, setSavedNote] = useState<string>();
   const [result, setResult] = useState<"empty" | "loading" | "unavailable">("empty");
   const [decision, setDecision] = useState(false);
   const [appearance, setAppearance] = useState("hematoxylin-light");
@@ -41,6 +42,7 @@ function Playground() {
   const [failSave, setFailSave] = useState(false);
   const pending = saveState === "pending";
   const confirmed = saveState === "confirmed";
+  const feedbackSaved = !pending && !showSaveFailure && note === savedNote;
   const [message, setMessage] = useState("");
   const scope = useRef<HTMLElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -58,6 +60,7 @@ function Playground() {
 
   function save() {
     if (timer.current !== undefined) return;
+    const submittedNote = feedbackDemo ? note : undefined;
     setSaveState("pending");
     setMessage("Saving example…");
     timer.current = window.setTimeout(() => {
@@ -67,13 +70,19 @@ function Playground() {
         setShowSaveFailure(true);
         setMessage("The example could not be saved. Turn off Simulate save failure and try again.");
       } else {
-        setSaveState("confirmed");
         setShowSaveFailure(false);
         setMessage("Example saved in this preview.");
-        timer.current = window.setTimeout(() => {
+        if (submittedNote !== undefined) {
+          setSavedNote(submittedNote);
+          setSaveState("ready");
           timer.current = undefined;
-          if (!feedbackDemo) setSaveState("ready");
-        }, 1800);
+        } else {
+          setSaveState("confirmed");
+          timer.current = window.setTimeout(() => {
+            timer.current = undefined;
+            setSaveState("ready");
+          }, 1800);
+        }
       }
     }, 850);
   }
@@ -108,18 +117,15 @@ function Playground() {
       </div>
       <InlineFeedback meaning="warning" title="Review specimen context">Confirm that the findings still apply before continuing.</InlineFeedback>
       <InlineFeedback meaning="info" title="Synthetic workspace">These operations affect only this preview.</InlineFeedback>
-      <Field label="Example working text"><textarea value={note} disabled={pending} onChange={event => {
-        setNote(event.target.value);
-        if (!showSaveFailure) setSaveState("ready");
-      }} /></Field>
+      <Field label="Example working text"><textarea value={note} onChange={event => setNote(event.target.value)} /></Field>
       {showSaveFailure && <InlineFeedback meaning="error" title="Changes could not be saved">
         Your edits remain in this preview. Turn off Simulate save failure and try again.
       </InlineFeedback>}
       <label><input type="checkbox" checked={failSave} onChange={event => setFailSave(event.target.checked)} /> Simulate save failure</label>
       <div className="composition-footer">
-        <OperationStatus meaning={pending ? "pending" : showSaveFailure ? "error" : confirmed ? "success" : "neutral"}
-          announce={!showSaveFailure}>{pending ? "Saving…" : showSaveFailure ? "Save failed" : confirmed ? "All changes saved" : "Unsaved changes"}</OperationStatus>
-        <Button variant="primary" pending={pending} aria-disabled={confirmed} onClick={save}>Save example</Button>
+        <OperationStatus meaning={pending ? "pending" : showSaveFailure ? "error" : feedbackSaved ? "success" : "neutral"}
+          announce={!showSaveFailure}>{pending ? "Saving…" : showSaveFailure ? "Save failed" : feedbackSaved ? "All changes saved" : "Unsaved changes"}</OperationStatus>
+        <Button variant="primary" pending={pending} aria-disabled={feedbackSaved} onClick={save}>Save example</Button>
       </div>
       <div className="playground-actions">
         <Button onClick={() => setResult("loading")}>Show loading</Button>
@@ -136,6 +142,7 @@ function Playground() {
           window.clearTimeout(timer.current);
           timer.current = undefined;
           setNote("Synthetic working text.");
+          setSavedNote(undefined);
           setSaveState("ready");
           setShowSaveFailure(false);
         }
