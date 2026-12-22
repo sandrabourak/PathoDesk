@@ -8,16 +8,16 @@ test("navigation selected during storage verification opens when the workspace i
     await route.fulfill({ json: { available: true } });
   });
   await page.goto("/?storage=temporary");
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   release();
   await expect(page.getByRole("heading", { name: "Patients", exact: true })).toBeVisible();
 });
 import { editorMetadataValue, newReportForm, registerPatient } from "./patientWorkflow";
 
 test("browser history preserves search context and an unsaved working copy", async ({ page }) => {
-  await page.goto("/?storage=temporary");
+  await page.goto("/reports?storage=temporary");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
-  const reports = nav.getByRole("button", { name: "Reports", exact: true });
+  const reports = nav.getByRole("link", { name: "Reports", exact: true });
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   await expect(page).toHaveURL(/\/reports\/[^?]+\?storage=temporary$/);
   const reportUrl = page.url();
@@ -40,7 +40,7 @@ test("browser history preserves search context and an unsaved working copy", asy
   await page.evaluate(() => history.forward());
   await expect(comments).toHaveValue("Synthetic navigation draft");
   await expect(page).toHaveURL(reportUrl);
-  await nav.getByRole("button", { name: "Patients" }).click();
+  await nav.getByRole("link", { name: "Patients" }).click();
   const search = page.getByLabel("Search patients");
   await search.fill("Synthetic");
   await search.press("Enter");
@@ -60,7 +60,7 @@ test("browser history preserves search context and an unsaved working copy", asy
   await confirmation.getByRole("button", { name: "Keep working copy and continue" }).click();
   await expect(search).toHaveValue("Synthetic");
   await page.getByRole("link", { name: "PathoDesk" }).click();
-  await expect(page).toHaveURL(/\/reports\?storage=temporary$/);
+  await expect(page).toHaveURL(/\/\?storage=temporary$/);
   await overview.getByRole("searchbox", { name: "Filter recent reports" }).fill("no matching accession");
   await expect(overview.getByText("No matching recent reports.")).toBeVisible();
 });
@@ -77,7 +77,7 @@ test("direct report routes refresh and invalid destinations are recoverable", as
   await page.goto("/reports/not-a-report?storage=temporary");
   await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
   await page.getByRole("link", { name: "PathoDesk" }).click();
-  await expect(page).toHaveURL(/\/reports\?storage=temporary$/);
+  await expect(page).toHaveURL(/\/\?storage=temporary$/);
   await page.goto("/reports/00000000-0000-4000-8000-000000000001?storage=temporary");
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("link", { name: "PathoDesk" }).click();
@@ -97,7 +97,7 @@ test("replacing a dirty report saves before navigation and preserves it when sav
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic save before navigating");
   const secondUrl = page.url();
-  const reports = page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports", exact: true });
+  const reports = page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports", exact: true });
   await reports.click();
   const overview = page.getByRole("region", { name: "Recently opened reports" });
   const firstReport = overview.getByRole("button", { name: "Open report NAV-SAVE-A" });
@@ -133,8 +133,8 @@ test("pending canonical retrieval cannot commit over a second navigation", async
   const patientUrl = page.url();
   const id = new URL(patientUrl).pathname.split("/").at(-1);
   const nav = page.getByRole("navigation", { name: "Main navigation" });
-  const patients = nav.getByRole("button", { name: "Patients", exact: true });
-  const reports = nav.getByRole("button", { name: "Reports", exact: true });
+  const patients = nav.getByRole("link", { name: "Patients", exact: true });
+  const reports = nav.getByRole("link", { name: "Reports", exact: true });
   await patients.click();
   let release = () => {};
   const gate = new Promise<void>(resolve => { release = resolve; });

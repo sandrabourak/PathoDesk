@@ -1,7 +1,7 @@
 import {
   ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert, Clipboard, Ellipsis, Eye, FileText,
   History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, Search, UserRound,
-  X,
+  X, House, Users, ClipboardList, Settings, ShieldCheck, LogOut,
   type LucideIcon,
 } from "lucide-react";
 import { forwardRef } from "react";
@@ -42,6 +42,12 @@ export const icons = {
   loading: LoaderCircle,
   sidebar: PanelLeft,
   edit: Pencil,
+  home: House,
+  patients: Users,
+  templates: ClipboardList,
+  settings: Settings,
+  administration: ShieldCheck,
+  signOut: LogOut,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof icons;

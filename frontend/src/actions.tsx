@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type MouseEvent } from "react";
 import { Icon, IconGlyph, type IconName } from "./icons";
 import type { LucideIcon } from "lucide-react";
 import { ariaShortcut, shortcutLabel, type Shortcut } from "./shortcuts";
@@ -12,16 +12,20 @@ type ButtonProps = Omit<ComponentPropsWithRef<"button">, "title"> & {
   pending?: boolean;
   feedback?: { confirmed: boolean; pendingLabel?: string; confirmedLabel?: string };
   tooltipContext?: string;
+  tooltipSide?: "right";
   shortcut?: Shortcut;
 };
 
-let dismissTooltip: (() => void) | undefined;
+let activeTooltip: { trigger: HTMLElement; hide: () => void } | undefined;
 
 function escapeTooltip(event: KeyboardEvent) {
-  if (event.key !== "Escape" || event.isComposing || !dismissTooltip) return;
-  event.preventDefault();
-  event.stopPropagation();
-  dismissTooltip();
+  if (event.key !== "Escape" || event.isComposing || !activeTooltip) return;
+  const modal = document.activeElement?.closest("dialog:modal");
+  if (!modal || modal.contains(activeTooltip.trigger)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  activeTooltip.hide();
 }
 
 export function ShortcutLabel({ shortcut }: { shortcut: Shortcut }) {
@@ -30,11 +34,12 @@ export function ShortcutLabel({ shortcut }: { shortcut: Shortcut }) {
 
 function Action({ variant = "secondary", size = "standard", icon, iconSize, pending = false, feedback,
   tooltipContext, shortcut, iconLabel, className = "", type = "button", children, disabled,
+  link, info, tooltipSide,
   onFocus, onBlur, onPointerEnter, onPointerLeave, onClick, "aria-describedby": description,
-  ...props }: ButtonProps & { iconLabel?: string }) {
+  ...props }: ButtonProps & { iconLabel?: string; link?: NavLinkTarget; info?: string }) {
   const tooltipId = useId();
   const [visible, setVisible] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
+  const anchor = useRef<HTMLElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const keyboard = useRef(false);
@@ -73,8 +78,8 @@ function Action({ variant = "secondary", size = "standard", icon, iconSize, pend
     const trigger = anchor.current;
     if (!shown || !element || !trigger) return;
     // A native popover shares the top layer with modal dialogs and remains in its theme scope.
-    dismissTooltip?.();
-    dismissTooltip = hide;
+    activeTooltip?.hide();
+    activeTooltip = { trigger, hide };
     element.showPopover();
     function place() {
       if (!element || !trigger) return;
@@ -99,6 +104,12 @@ function Action({ variant = "secondary", size = "standard", icon, iconSize, pend
       const x = Math.max(left + inset, Math.min(centered, left + width - inset - bounds.width));
       const fitsBelow = below + bounds.height <= top + height - inset;
       const fitsAbove = above >= top + inset;
+      if (tooltipSide === "right" && rect.right + gap + bounds.width <= left + width - inset) {
+        element.style.left = `${rect.right + gap}px`;
+        element.style.top = `${Math.max(top + inset, Math.min(rect.top + (rect.height - bounds.height) / 2,
+          top + height - inset - bounds.height))}px`;
+        return;
+      }
       const coversControl = (y: number) => [.2, .5, .8].some(fraction =>
         document.elementsFromPoint(x + bounds.width * fraction, y + bounds.height / 2).some(node =>
           node.closest("button, a[href], input, select, textarea")));
@@ -120,8 +131,8 @@ function Action({ variant = "secondary", size = "standard", icon, iconSize, pend
     window.addEventListener("popstate", hide);
     document.addEventListener("keydown", escapeTooltip, true);
     return () => {
-      if (dismissTooltip === hide) {
-        dismissTooltip = undefined;
+      if (activeTooltip?.hide === hide) {
+        activeTooltip = undefined;
         document.removeEventListener("keydown", escapeTooltip, true);
       }
       element.hidePopover();
@@ -133,10 +144,39 @@ function Action({ variant = "secondary", size = "standard", icon, iconSize, pend
       window.visualViewport?.removeEventListener("scroll", place);
       window.removeEventListener("popstate", hide);
     };
-  }, [shown]);
+  }, [shown, tooltipSide]);
+
+  function enter(trigger: HTMLElement, pointer: string) {
+    if (hasTooltip && pointer !== "touch") {
+      anchor.current = trigger;
+      window.clearTimeout(timer.current);
+      if (!shown) timer.current = window.setTimeout(() => setVisible(true), 380);
+    }
+  }
+  function focus(trigger: HTMLElement) {
+    keyboard.current = hasTooltip && trigger.matches(":focus-visible");
+    if (keyboard.current) {
+      anchor.current = trigger;
+      window.clearTimeout(timer.current);
+      setVisible(true);
+    }
+  }
+  function blur() { keyboard.current = false; hide(); }
+
+  const navigationContent = <>
+    {typeof icon === "string" && <Icon name={icon} size="inline" />}
+    {children && <span>{children}</span>}
+  </>;
 
   return <>
-    <button {...props} className={`action-button ${className}`} type={type}
+    {link ? <a {...link} className={className} aria-label={iconLabel}
+      aria-current={props["aria-current"]} onPointerEnter={event => enter(event.currentTarget, event.pointerType)}
+      onPointerLeave={leave} onFocus={event => focus(event.currentTarget)} onBlur={blur}
+      onClick={event => { hide(); link.onClick?.(event); }}>{navigationContent}</a>
+    : info ? <span className={className} role="group" tabIndex={0} aria-label={info}
+      onPointerEnter={event => enter(event.currentTarget, event.pointerType)} onPointerLeave={leave}
+      onFocus={event => focus(event.currentTarget)} onBlur={blur}>{navigationContent}</span>
+    : <button {...props} className={`action-button ${className}`} type={type}
       data-variant={variant} data-size={size} data-icon-only={Boolean(iconLabel) || undefined}
       aria-label={iconLabel ?? props["aria-label"]}
       disabled={disabled} aria-busy={pending || props["aria-busy"]}
@@ -146,23 +186,14 @@ function Action({ variant = "secondary", size = "standard", icon, iconSize, pend
       aria-describedby={[description, shown && described ? tooltipId : undefined].filter(Boolean).join(" ") || undefined}
       onPointerEnter={event => {
         onPointerEnter?.(event);
-        if (hasTooltip && event.pointerType !== "touch") {
-          anchor.current = event.currentTarget;
-          window.clearTimeout(timer.current);
-          if (!shown) timer.current = window.setTimeout(() => setVisible(true), 380);
-        }
+        enter(event.currentTarget, event.pointerType);
       }}
       onPointerLeave={event => { onPointerLeave?.(event); leave(); }}
       onFocus={event => {
         onFocus?.(event);
-        keyboard.current = hasTooltip && event.currentTarget.matches(":focus-visible");
-        if (keyboard.current) {
-          anchor.current = event.currentTarget;
-          window.clearTimeout(timer.current);
-          setVisible(true);
-        }
+        focus(event.currentTarget);
       }}
-      onBlur={event => { onBlur?.(event); keyboard.current = false; hide(); }}
+      onBlur={event => { onBlur?.(event); blur(); }}
       onClick={event => {
         hide();
         if (pending || props["aria-disabled"] === true || props["aria-disabled"] === "true") {
@@ -180,7 +211,7 @@ function Action({ variant = "secondary", size = "standard", icon, iconSize, pend
         {feedback.pendingLabel && <span data-current={labelState === "pending"}>{feedback.pendingLabel}</span>}
         {feedback.confirmedLabel && <span data-current={labelState === "confirmed"}>{feedback.confirmedLabel}</span>}
       </span> : <span>{children}</span>)}
-    </button>
+    </button>}
     {hasTooltip && <span ref={bubble} id={tooltipId} role="tooltip" popover="manual" className="action-tooltip"
       onPointerEnter={() => window.clearTimeout(timer.current)} onPointerLeave={leave}>
       {iconLabel && <span aria-hidden={described || undefined}>{iconLabel}</span>}
@@ -197,4 +228,16 @@ export function Button(props: ButtonProps) {
 export function IconButton({ label, variant = "ghost", ...props }:
   Omit<ButtonProps, "children" | "aria-label" | "icon"> & { label: string; icon: IconName | LucideIcon }) {
   return <Action {...props} variant={variant} iconLabel={label} />;
+}
+
+type NavLinkTarget = { href: string; target?: "_blank"; rel?: string; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void };
+export function NavigationLink({ link, label, icon, compact, current }: {
+  link: NavLinkTarget; label: string; icon: IconName; compact: boolean; current?: boolean;
+}) {
+  return <Action link={link} className="shell-nav-row" icon={icon} iconLabel={compact ? label : undefined}
+    tooltipSide="right" aria-current={current ? "page" : undefined}>{!compact && label}</Action>;
+}
+
+export function IdentityTooltip({ label, initials }: { label: string; initials: string }) {
+  return <Action info={label} iconLabel={label} tooltipSide="right" className="shell-identity">{initials}</Action>;
 }

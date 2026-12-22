@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "./api";
-import { Logo } from "./Logo";
+import { PageHeader } from "./ApplicationShell";
 import { ErrorText, Field } from "./ui";
 import { AccountAction, AccountForm, type Account } from "./AccountAdministration";
 import { DemoMaintenance } from "./DemoMaintenance";
@@ -21,9 +21,8 @@ export function DevelopmentOverview({ allowed }: { allowed: boolean }) {
     );
     return () => controller.abort();
   }, [allowed]);
-  return <main className="workspace">
-    <header className="workspace-heading"><div><Logo /><h1>Synthetic development</h1></div>
-      <a className="button secondary" href="/administration">Back to Administration</a></header>
+  return <main className="workspace" id="workspace" tabIndex={-1}>
+    <PageHeader title="Synthetic development" icon="administration" parent={{ label: "Administration", href: "/administration" }} />
     {!allowed ? <p>You do not have permission to access the development console.</p> :
       <section className="panel patient-panel" aria-labelledby="development-heading">
         <h2 id="development-heading">Synthetic records in this laboratory</h2>
@@ -77,13 +76,13 @@ export function Administration({ allowed, development, manage, administratorRole
     ).finally(() => { if (!controller.signal.aborted) setPending(false); });
     return () => controller.abort();
   }, [allowed, query, offset, refresh, section]);
-  return <main className="workspace">
-    <header className="workspace-heading"><div><Logo /><h1>Administration</h1></div>
+  return <main className="workspace" id="workspace" tabIndex={-1}>
+    <PageHeader title="Administration" icon="administration" actions={
       <div className="workspace-actions">{allowed && development &&
         <a className="button secondary" href="/administration/development">Synthetic development</a>}
         {canReadAudit && <button className="button secondary" onClick={() => setAuditOpen(true)}>Audit log</button>}
-        <a className="button secondary" href="/reports">Back to workspace</a></div>
-    </header>
+        {(can("patient.read") || can("issued.read")) && <a className="button secondary" href="/reports">Back to workspace</a>}</div>
+    } />
     {links.some(link => link.visible) && <nav aria-label="Administration sections" className="workspace-actions">
       {links.filter(link => link.visible).map(link => <a key={link.key}
         className={link.key === section ? "button primary" : "button secondary"}

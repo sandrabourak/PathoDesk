@@ -46,7 +46,7 @@ test("synthetic workspace, report, templates, settings and preview", async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
   await capture(page, "editor-tablet-large-text");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports" }).click();
   const recent = page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ });
   await expect(recent).toBeVisible();
   await capture(page, "workspace-recent");
@@ -67,7 +67,7 @@ test("synthetic patient entry and case creation", async ({ page }) => {
   await expect(demographics.getByLabel("First name")).toHaveValue("Synthetic");
   await capture(page, "patient-correction");
   await demographics.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByLabel("Search patients", { exact: true }).fill("Nonexistent");
   await page.getByRole("button", { name: "Search", exact: true }).click();

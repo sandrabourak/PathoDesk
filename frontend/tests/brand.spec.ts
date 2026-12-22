@@ -59,7 +59,7 @@ test("branding follows the existing workspace, compact navigation and sign-in la
     if (asset === dark) {
       const { background, ratios } = await mark.evaluate(async (image: HTMLImageElement) => {
         const svg = new DOMParser().parseFromString(await (await fetch(image.src)).text(), "image/svg+xml");
-        const background = getComputedStyle(image.closest(".topbar")!).backgroundColor;
+        const background = getComputedStyle(image.closest(".shell-header")!).backgroundColor;
         const luminance = (channels: number[]) => channels.map(channel => channel / 255)
           .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
           .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);

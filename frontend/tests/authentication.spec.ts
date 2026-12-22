@@ -130,7 +130,6 @@ test("a same-user capability change keeps the draft and a failed save prevents s
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Templates" })).toHaveCount(0);
   await expect(comments).toHaveValue("Synthetic unsaved content");
-  await page.locator(".account-bar summary").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("button", { name: "Discard and sign out" })).toBeVisible();
   await page.getByRole("button", { name: "Save and sign out" }).click();
@@ -154,7 +153,6 @@ test("signing out in a second tab locks the first without exposing its working c
   await comments.fill("Synthetic working copy in the first tab");
   const second = await context.newPage();
   await second.goto("/?storage=temporary");
-  await second.locator(".account-bar summary").click();
   await second.getByRole("button", { name: "Sign out", exact: true }).click();
   await second.getByRole("dialog", { name: "Sign out" }).getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workspace locked" })).toBeVisible();

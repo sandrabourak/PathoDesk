@@ -67,7 +67,7 @@ test("dark appearance keeps patient search and form validation visible", async (
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("radio", { name: "Hematoxylin Dark" }).check();
   await page.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   await expect(page.getByLabel("Search patients")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("hematoxylin-dark-patients.png"), animations: "disabled" });
   await page.getByRole("button", { name: "Register new patient", exact: true }).click();

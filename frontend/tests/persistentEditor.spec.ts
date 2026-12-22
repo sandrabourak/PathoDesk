@@ -16,7 +16,7 @@ for (const prefilled of [false, true]) {
       }] } } });
     });
     await page.goto("/");
-    await page.getByRole("button", { name: "Patients" }).click();
+    await page.getByRole("link", { name: "Patients" }).click();
     if (prefilled) await page.getByLabel("First name", { exact: true }).fill("Ahm");
     await page.getByRole("button", { name: "Register new patient" }).click();
     const form = page.getByRole("dialog", { name: "Register patient" });
@@ -55,7 +55,7 @@ test("duplicate registration reviews all candidates and requires explicit confir
   });
   await page.setViewportSize({ width: 390, height: 640 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   const form = page.getByRole("dialog", { name: "Register patient" });
   const review = page.getByRole("dialog", { name: "Potential duplicate patient" });
@@ -110,7 +110,7 @@ test("identifier search presents all matches with authority context and supports
     return route.fulfill({ json: url.searchParams.get("namespace") === "urn:synthetic:north" ? [first] : [first, second] });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Search external identifiers" }).click();
   await page.getByLabel("External patient number").fill("00017");
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -151,7 +151,7 @@ test("laboratory search submits an exact sequence without requiring a checksum",
       : matches.includes(identifier) ? [patient] : [] }).catch(() => {});
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   const field = page.getByRole("textbox", { name: "Laboratory patient number" });
   await expect(page.getByRole("button", { name: "Synthetic South" })).toBeVisible();
   await field.pressSequentially("105");
@@ -219,7 +219,7 @@ test("registration confirms structured search suggestions and validates dates an
     return route.fulfill({ json: route.request().url().endsWith(patient) ? record : [] });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByLabel("First name", { exact: true }).fill("ana");
   await page.getByLabel("Last name", { exact: true }).fill("von der Leyen");
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -284,7 +284,7 @@ test("configured but unavailable storage never opens the temporary clinical work
   await page.goto("/");
   await expect(page.getByText("Persistent storage is unavailable.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open synthetic example" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await expect(page.getByRole("button", { name: "Register new patient" })).toHaveCount(0);
   expect(clinicalRequests).toEqual([]);
 });
@@ -407,7 +407,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.clock.install();
   await page.goto("/");
   await expect(page.getByText("PostgreSQL storage.")).toBeVisible();
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Persistence" }).click();
   await page.getByRole("button", { name: "Open report SYN-2026-01" }).click();
   await page.getByRole("button", { name: "Acknowledge Diagnosis review" }).click();
@@ -538,7 +538,7 @@ test("patient registration uncertainty and demographic conflicts require explici
     return route.fulfill({ json: registrations ? [person] : [] });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   let form = page.getByRole("dialog");
   await form.getByLabel("First name", { exact: true }).fill("Synthetic");
@@ -588,7 +588,7 @@ test("patient case pages and uncertain case registration remain reviewable", asy
     return route.fulfill({ json: url.pathname.endsWith("/patients") ? [person] : person });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Cases" }).click();
   await page.getByRole("button", { name: "Load more reports" }).click();
   await expect(page.getByRole("button", { name: "Open report SYN-C26", exact: true })).toBeVisible();

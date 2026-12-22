@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
-export type Destination = { page: "reports" | "search" | "missing" } |
+export type Destination = { page: "home" | "reports" | "search" | "administration" | "development" | "missing" } |
   { page: "report" | "patient"; id: string };
 
 export function destination(): Destination {
   const path = location.pathname.replace(/\/$/, "") || "/";
-  if (path === "/" || path === "/reports") return { page: "reports" };
+  if (path === "/") return { page: "home" };
+  if (path === "/reports") return { page: "reports" };
+  if (path === "/administration") return { page: "administration" };
+  if (path === "/administration/development") return { page: "development" };
   if (path === "/patients") return { page: "search" };
   const match = /^\/(reports|patients)\/([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i.exec(path);
   return match ? { page: match[1] === "reports" ? "report" : "patient", id: match[2].toLowerCase() } : { page: "missing" };
@@ -13,7 +16,9 @@ export function destination(): Destination {
 
 export function destinationUrl(route: Destination) {
   const path = route.page === "report" ? "/reports/" + route.id : route.page === "patient" ? "/patients/" + route.id
-    : route.page === "search" ? "/patients" : "/reports";
+    : route.page === "search" ? "/patients" : route.page === "home" ? "/"
+    : route.page === "administration" ? "/administration"
+    : route.page === "development" ? "/administration/development" : "/reports";
   return path + (new URLSearchParams(location.search).get("storage") === "temporary" ? "?storage=temporary" : "");
 }
 
@@ -65,8 +70,6 @@ export function useNavigation(initial: Destination, onHistory: (route: Destinati
     }
     if (destinationUrl(next) !== destinationUrl(current.current) || next.page !== current.current.page) {
       history.pushState({ pathodeskIndex: ++index.current }, "", destinationUrl(next));
-    } else if (location.pathname === "/") {
-      history.replaceState({ pathodeskIndex: index.current }, "", destinationUrl(next));
     }
     current.current = next;
     setRoute(next);

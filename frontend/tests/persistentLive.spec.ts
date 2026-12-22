@@ -15,7 +15,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await readingSize.selectOption("large");
   await expect(readingSize).toHaveValue("large");
   await settings.getByRole("button", { name: "Done" }).click();
-  await page.getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("link", { name: "Patients" }).click();
   await page.getByLabel("First name", { exact: true }).fill("Synthetic");
   await page.getByLabel("Last name", { exact: true }).fill(`Browser ${suffix}`);
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -147,7 +147,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
     const reader = await secondSession.newPage();
     await reader.goto(new URL("/?storage=persistent", page.url()).href);
     await expect(reader.getByText("PostgreSQL storage.")).toBeVisible();
-    await reader.getByRole("button", { name: "Patients" }).click();
+    await reader.getByRole("link", { name: "Patients" }).click();
     const [, sequence] = laboratoryNumber.split("-");
     const laboratorySearch = reader.getByRole("textbox", { name: "Laboratory patient number" });
     await reader.getByLabel("Date of birth", { exact: true }).pressSequentially("29021980");
@@ -276,7 +276,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic restart verification 🧪.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("All changes saved")).toBeVisible();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Reports" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports" }).click();
   const recent = page.getByRole("region", { name: "Recently opened reports" });
   await expect(recent.getByRole("button", { name: `Open report ${accession}` })).toBeVisible();
   await page.reload();

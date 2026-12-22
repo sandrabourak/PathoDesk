@@ -220,7 +220,7 @@ test("the authorized preview pins its version and asks for review when it become
   expect(requests).toEqual(Array(2).fill("/api/persistent/reports/" + reportId + "/versions/" + version));
 });
 
-test("the account directory is reachable without clinical access and denies an unprivileged user", async ({ page }) => {
+test("the account directory is reachable without clinical access and denies an unprivileged user", async ({ page }, testInfo) => {
   let allowed = true;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
@@ -240,6 +240,10 @@ test("the account directory is reachable without clinical access and denies an u
   await page.goto("/administration");
   await expect(page.getByRole("heading", { name: "User accounts" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Synthetic Pathologist" })).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(nav.getByRole("link")).toHaveCount(1);
+  await expect(nav.getByRole("link", { name: "Administration" })).toHaveAttribute("aria-current", "page");
+  await page.screenshot({ path: testInfo.outputPath("administration.png") });
   await page.getByRole("button", { name: "Audit log" }).click();
   const audit = page.getByRole("dialog", { name: "Audit log" });
   await expect(audit.getByRole("heading", { name: "MFA reset" })).toBeVisible();
@@ -252,6 +256,7 @@ test("the account directory is reachable without clinical access and denies an u
   allowed = false;
   await page.reload();
   await expect(page.getByText("You do not have permission to access Administration.")).toBeVisible();
+  await expect(nav.getByRole("link")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Audit log" })).toHaveCount(0);
 });
 
@@ -410,7 +415,7 @@ test("external access opens the issued list without patient search or draft acti
   await page.goto("/patients");
   await expect(page.getByRole("heading", { name: "Issued reports" })).toBeVisible();
   await expect(page.getByText("No authorized issued reports.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Patients", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Patients", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New report" })).toHaveCount(0);
 });
 

@@ -82,11 +82,12 @@ For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.
 
 ## Navigate the workspace
 
-The logo and **Reports** return to the Reports overview. **Patients** returns to the search workspace with its current criteria. Breadcrumbs lead to the parent workspace, and browser Back and Forward follow visited pages. The report editor also links to the associated patient record. Templates, Settings, preview, and registration open as dialogs over the current destination.
+The horizontal logo and **Home** open the workspace landing page. **Reports** opens the report overview and **Patients** returns to the search workspace with its current criteria. Breadcrumbs lead to the parent workspace, and browser Back and Forward follow visited pages. Templates and Settings remain dialogs. The sidebar compacts below 1280 CSS px and its toggle opens full navigation. **Hide sidebar** removes the rail until you restore it using the top bar. Settings includes Account security when available. Identity and Sign out are in the sidebar footer.
 
 | Destination | Route |
 | --- | --- |
-| Reports overview | `/` or `/reports` |
+| Home | `/` |
+| Reports overview | `/reports` |
 | Report editor | `/reports/<report UUID>` |
 | Patient search | `/patients` |
 | Patient record | `/patients/<patient UUID>` |

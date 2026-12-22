@@ -23,7 +23,7 @@ import { SpecimenList, specimenAccent, specimenLabel, type SpecimenAction } from
 import { DecisionContext, DecisionDialog, ErrorText, Field, Icon, Modal, useDecision, type Decision } from "./ui";
 import { destination, destinationUrl, useNavigation, type Destination } from "./navigation";
 import { RecentReports, type RecentAccess } from "./RecentReports";
-import { Logo } from "./Logo";
+import { ApplicationShell, PageHeader } from "./ApplicationShell";
 import { ReportPreview } from "./ReportPreview";
 import { ReportStatusBadge } from "./ReportStatus";
 import { SensitiveActionError } from "./FreshAuthentication";
@@ -559,13 +559,6 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
     return () => window.removeEventListener("pagehide", releaseOnExit);
   }, []);
 
-  useEffect(() => {
-    function openSettings() {
-      if (!activeRequest.current && !decisionResolver.current && !modal && !target) setModal("settings");
-    }
-    window.addEventListener("pathodesk:personal-settings", openSettings);
-    return () => window.removeEventListener("pathodesk:personal-settings", openSettings);
-  }, [modal, target]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -613,13 +606,13 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   }
 
   function showDestination(next: Destination, delta?: number) {
-    scrollPositions.current.set(destinationUrl(route), window.scrollY);
+    scrollPositions.current.set(destinationUrl(route), shortcutScope.current?.parentElement?.scrollTop ?? 0);
     if (next.page === "search") setVisitedSearch(true);
     commit(next, delta);
   }
 
   useEffect(() => {
-    window.scrollTo(0, scrollPositions.current.get(destinationUrl(route)) ?? 0);
+    shortcutScope.current?.parentElement?.scrollTo(0, scrollPositions.current.get(destinationUrl(route)) ?? 0);
   }, [route]);
 
   useEffect(() => {
@@ -1078,6 +1071,8 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   }
 
   async function navigate(next: Destination, delta?: number, direct = false, startReport = false) {
+    if ((next.page === "report" && !canReadReports) ||
+      ((next.page === "patient" || next.page === "search") && !access.can("patient.read"))) return;
     if (backgroundSave.current || storage === "checking") {
       deferredNavigation.current = [next, delta, direct, startReport];
       return;
@@ -1444,16 +1439,26 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
     });
   });
 
-  if (storage === "temporary" && !access.can("temporary.use")) return <main className="workspace">
+  function openShellModal(next: "settings" | "library") {
+    if (!activeRequest.current && !decisionResolver.current && !modal && !target) setModal(next);
+  }
+
+  if (storage === "temporary" && !access.can("temporary.use")) return <ApplicationShell
+    route={route} openSettings={() => openShellModal("settings")}>
+    <main className="workspace" id="workspace" tabIndex={-1}>
     <h1>Temporary workspace access unavailable</h1>
     <p>Your current permissions no longer allow access to this workspace.</p>
-  </main>;
+    {modal === "settings" && <PersonalSettings close={close} />}
+  </main></ApplicationShell>;
 
-  if (view === "report" && !canReadReports) return <main className="workspace">
+  if (view === "report" && !canReadReports) return <ApplicationShell
+    route={route} navigate={next => void navigate(next)} openSettings={() => openShellModal("settings")}>
+    <main className="workspace" id="workspace" tabIndex={-1}>
     <h1>Report access unavailable</h1>
     <p>Your current permissions no longer allow access to this report.</p>
-    <button className="button secondary" onClick={() => void navigate({ page: "reports" })}>Back to workspace</button>
-  </main>;
+    <button className="button secondary" onClick={() => void navigate({ page: "home" })}>Back to workspace</button>
+    {modal === "settings" && <PersonalSettings close={close} />}
+  </main></ApplicationShell>;
 
   const assignee = canonicalCase?.assigned_pathologist_id === undefined
     ? reportAccess?.assigned_pathologist_id : canonicalCase.assigned_pathologist_id;
@@ -1490,31 +1495,18 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   })}>Claim case</button>;
 
   return <DecisionContext.Provider value={decide}>
-    <header className="topbar"><div className="topbar-inner">
-      <a className="brand" href={destinationUrl({ page: "reports" })} aria-label="PathoDesk"
-        onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-          event.preventDefault(); void navigate({ page: "reports" }); } }}><Logo decorative /></a>
-      <nav aria-label="Main navigation">
-        <button type="button" aria-current={view === "reports" || view === "report" ? "page" : undefined}
-          onClick={() => void navigate({ page: "reports" })}><Icon name="file" size={16} /> Reports</button>
-        <button type="button" aria-current={view === "search" || view === "patient" ? "page" : undefined}
-          onClick={() => void navigate({ page: "search" })}><Icon name="user" size={16} /> Patients</button>
-        {access.can("template.use") && <button type="button" onClick={() => setModal("library")}><Icon name="template" size={16} /> Templates</button>}
-        <button type="button" onClick={() => setModal("settings")}>Settings</button>
-      </nav>
-      {access.can("case.register") && <button className="button primary nav-new" type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> {canReadReports ? "New report" : "Register case"}</button>}
-    </div></header>
-    <main className="workspace" id="workspace" ref={shortcutScope}>
+    <ApplicationShell route={route} navigate={next => void navigate(next)} openSettings={() => openShellModal("settings")}
+      openTemplates={() => openShellModal("library")}>
+    <main className="workspace" id="workspace" tabIndex={-1} ref={shortcutScope}>
       <div className={view === "report" ? "workspace-heading report-workspace-heading" : "workspace-heading"}>
-        <div><p className="breadcrumb">{view === "report" ? <>
-          <button type="button" onClick={() => void navigate({ page: "reports" })}>Reports</button>
-          {draft && <><Icon name="chevron" size={13} /> <span className="editor-accession">{draft.accession}</span></>}
-        </> : view === "patient" ? <>
-          <button type="button" onClick={() => void navigate({ page: "search" })}>Patients</button>
-          {patient && <><Icon name="chevron" size={13} /> {patientName(patient) || patient.laboratory_identifier}</>}
-        </> : view === "search" ? "Patients" : "Reports"}</p>
-          <h1>{view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
-            : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable" : "Reports"}</h1>
+        <PageHeader icon={view === "home" ? "home" : view === "search" || view === "patient" ? "patients" : "file"}
+          title={view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
+            : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable"
+            : view === "home" ? "Home" : "Reports"}
+          parent={view === "report" ? { label: "Reports", href: destinationUrl({ page: "reports" }),
+            open: () => void navigate({ page: "reports" }) } : view === "patient" ? { label: "Patients",
+            href: destinationUrl({ page: "search" }), open: () => void navigate({ page: "search" }) } : undefined}
+          current={view === "report" ? draft?.accession : undefined}>
           {view === "report" && draft && <p className="workspace-subtitle">{draft.example ? "Synthetic example" : <>Accession <span className="editor-accession">{draft.accession}</span></>}</p>}
           {view === "report" && draft && <div className="workspace-actions editor-status-actions">
           <ReportStatusBadge status={reportAccess?.status} />
@@ -1528,8 +1520,13 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
                 applyReportStatus(record);
               })}>{reportAccess.status === "ready_for_review" ? "Return to Draft" : "Mark ready for review"}</button>}
           </div>}
-        </div>
+        </PageHeader>
+        {view === "search" && access.can("case.register") && <button className="button primary"
+          type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> {canReadReports ? "New report" : "Register case"}</button>}
         {view === "report" && draft && <div className="workspace-actions editor-actions">
+          {access.can("case.register") && <button className="button secondary" onClick={openNew} disabled={busy}>
+            <Icon name="plus" size={17} /> New report
+          </button>}
           {persistent && reportAccess?.can_finalize && writable && lease && revision !== undefined &&
             <button type="button" className="button primary" disabled={busy || dirty || backgroundSave.current}
               onClick={() => {
@@ -1633,17 +1630,18 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         </>}
       </div>}
       {view === "missing" && <p>Use Reports or Patients to open a workspace.</p>}
-      {view === "reports" && <section className="panel welcome" aria-labelledby="welcome-title">
+      {(view === "reports" || view === "home") && <section className="panel welcome" aria-labelledby="welcome-title">
         <span className="welcome-icon section-icon"><Icon name="file" size={28} /></span>
         <h2 id="welcome-title">{canReadReports ? "Start a pathology report" : "Prepare a case"}</h2>
         <p>{persistent ? "Find a patient to open a registered report or register a new synthetic case."
           : "Create a draft for a synthetic case or open an example with two specimens."}</p>
         <div className="welcome-actions">
-          <button className="button primary" onClick={openNew} disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> {canReadReports ? "New report" : "Register case"}</button>
-          {storage === "temporary" && <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>}
+          {access.can("case.register") && <button className="button primary" onClick={openNew}
+            disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> {canReadReports ? "New report" : "Register case"}</button>}
+          {canReadReports && storage === "temporary" && <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>}
         </div>
       </section>}
-      {canSeeRecent && <div hidden={view !== "reports"}><RecentReports entries={recent} storage={storage} active={view === "reports"}
+      {canSeeRecent && <div hidden={view !== "reports" && view !== "home"}><RecentReports entries={recent} storage={storage} active={view === "reports" || view === "home"}
         dirtyId={dirty ? draft?.reportId : undefined} open={openReport} patient={openPatient}
         clear={persistent && access.managed ? clearRecent : undefined} /></div>}
       {view === "report" && removal && <div className="specimen-undo">
@@ -2081,5 +2079,6 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         setTarget(null);
       }} />}
     {decision && <DecisionDialog decision={decision} choose={chooseDecision} />}
+    </ApplicationShell>
   </DecisionContext.Provider>;
 }

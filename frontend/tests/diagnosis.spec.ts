@@ -96,7 +96,7 @@ test("shared Diagnosis review survives save and remains separate from the report
   await expect(page.getByText("Saved for this session.", { exact: true })).toBeVisible();
   const patientIdentifier = await editorMetadataValue(page, "Patient identifier").innerText();
   await page.reload();
-  await page.getByRole("button", { name: "Patients", exact: true }).click();
+  await page.getByRole("link", { name: "Patients", exact: true }).click();
   const search = page.getByLabel("Search patients");
   await search.fill(patientIdentifier);
   await search.press("Enter");

@@ -17,7 +17,7 @@ test("loads the shipped wordmark and fonts for identifiers, measurements and Gre
   });
   await page.goto("/?storage=temporary");
   const wordmark = page.getByRole("link", { name: "PathoDesk" });
-  await expect(wordmark.locator(".pathodesk-logo")).toHaveCSS("font-size", "30px");
+  await expect(wordmark.locator(".pathodesk-logo")).toHaveCSS("font-size", "26px");
   await expect(wordmark.locator("img")).toHaveAttribute("src", "/brand/pathodesk-horizontal.svg");
   await expect(wordmark.locator("img")).toHaveAttribute("alt", "");
   await expect(wordmark.locator("img")).toHaveJSProperty("complete", true);
@@ -113,7 +113,7 @@ test("reading size updates and persists without changing report text or print ty
   }
   await page.reload();
   await expect(gross).toHaveCSS("font-size", "22px");
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   const search = page.getByLabel("Search patients");
   await search.fill(patientIdentifier);
   await search.press("Enter");
@@ -171,6 +171,8 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(trigger).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect.poll(() => page.locator(".shell-workspace").evaluate(el => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
   }
 });
 
@@ -234,6 +236,7 @@ test("clinical headings align with ghost template buttons and every report field
 
 test("interface color pairs meet their text and control contrast thresholds", async ({ page }) => {
   await openExample(page);
+  await expect(page.locator(".shell-sidebar nav [aria-current]")).toHaveCSS("background-color", "rgb(226, 232, 247)");
     const ratios = await page.evaluate(async () => {
     function luminance(color: string) {
       const channels = color.match(/\d+/g)!.slice(0, 3).map(value => {
@@ -251,29 +254,34 @@ test("interface color pairs meet their text and control contrast thresholds", as
     }
     const white = styles(".metadata-panel").backgroundColor;
     const field = styles(".specimen-details input");
-    const primary = styles(".nav-new");
-    const tab = styles(".topbar nav [aria-current]");
+    const sample = document.createElement("button");
+    sample.className = "button primary";
+    document.body.append(sample);
+    const primary = getComputedStyle(sample);
+    const primaryContrast = contrast(primary.color, primary.backgroundColor);
+    sample.remove();
+    const tab = styles(".shell-sidebar nav [aria-current]");
     const trigger = styles(".template-trigger");
     const diagnosisSurface = styles('.report-field[data-section="diagnosis"]').backgroundColor;
     const iconSurface = styles(".section-icon");
     const notice = styles(".session-notice");
-    const logo = document.querySelector<HTMLImageElement>(".brand .pathodesk-logo")!;
+    const logo = document.querySelector<HTMLImageElement>(".shell-brand .pathodesk-logo")!;
     const logoSvg = new DOMParser().parseFromString(await (await fetch(logo.src)).text(), "image/svg+xml");
     const logoColors = Array.from(logoSvg.querySelectorAll("svg > g[fill]"), group => {
       const hex = group.getAttribute("fill")!.slice(1);
       return "rgb(" + [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16)).join(", ") + ")";
     });
     return {
-      wordmark: logoColors.map(color => contrast(color, styles(".topbar").backgroundColor)),
-      normal: [
-        contrast(styles("h1").color, styles("html").backgroundColor),
-        contrast(styles(".workspace-subtitle").color, styles("html").backgroundColor),
-        contrast(primary.color, primary.backgroundColor),
-        contrast(tab.color, tab.backgroundColor),
-        contrast(field.color, field.backgroundColor),
-        contrast(styles(".report-field textarea", "::placeholder").color, white),
-        contrast(notice.color, notice.backgroundColor),
-      ],
+      wordmark: logoColors.map(color => contrast(color, styles(".shell-header").backgroundColor)),
+      normal: {
+        heading: contrast(styles("h1").color, styles("html").backgroundColor),
+        subtitle: contrast(styles(".workspace-subtitle").color, styles("html").backgroundColor),
+        primary: primaryContrast,
+        selectedNavigation: contrast(tab.color, tab.backgroundColor),
+        field: contrast(field.color, field.backgroundColor),
+        placeholder: contrast(styles(".report-field textarea", "::placeholder").color, white),
+        notice: contrast(notice.color, notice.backgroundColor),
+      },
       largeAndControls: [
         contrast(field.borderBottomColor, white),
         contrast(field.borderBottomColor, diagnosisSurface),
@@ -283,7 +291,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
       ],
     };
   });
-  expect(Math.min(...ratios.normal)).toBeGreaterThanOrEqual(4.5);
+  for (const [element, ratio] of Object.entries(ratios.normal)) expect(ratio, element).toBeGreaterThanOrEqual(4.5);
   expect(Math.min(...ratios.largeAndControls)).toBeGreaterThanOrEqual(3);
   expect(ratios.wordmark).toHaveLength(2);
   expect(Math.min(...ratios.wordmark)).toBeGreaterThanOrEqual(4.5);

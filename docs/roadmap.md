@@ -134,7 +134,7 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
   - **13.3A — Shared actions, icon registry, tooltips, shortcuts and playground foundation. Completed.** Owner accepted the calibrated foundation and approved the contextual action and selected navigation treatments. [Component contract and review instructions](PHASE_13_INTERACTION_COMPONENTS.md).
   - **13.3B — Forms, dates, dropdowns, validation and dialogs.** [Owner accepted at `44d17d4`](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
   - **13.3C — Semantic feedback, notifications and operation states.** [Implemented for owner review](PHASE_13_INTERACTION_COMPONENTS.md#phase-133c-feedback).
-- **13.4 — Application shell and navigation.** Apply the approved tinted selection surface and accent foreground without the persistent notch.
+- **13.4 — Application shell and navigation.** [Implemented for owner review](PHASE_13_DESIGN_SPECIFICATION.md#shell-navigation-and-responsive-layout). Reports remains available during the case-centered transition. General Cases and global search await their authorized dependencies.
 - **13.5 — Reference page migration.**
 - **13.6 — Clinical workspace migration.**
 - **13.7 — Administrative workspace migration.**

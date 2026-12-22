@@ -141,7 +141,7 @@ export function RestrictedWorkspace() {
     } catch (cause) { setError(errorMessage(cause)); }
   }
   const [releaseTarget, setReleaseTarget] = useState<{ case: PersistentCase; lease: string }>();
-  return <main className="workspace">
+  return <main className="workspace" id="workspace" tabIndex={-1}>
     {can("case.read") && <section className="panel form-stack">
       <h1>Case administration</h1>
       <form className="workspace-actions" onSubmit={event => { event.preventDefault(); void search(); }}>

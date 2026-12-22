@@ -6,6 +6,8 @@ import { Administration, DevelopmentOverview } from "./Administration";
 import { ActivateAccount } from "./AccountAdministration";
 import { RestrictedWorkspace } from "./ClinicalAccess";
 import { Logo } from "./Logo";
+import { ApplicationShell, WorkspaceSession } from "./ApplicationShell";
+import { destination } from "./navigation";
 import { DecisionDialog, ErrorText } from "./ui";
 import { PersonalSettings, WorkspaceAppearance } from "./WorkspaceAppearance";
 
@@ -185,45 +187,30 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
   const resume = account ? "/api/auth/login?" + new URLSearchParams({ resume_user: account.id }) : login;
   const separateWorkspace = location.pathname.startsWith("/administration") ||
     (account?.permissions !== undefined && !account.permissions.includes("patient.read"));
+  const entry = destination();
+  const administrationEntry = entry.page === "administration" || entry.page === "development";
   return <>
     {account && <div key={account.id} hidden={locked} inert={locked}>
-      <WorkspaceAppearance userId={account.id} locked={locked} persistent={account.workspace_preferences === true}
+      <WorkspaceAppearance userId={account.id} locked={locked} persistent={account.workspace_preferences === true} securityUrl={account.security_url}
         local={account.permissions === undefined || new URLSearchParams(location.search).get("storage") === "temporary"}>
-      {!locked && <div className="account-bar"><details>
-        <summary>{account.name}</summary>
-        <div className="account-menu form-stack">
-          <p>{account.roles.join(", ")}</p>
-          {account.workspace_preferences &&
-            <button type="button" className="button secondary compact"
-              onClick={event => {
-                event.currentTarget.closest("details")?.removeAttribute("open");
-                if (separateWorkspace) setPersonalSettings(account.id);
-                else window.dispatchEvent(new Event("pathodesk:personal-settings"));
-              }}>Personal settings</button>}
-          {account.security_url && <a href={account.security_url} target="_blank" rel="noopener noreferrer">Account security</a>}
-          {account.permissions?.some(code => ["account.directory", "laboratory.read", "referral.manage", "audit.administrative"].includes(code)) &&
-            <a href="/administration" target="_blank" rel="noopener noreferrer">Administration</a>}
-          <button type="button" className="button secondary compact" disabled={leaving} onClick={() => setSigningOut(true)}>Sign out</button>
-        </div>
-      </details>
-        <ErrorText message={error} />
-        {warning && <div className="account-session-warning">
-          <span role="status">{warning === "absolute" ? "Your session is ending soon. Save your work." :
-            "The workspace will lock soon due to inactivity."}</span>
-          {warning === "idle" && <button className="button secondary compact" onClick={recordActivity.current}>Stay signed in</button>}
-        </div>}
-      </div>}
       <AccessContext.Provider value={{ ...account, locked, registerSignOut }}>
-        {location.pathname === "/administration/development"
+        <WorkspaceSession.Provider value={!locked ? { name: account.name, roles: account.roles,
+          signOut: () => { if (!leaving) setSigningOut(true); }, warning, staySignedIn: recordActivity.current, error } : null}>
+        {separateWorkspace ? <ApplicationShell
+          route={administrationEntry ? entry : { page: account.permissions?.includes("issued.read") ? "reports" : "home" }}
+          openSettings={() => setPersonalSettings(account.id)}>
+        {entry.page === "development"
           ? <DevelopmentOverview allowed={account.permissions?.includes("account.directory") === true &&
             account.roles.includes("Development Superadmin")} />
-          : location.pathname === "/administration"
+          : entry.page === "administration"
           ? <Administration allowed={account.permissions?.includes("account.directory") === true}
             development={account.roles.includes("Development Superadmin")}
             manage={account.permissions?.includes("account.manage") === true}
             administratorRoles={account.permissions?.includes("account.manage_administrators") === true}
             currentUser={account.id} />
-          : account.permissions && !account.permissions.includes("patient.read") ? <RestrictedWorkspace /> : children}
+          : <RestrictedWorkspace />}
+        </ApplicationShell> : children}
+        </WorkspaceSession.Provider>
       </AccessContext.Provider>
       {personalSettings === account.id && !locked && separateWorkspace &&
         <PersonalSettings close={() => setPersonalSettings(undefined)} />}

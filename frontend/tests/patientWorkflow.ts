@@ -14,7 +14,7 @@ export async function editCaseDetails(page: Page, fields: Record<string, string>
 }
 
 export async function registerPatient(page: Page, first: string, last: string, middle = "", sex = "", birth = "1980-05-12") {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Patients" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   const dialog = page.getByRole("dialog", { name: "Register patient" });
   await dialog.getByLabel("First name", { exact: true }).fill(first);

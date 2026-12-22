@@ -10,8 +10,8 @@ export function appearanceSurface(theme: Theme): "light" | "dark" {
   return theme.endsWith("-dark") ? "dark" : "light";
 }
 type Appearance = Theme | "hematoxylin-system" | "eosin-system";
-type Preference = { reading_size: ReadingSize; appearance: Appearance };
-const defaults = { reading_size: "comfortable", appearance: "hematoxylin-light" } satisfies Preference;
+type Preference = { reading_size: ReadingSize; appearance: Appearance; sidebar_expanded: boolean };
+const defaults = { reading_size: "comfortable", appearance: "hematoxylin-light", sidebar_expanded: true } satisfies Preference;
 const localKey = "pathodesk.report-reading-size";
 const endpoint = "/workspace/preferences";
 const systemScheme = "(prefers-color-scheme: dark)";
@@ -35,6 +35,7 @@ function initialPreference(persistent: boolean, local: boolean): Preference {
 }
 
 type Settings = {
+  securityUrl?: string;
   surface: ReturnType<typeof appearanceSurface>;
   preference: Preference;
   change: (patch: Partial<Preference>) => void;
@@ -49,8 +50,12 @@ export function useWorkspaceSurface() {
   return useContext(AppearanceContext)?.surface ?? "light";
 }
 
-export function WorkspaceAppearance({ userId, locked, persistent, local, children }: {
-  userId: string; locked: boolean; persistent: boolean; local: boolean; children: ReactNode;
+export function useWorkspaceSettings() {
+  return useContext(AppearanceContext);
+}
+
+export function WorkspaceAppearance({ userId, locked, persistent, local, children, securityUrl }: {
+  userId: string; locked: boolean; persistent: boolean; local: boolean; children: ReactNode; securityUrl?: string;
 }) {
   const [preference, setPreference] = useState(() => initialPreference(persistent, local));
   const [ready, setReady] = useState(!persistent);
@@ -90,6 +95,7 @@ export function WorkspaceAppearance({ userId, locked, persistent, local, childre
         setPreference({
           appearance: isAppearance(value.appearance) ? value.appearance : defaults.appearance,
           reading_size: isReadingSize(value.reading_size) ? value.reading_size : defaults.reading_size,
+          sidebar_expanded: typeof value.sidebar_expanded === "boolean" ? value.sidebar_expanded : true,
         });
         setError("");
       }
@@ -169,7 +175,7 @@ export function WorkspaceAppearance({ userId, locked, persistent, local, childre
   }
 
   return <AppearanceContext.Provider value={{ surface: appearanceSurface(resolvedAppearance),
-    preference, change, retry: () => void save(), saving, error, retryable }}>
+    preference, change, retry: () => void save(), saving, error, retryable, securityUrl }}>
     {ready ? children : <p className="preference-loading" role="status">Loading workspace preferences…</p>}
   </AppearanceContext.Provider>;
 }
@@ -213,6 +219,7 @@ export function PersonalSettings({ close }: { close: () => void }) {
       </select></Field>
       <p className="fine-print">Applies to the application interface. Clinical documents and print use their own typography.</p>
       <p className="reading-size-sample">I l 1 · O 0 · 1.25 mm</p>
+      {settings.securityUrl && <a href={settings.securityUrl} target="_blank" rel="noopener noreferrer">Account security</a>}
       {saving && <p role="status" className="fine-print">Saving preferences…</p>}
       <ErrorText message={error} />
       {retryable && <button type="button" className="button secondary" onClick={retry}>Retry saving preferences</button>}

@@ -26,6 +26,9 @@ test("confirmed notifications are bounded, deduplicated and pause for pointer an
 });
 
 test("feedback states preserve input and reflect confirmed recovery across appearances", async ({ page }, testInfo) => {
+  const start = new Date();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 1000));
   for (const [appearance, size] of [
     ["hematoxylin-light", "comfortable"], ["hematoxylin-dark", "compact"],
     ["eosin-light", "large"], ["eosin-dark", "extra-large"],
@@ -53,22 +56,26 @@ test("feedback states preserve input and reflect confirmed recovery across appea
     await expect(examples.locator('[data-meaning="success"]')).toHaveCount(0);
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-pending.png`)});
     await text.fill("Edited while the save was pending.");
+    await page.clock.runFor(850);
     await expect(examples.getByText("Unsaved changes")).toBeVisible();
     await expect(text).toHaveValue("Edited while the save was pending.");
     await expect(examples.locator('[data-meaning="success"]')).toHaveCount(0);
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`${appearance}-newer-unsaved.png`) });
     await examples.getByLabel("Simulate save failure").check();
     await save.click();
+    await page.clock.runFor(850);
     const failure = examples.getByRole("alert");
     await expect(failure).toContainText("Changes could not be saved");
     await expect(text).toHaveValue("Edited while the save was pending.");
     await page.screenshot({ animations: "disabled", fullPage: true, path: testInfo.outputPath(`${appearance}-failure.png`)});
     await save.click();
+    await page.clock.runFor(850);
     await expect(failure).toBeVisible();
     await expect(examples.getByText("Save failed", { exact: true })).toBeVisible();
     await expect(examples.getByRole("alert")).toHaveCount(1);
     await examples.getByLabel("Simulate save failure").uncheck();
     await save.click();
+    await page.clock.runFor(850);
     const saved = examples.getByText("All changes saved");
     await expect(saved).toBeVisible();
     const emerald = appearance.endsWith("dark") ? "rgb(74, 222, 128)" : "rgb(22, 131, 74)";
@@ -115,6 +122,7 @@ test("feedback states preserve input and reflect confirmed recovery across appea
   }
   const visibleNotices = page.getByRole("list", { name: "Notifications" });
   await visibleNotices.getByRole("button", { name: "Dismiss notification" }).last().click();
+  await page.clock.runFor(140);
   await expect(visibleNotices.getByRole("listitem")).toHaveCount(1);
   await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
   await page.setViewportSize({ width: 320, height: 760 });
@@ -122,9 +130,10 @@ test("feedback states preserve input and reflect confirmed recovery across appea
   const list = page.getByRole("list", { name: "Notifications" });
   await expect(list).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  const bounds = (await list.boundingBox())!;
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(308);
-  expect(bounds.y).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => {
+    const bounds = (await list.boundingBox())!;
+    return bounds.x + bounds.width <= 308 && bounds.y >= 0;
+  }).toBe(true);
   await page.screenshot({ animations: "disabled", path: testInfo.outputPath("feedback-narrow-forced-colors.png")});
 });
 
@@ -144,7 +153,7 @@ test("patient registration notifies only after success and clears on lock", asyn
     return route.continue();
   });
   await page.goto("/?storage=temporary");
-  await page.getByRole("button", { name: "Patients", exact: true }).click();
+  await page.getByRole("link", { name: "Patients", exact: true }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   const dialog = page.getByRole("dialog", { name: "Register patient" });
   await dialog.getByLabel("First name", { exact: true }).fill("Synthetic");

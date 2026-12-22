@@ -197,33 +197,56 @@ audit timestamp controls. Partial birth-date search affects search criteria only
 
 ## Shell, navigation and responsive layout
 
-Ordinary authorized workspace destinations are **Home, Patients, Cases, Templates,
-Settings**, plus capability-scoped administration. Remove the redundant top-level Reports
-destination by routing report work through its canonical case and preserving all existing
-report routes, direct links, permanent report identities, retrieval, lifecycle, history,
-preview and print. External clinicians retain their authorized issued-report destination
-without ordinary Home, Patients or Cases access. Preserve activation, fresh verification
-and authentication entry paths. Use contextual breadcrumbs with compact page labels.
-Keep patient, case and specimen identity available independently of breadcrumbs.
+The authenticated workspace uses one full-width top bar above a vertical sidebar and independently
+scrolling workspace. The shell shares the neutral navigation surface across the top and left.
+Clinical forms, dialogs, issued documents and the four theme palettes retain their own surfaces.
 
-Start with approximately 216 px expanded sidebar, 56 px collapsed, 48 px header, 36 px
-navigation rows and 24 px workspace padding. Collapsed controls retain names, icon
-tooltips and appropriate logo variant. At narrow container widths, automatically condense
-workspace navigation to a single icon row with accessible destination names, shared
-hover and keyboard-focus tooltips, and an accent icon on a tinted current-location
-background. Provide internal horizontal scrolling at extreme widths. Remember expansion per approved preference
-contract. Use compact navigation at intermediate widths and an accessible mobile drawer.
-Global search uses an icon and shortcut only when the authorized 13.8 feature is ready.
+| Comfortable shell dimension | CSS px |
+|---|---:|
+| Sidebar, expanded / compact / intentionally hidden | 232 / 56 / 0 |
+| Top bar / standard workspace padding | 56 / 24 |
+| Navigation row / horizontal inset / vertical gap | 40 / 8 / 4 |
+| Icon-to-label gap / selection radius | 12 / 6 |
 
-Extract presentation around `App` and the existing guarded `navigation.ts` History API.
-Retain direct links, back/forward, cancelled transitions, save-before-transition, lease and
-same-user recovery behavior, authoritative route resolution and relevant list state. Theme,
-reading size and sidebar changes keep the editor mounted. Test 1920 × 1080 and 1440 × 900,
-and choose reflow breakpoints from available content width, zoom and text scale. Stack
-context and form columns, contain table overflow and dialog scrolling, keep actions and
-identity reachable and avoid rigid clipping. Keep the UX13-06 assertion for 320 CSS px,
-200% root text and Extra large after template dismissal. Resolve the 335 px overflow at its
-source while preserving focus return and clinical content.
+Use the 18 px inline glyph and 1.75 stroke with the 14 px navigation type role. Show the current
+destination with tint and accent foreground. Compact links retain their accessible names and use
+the shared tooltips. At 1280 px and wider the default visible sidebar expands. Below that it
+compacts, with an explicit full navigation overlay including below 768 px. Escape or the dialog
+close action dismisses it and returns focus. Manual hiding removes the sidebar and its controls;
+the persistent header restores it without reserving a rail. The existing per-user
+`sidebar_expanded` preference represents enabled or intentionally hidden navigation. Responsive
+changes and overlay expansion cause no preference writes.
+
+The expanded and hidden headers show the horizontal PD lockup for their actual surface and a
+sidebar toggle. The compact header shows the PD monogram in the toggle slot. Pointer entry over
+the compact rail or toggle and visible keyboard focus reveal the toggle. Coarse-pointer devices
+have a visible control. The footer orders Settings, authenticated identity and Sign out. Account
+security remains in Settings, and session warnings remain actionable independently of the sidebar.
+
+The intended clinical destination order is **Home, Patients, Cases, Reports, Templates**.
+Home uses the existing welcome foundation. Patients, Reports and the existing Templates dialog
+remain available according to capability. General Cases awaits its authorized case-centered
+workspace. The issued-report destination remains available to eligible external clinicians.
+Administration is capability-scoped. The active patient or report detail uses its parent navigation
+state and an in-content breadcrumb. Clinical identity and existing report links remain intact.
+Settings and Templates retain their modal workflows.
+
+Home owns the future top-bar search integration under FD13-07 and Phase 13.8. Once an authorized
+search contract exists, the Home control expands to a focused input with results directly below,
+supports arrow and Enter navigation, closes on Escape or outside click, and starts empty on reopen.
+The eventual Ctrl/Cmd+K shortcut is scoped to Home. Production exposes no search control or
+shortcut until that contract exists.
+
+The shell keeps `App` and the editor mounted during presentation changes. The existing guarded
+History API remains authoritative for clinical navigation, save-before-transition, direct links
+and working-copy recovery. Scroll restoration targets the workspace container, and native
+dialogs and shared tooltips retain their top-layer behavior. The shell does not change backend
+authorization, clinical APIs, persistence contracts or report rendering.
+
+Implementation is pending owner review. Verify hidden and compact restoration, keyboard and touch
+operation, reachable footer controls, all four appearances and continuous surfaces, direct links,
+guarded navigation with unsaved edits, and 320 px reflow at increased text size. Review the
+authenticated administration and issued-report workspaces separately from the clinical editor.
 
 ## Home and worklists
 
