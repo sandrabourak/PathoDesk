@@ -230,7 +230,7 @@ export function ActivateAccount() {
     finally { setPending(false); }
   }
   return <main className="auth-page"><div className="auth-column">
-    <header className="auth-brand"><Logo /></header>
+    <header className="auth-brand"><Logo surface="light" /></header>
     <section className="auth-card">
       <h1>Activate your account</h1>
       {complete ? suspended ? <p>Your password is set. Contact your administrator to reactivate your account.</p>

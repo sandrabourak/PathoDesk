@@ -21,7 +21,8 @@ defines Hematoxylin Light, Hematoxylin Dark, Eosin Light and Eosin Dark. Maintai
 Light appearances share the neutral foundation. Hematoxylin Dark stays midnight blue.
 Eosin Dark stays charcoal with the Azalea accent. Accent denotes interaction and selection.
 Status colors have independent semantic meaning and non-color cues. Preserve the approved
-PD monogram, wordmark proportions and fixed logo colors across appearances. Keep local
+PD monogram and wordmark proportions. Use the [approved light and dark lettering fills](../BRAND_GUIDELINES.md#logo-usage)
+for the actual branding surface, sharing each variant across the two appearance families. Keep local
 Atkinson Hyperlegible Next, Noto Sans Greek and established fallbacks.
 
 Use semantic roles for workspace, secondary, elevated and dialog surfaces, writable

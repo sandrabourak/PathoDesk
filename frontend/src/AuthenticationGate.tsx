@@ -231,7 +231,7 @@ export function AuthenticationGate({ children }: { children: ReactNode }) {
     </div>}
     {locked && <main className="auth-page">
       <div className="auth-column">
-        <header className="auth-brand"><Logo /><p>Pathology reporting workspace</p></header>
+        <header className="auth-brand"><Logo surface="light" /><p>Pathology reporting workspace</p></header>
         <section className="auth-card" aria-labelledby="auth-heading">
           <h1 id="auth-heading">{account ? unavailable ? "Connection unavailable" : "Workspace locked" : unavailable
             ? "Sign-in service unavailable" : "Welcome to PathoDesk"}</h1>

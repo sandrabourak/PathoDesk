@@ -271,7 +271,10 @@ test("an administrator can prepare a local invitation and the recipient can acti
   let verified = false;
   await page.route("**/api/auth/session", route => route.fulfill({ json: {
     id: account, name: "Synthetic administrator", roles: ["Administrator"], csrf: "fixture",
-    permissions: ["account.directory", "account.manage"],
+    permissions: ["account.directory", "account.manage"], workspace_preferences: true,
+  } }));
+  await page.route("**/api/workspace/preferences", route => route.fulfill({ json: {
+    appearance: "hematoxylin-dark", reading_size: "comfortable",
   } }));
   await page.route("**/api/administration/users?*", route => route.fulfill({ json: [] }));
   await page.route("**/api/persistent/organizations?*", route => route.fulfill({ json: [] }));
@@ -287,6 +290,7 @@ test("an administrator can prepare a local invitation and the recipient can acti
     } });
   });
   await page.goto("/administration");
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", "hematoxylin-dark");
   await page.getByRole("button", { name: "Invite user" }).click();
   const invite = page.getByRole("dialog", { name: "Invite user" });
   await expect(invite.getByRole("checkbox", { name: "Administrator" })).toHaveCount(0);

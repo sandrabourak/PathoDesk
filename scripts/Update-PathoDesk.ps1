@@ -182,6 +182,18 @@ function Start-UpdatedPathoDesk {
     throw 'The launcher did not confirm readiness in time. Check the local launcher logs before retrying.'
 }
 
+function Update-KeycloakTheme($Config) {
+    $theme = & (Join-Path $PSScriptRoot 'Build-KeycloakTheme.ps1') -InstallDirectory $Config.KeycloakDirectory
+    if (!$theme.Updated) {
+        Write-Host 'Keycloak theme already matches the checked-out sources.'
+        return
+    }
+    Write-Host "PathoDesk theme synchronized at $($theme.Directory)."
+    if (Get-PathoDeskListeners ([uri]$Config.PATHODESK_OIDC_ISSUER).Port) {
+        Write-Warning 'Keycloak is already running. Verify both login and logout branding in a fresh browser session. If the provider still serves the old theme, restart the configured Keycloak instance when it is safe to interrupt sessions.'
+    }
+}
+
 function Invoke-PathoDeskUpdate {
     Initialize-PathoDeskHome
     $stage = 'Updater lock'
@@ -212,6 +224,8 @@ function Invoke-PathoDeskUpdate {
         $stage = 'Source and dependency update'
         $dependencies = Update-Dependencies $revision
         Write-Host "Dependencies: $($dependencies.Summary)."
+        $stage = 'Keycloak theme synchronization'
+        Update-KeycloakTheme $config
         $stage = 'Database readiness, backup and migration'
         Start-PathoDeskPostgreSQL $config
         $database = Update-DevelopmentDatabase $dependencies.Python $config

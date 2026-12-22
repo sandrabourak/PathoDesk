@@ -8,6 +8,7 @@ import { iconCatalogue } from "./iconCatalogue";
 import { CaseComposition } from "./CaseComposition";
 import { FormExamples } from "./FormExamples";
 import { Logo } from "../Logo";
+import { appearanceSurface, type Theme } from "../WorkspaceAppearance";
 import { useShortcut, type Shortcut } from "../shortcuts";
 import { DecisionDialog, Field, Modal } from "../ui";
 import "../appearance.css";
@@ -18,7 +19,7 @@ import "./playground.css";
 const appearances = [
   ["hematoxylin-light", "Hematoxylin Light"], ["hematoxylin-dark", "Hematoxylin Dark"],
   ["eosin-light", "Eosin Light"], ["eosin-dark", "Eosin Dark"],
-];
+] as const;
 const sizes = [["compact", "Compact"], ["comfortable", "Comfortable"], ["large", "Large"], ["extra-large", "Extra large"]];
 const exampleSave = { id: "save-example", label: "Save example", key: "S" } as const satisfies Shortcut;
 
@@ -30,7 +31,8 @@ function Playground() {
   const [savedNote, setSavedNote] = useState<string>();
   const [result, setResult] = useState<"empty" | "loading" | "unavailable">("empty");
   const [decision, setDecision] = useState(false);
-  const [appearance, setAppearance] = useState("hematoxylin-light");
+  const [appearance, setAppearance] = useState<Theme>("hematoxylin-light");
+  const brandingSurface = appearanceSurface(appearance);
   const [size, setSize] = useState("comfortable");
   const [narrow, setNarrow] = useState(false);
   const [workspace, setWorkspace] = useState(false);
@@ -90,12 +92,15 @@ function Playground() {
 
   return <main className="workspace playground" data-composition={workspace} ref={scope}>
     <header>
-      <Logo />
+      <Logo surface={brandingSurface} />
       <h1>Component playground</h1>
       <p>Synthetic demonstrations for local review. Actions affect this preview only.</p>
     </header>
     <div className="playground-controls">
-      <Field label="Appearance"><select value={appearance} onChange={event => setAppearance(event.target.value)}>
+      <Field label="Appearance"><select value={appearance} onChange={event => {
+        const selected = appearances.find(([value]) => value === event.target.value);
+        if (selected) setAppearance(selected[0]);
+      }}>
         {appearances.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></Field>
       <Field label="Reading size"><select value={size} onChange={event => setSize(event.target.value)}>
@@ -109,7 +114,7 @@ function Playground() {
       }}>Feedback examples</Button>
     </div>
     <div className="playground-example" data-narrow={narrow}>
-      {workspace ? <CaseComposition /> : forms ? <FormExamples /> : feedbackDemo ? <section className="form-stack" aria-label="Synthetic feedback examples">
+      {workspace ? <CaseComposition surface={brandingSurface} /> : forms ? <FormExamples /> : feedbackDemo ? <section className="form-stack" aria-label="Synthetic feedback examples">
       <h2>Feedback examples</h2>
       <div className="playground-actions">
         <Button onClick={() => notifySuccess({ id: "synthetic-registration", title: "Patient registered successfully." })}>Confirm sample registration</Button>

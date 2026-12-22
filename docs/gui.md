@@ -63,6 +63,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\Update-P
 
 The updater requires a clean `codex-dev` checkout and fast-forwards from `origin/codex-dev`. Type `SAVED` when asked to stop its identified regular launcher. Close any temporary, demo, or older unmanaged workspace yourself. The updater installs changed or missing dependencies. When migrations are pending it verifies a custom archive under `%USERPROFILE%\PathoDesk-Backups`, upgrades the development schema, reapplies its restricted grants, and checks startup. Healthy PostgreSQL and Keycloak processes stay running. Failed stages leave the workspace stopped after any requested shutdown. Use the [manual database procedure](database-migrations.md) for recovery and provisioning.
 
+The updater synchronizes managed Keycloak theme files into the configured installation and skips identical copies. If it updates a running provider, verify login and logout in a fresh browser session. The updater leaves any required Keycloak restart to the operator so active sessions can be coordinated. The regular launcher does not rebuild or deploy theme files. See [theme-only deployment](authentication.md#deploy-the-pathodesk-login-theme).
+
 If you already maintain a libpq password file protected by your Windows user account, pass `-UsePasswordFile` to skip the prompt. The launcher recognizes the usual `%APPDATA%\postgresql\pgpass.conf` location or a locally configured `PGPASSFILE`. The entry must match host `127.0.0.1`, port `5432`, database `pathodesk` and role `pathodesk_app`. Keep that file outside the repository. The default prompt passes the credential only to the PostgreSQL preflight and backend process.
 
 ### If startup is blocked

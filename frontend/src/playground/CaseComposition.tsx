@@ -19,7 +19,7 @@ const links = [
   ["Reports", iconCatalogue["Clinical workspace and report editor"].file], ["Templates", navigation.templates],
 ] as const;
 
-export function CaseComposition() {
+export function CaseComposition({ surface }: { surface: "light" | "dark" }) {
   const [patient, setPatient] = useState(initialPatient);
   const [sidebar, setSidebar] = useState(true);
   const [specimens, setSpecimens] = useState(initialSpecimens);
@@ -33,7 +33,7 @@ export function CaseComposition() {
   return <section className="case-composition" aria-label="Synthetic case workspace">
     <header className="composition-header">
       <IconButton icon="sidebar" label="Toggle sidebar" size="compact" aria-pressed={!sidebar} onClick={() => setSidebar(!sidebar)} />
-      <Logo variant={sidebar ? "horizontal" : "monogram"} />
+      <Logo variant={sidebar ? "horizontal" : "monogram"} surface={surface} />
     </header>
     <div className="composition-shell" data-sidebar={sidebar}>
       {sidebar && <aside className="composition-sidebar">

@@ -33,7 +33,7 @@ export function FreshAuthenticationResult() {
     if (closeAfter) window.close();
   }, [failed, closeAfter]);
   return <main className="auth-page"><div className="auth-column">
-    <header className="auth-brand"><Logo /></header>
+    <header className="auth-brand"><Logo surface="light" /></header>
     <section className="auth-card">
       <h1>{failed ? "Identity verification incomplete" : "Identity verified"}</h1>
       <p>{failed ? "Return to the original tab and verify with the same account, or sign in again if that session ended."

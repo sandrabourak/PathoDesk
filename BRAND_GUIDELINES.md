@@ -4,7 +4,15 @@
 PathoDesk is a professional pathology reporting workspace. Calm, approachable, precise and legible. Write PathoDesk with uppercase P and D, no space. The owner-approved `PathoDesk-brand-assets-v2` identity supersedes the earlier cell artwork. Integration is pending owner acceptance.
 
 ## Logo usage
-Use the horizontal lockup for navigation and sign-in. Use the standalone PD monogram for compact navigation and the supplied square assets for browser and application icons. Use the same full-color artwork in all appearances. Keep clear space of at least 12% of the mark height on every side where the surrounding layout permits. Preserve proportions, silhouette, gradient and transparency. The stacked lockup and monochrome special-use variants remain in the supplied package for future placements.
+Use the horizontal lockup for expanded navigation and sign-in. Use the standalone PD monogram for compact navigation and the supplied square assets for browser and application icons. Keep clear space of at least 12% of the mark height on every side where the surrounding layout permits. Preserve proportions, silhouette, gradient and transparency. The stacked lockup and monochrome special-use variants remain in the supplied package for future placements.
+
+| Branding surface | Production asset | Patho | Desk |
+|---|---|---|---|
+| Hematoxylin Light, Eosin Light and explicitly light surfaces, including Keycloak and printed invitations | `pathodesk-horizontal.svg` | `#1B2D52` | `#4C5BA8` |
+| Hematoxylin Dark, Eosin Dark and explicitly dark surfaces | `pathodesk-horizontal-dark.svg` | `#F1F2F6` | `#8495D8` |
+| Compact navigation in every appearance | `pathodesk-monogram.svg` | | |
+
+Use the asset for the actual branding surface. Both lockups use the unchanged full-color PD artwork and the same outlined letters. Keep one asset per surface treatment across Hematoxylin and Eosin. Keep the artwork transparent and free of background plates, filters and runtime recoloring.
 
 ## Colors
 
@@ -25,7 +33,7 @@ dusty-pink surfaces. The current implementation retains its legacy styling until
 | Black | #000000 | Report content |
 | Accessible action | #4C60A8 | Primary buttons, focus rings and active indicators |
 
-Verify WCAG AA for interface text and controls. The fixed navy and blue wordmark is difficult to read on the dark workspace headers. A localized neutral light backing is a proposed owner-review adjustment. Keep the approved artwork and theme palettes unchanged.
+Verify WCAG AA for interface text and controls. Use 4.5:1 as the project readability target for each wordmark segment against its displayed surface.
 
 ## Approved Phase 13 appearance direction
 
@@ -60,7 +68,7 @@ verification follow in later milestones. Both light appearances share the neutra
 Hematoxylin Dark uses midnight blue and Eosin Dark uses neutral charcoal. Clinical and
 system status, including destructive actions, retain independently identifiable semantic
 colors. Document and obtain owner approval for accessibility-driven palette adjustments.
-Preserve the PD artwork and fixed wordmark colors, local typography and fallbacks,
+Preserve the PD artwork and approved surface-specific wordmark colors, local typography and fallbacks,
 and reading-size personalization.
 
 The approved future shell has a compact header, collapsible vertical navigation with neutral
@@ -71,9 +79,9 @@ behavior and page hierarchy follow the [approved Phase 13 design specification](
 See the [technical baseline](docs/PHASE_13_BASELINE.md) for existing behavior.
 
 ## Typography
-Use the self-hosted Atkinson Hyperlegible Next font in `frontend/public/fonts/`. The application uses Noto Sans Greek and system sans-serif fallbacks when needed. The supplied wordmark uses Atkinson Hyperlegible Next at weight 700, with Patho in `#1B2D52` and Desk in `#4C5BA8` in every context.
+Use the self-hosted Atkinson Hyperlegible Next font in `frontend/public/fonts/`. The application uses Noto Sans Greek and system sans-serif fallbacks when needed. Both wordmarks use the same outlined Atkinson Hyperlegible Next at weight 700.
 
-Use the React `Logo` component for interface placements. Canonical production assets live in `frontend/public/brand/`. The monogram is byte-for-byte identical to the supplied `logo/pathodesk.svg`. The horizontal lockup retains the supplied canvas and artwork. Its live text was converted to vector outlines from the local Atkinson Hyperlegible Next 2.001 font at weight 700, using the supplied layout with the intended font loaded in Chromium. The same standalone SVG serves React, newly printed invitations and the packaged Keycloak theme without a font request.
+Use the React `Logo` component for interface placements. Canonical production assets live in `frontend/public/brand/`. The monogram is byte-for-byte identical to the supplied `logo/pathodesk.svg`. The light horizontal lockup retains the supplied canvas and artwork. Its live text was converted to vector outlines from local Atkinson Hyperlegible Next 2.001 at weight 700, using the supplied layout with the intended font loaded in Chromium. The dark lockup changes only the two lettering group fills. Both SVGs are self-contained.
 
 The browser uses the supplied favicon SVG and ICO. The Apple touch icon uses the supplied white 180 px tile. The manifest uses the supplied transparent 192 px and 512 px application icons with purpose `any`. New asset URLs distinguish the updated graphics from browser-cached legacy files.
 

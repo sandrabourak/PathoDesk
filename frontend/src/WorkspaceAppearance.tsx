@@ -5,10 +5,13 @@ import { ErrorText, Field, Modal } from "./ui";
 const sizes = ["compact", "comfortable", "large", "extra-large"] as const;
 const appearances = ["hematoxylin-light", "hematoxylin-dark", "eosin-light", "eosin-dark"] as const;
 type ReadingSize = typeof sizes[number];
-type Theme = typeof appearances[number];
+export type Theme = typeof appearances[number];
+export function appearanceSurface(theme: Theme): "light" | "dark" {
+  return theme.endsWith("-dark") ? "dark" : "light";
+}
 type Appearance = Theme | "hematoxylin-system" | "eosin-system";
 type Preference = { reading_size: ReadingSize; appearance: Appearance };
-const defaults: Preference = { reading_size: "comfortable", appearance: "hematoxylin-light" };
+const defaults = { reading_size: "comfortable", appearance: "hematoxylin-light" } satisfies Preference;
 const localKey = "pathodesk.report-reading-size";
 const endpoint = "/workspace/preferences";
 const systemScheme = "(prefers-color-scheme: dark)";
@@ -32,6 +35,7 @@ function initialPreference(persistent: boolean, local: boolean): Preference {
 }
 
 type Settings = {
+  surface: ReturnType<typeof appearanceSurface>;
   preference: Preference;
   change: (patch: Partial<Preference>) => void;
   retry: () => void;
@@ -40,6 +44,10 @@ type Settings = {
   retryable: boolean;
 };
 const AppearanceContext = createContext<Settings | null>(null);
+
+export function useWorkspaceSurface() {
+  return useContext(AppearanceContext)?.surface ?? "light";
+}
 
 export function WorkspaceAppearance({ userId, locked, persistent, local, children }: {
   userId: string; locked: boolean; persistent: boolean; local: boolean; children: ReactNode;
@@ -56,6 +64,8 @@ export function WorkspaceAppearance({ userId, locked, persistent, local, childre
   const changeSequence = useRef(0);
   const write = useRef<AbortController | null>(null);
   const automatic = preference.appearance.endsWith("-system");
+  const resolvedAppearance = locked ? defaults.appearance :
+    preference.appearance.replace(/-system$/, dark ? "-dark" : "-light") as Theme;
 
   useLayoutEffect(() => {
     active.current = true;
@@ -106,14 +116,13 @@ export function WorkspaceAppearance({ userId, locked, persistent, local, childre
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.dataset.appearance = locked ? defaults.appearance :
-      preference.appearance.replace(/-system$/, dark ? "-dark" : "-light");
+    root.dataset.appearance = resolvedAppearance;
     root.dataset.reportReadingSize = locked ? defaults.reading_size : preference.reading_size;
     return () => {
       delete root.dataset.appearance;
       delete root.dataset.reportReadingSize;
     };
-  }, [dark, locked, preference]);
+  }, [resolvedAppearance, preference.reading_size, locked]);
 
   async function save() {
     if (inFlight.current || !active.current || !isBrowserUser(userId)) return;
@@ -159,7 +168,8 @@ export function WorkspaceAppearance({ userId, locked, persistent, local, childre
     }
   }
 
-  return <AppearanceContext.Provider value={{ preference, change, retry: () => void save(), saving, error, retryable }}>
+  return <AppearanceContext.Provider value={{ surface: appearanceSurface(resolvedAppearance),
+    preference, change, retry: () => void save(), saving, error, retryable }}>
     {ready ? children : <p className="preference-loading" role="status">Loading workspace preferences…</p>}
   </AppearanceContext.Provider>;
 }

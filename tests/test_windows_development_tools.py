@@ -38,5 +38,8 @@ class WindowsDevelopmentToolsTests(unittest.TestCase):
     def test_failed_migration_blocks_restart(self):
         self.run_scenario("restart-gate")
 
+    def test_keycloak_theme_sync_repairs_stale_or_missing_assets_and_skips_identical_files(self):
+        self.run_scenario("keycloak-theme")
+
     def test_updater_launcher_child_excludes_credentials(self):
         self.run_scenario("child-environment")

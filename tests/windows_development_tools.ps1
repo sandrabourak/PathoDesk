@@ -179,6 +179,32 @@ switch ($Scenario) {
         Start-PathoDeskPostgreSQL $config
         Assert $script:serviceStarted 'Configured stopped service did not start.'
     }
+    'keycloak-theme' {
+        $build = Join-Path $project 'scripts\Build-KeycloakTheme.ps1'
+        Assert-Failure { & $build -InstallDirectory $Sandbox } '*existing Keycloak installation*'
+        New-Item -ItemType Directory -Path (Join-Path $Sandbox 'bin'), (Join-Path $Sandbox 'themes') | Out-Null
+        New-Item -ItemType File -Path (Join-Path $Sandbox 'bin\kc.bat') | Out-Null
+        $images = Join-Path $Sandbox 'themes\pathodesk\login\resources\img'
+        New-Item -ItemType Directory -Force -Path $images | Out-Null
+        $legacy = Join-Path $images 'logo-horizontal.svg'
+        $logo = Join-Path $images 'pathodesk-horizontal.svg'
+        Set-Content -LiteralPath $legacy -Value 'obsolete'
+        Set-Content -LiteralPath $logo -Value 'stale'
+        $result = & $build -InstallDirectory $Sandbox
+        $canonical = Join-Path $project 'frontend\public\brand\pathodesk-horizontal.svg'
+        Assert ($result.Updated -and $result.LogoHash -eq (Get-FileHash -LiteralPath $canonical).Hash) 'Canonical logo was not deployed.'
+        Assert ((Get-FileHash -LiteralPath $logo).Hash -eq $result.LogoHash) 'Deployed logo is stale.'
+        Assert (!(Test-Path -LiteralPath $legacy)) 'Obsolete logo still present.'
+        Assert ((Get-Content -LiteralPath (Join-Path $result.Directory 'login\footer.ftl') -Raw).Contains('/img/pathodesk-horizontal.svg')) 'Deployed footer references the wrong logo.'
+        $written = (Get-Item -LiteralPath $logo).LastWriteTimeUtc
+        Assert (!(& $build -InstallDirectory $Sandbox).Updated) 'Identical files should not be redeployed.'
+        Assert ((Get-Item -LiteralPath $logo).LastWriteTimeUtc -eq $written) 'Unchanged logo was rewritten.'
+        Remove-Item -LiteralPath $logo
+        function Get-PathoDeskListeners([int]$Port) { Assert ($Port -eq 8080) 'Wrong issuer port'; 'fixture' }
+        $warnings = @(Update-KeycloakTheme @{ KeycloakDirectory = $Sandbox; PATHODESK_OIDC_ISSUER = 'http://127.0.0.1:8080/realms/pathodesk' } 3>&1)
+        Assert ($warnings -match 'fresh browser session') 'No verification guidance for a running provider.'
+        Assert ((Get-FileHash -LiteralPath $logo).Hash -eq $result.LogoHash) 'Missing logo was not restored.'
+    }
     'restart-gate' {
         $script:started = $false
         function Assert-CleanCheckout {}
@@ -187,6 +213,7 @@ switch ($Scenario) {
         function Get-CandidateRevision { @{ Before = 'before'; Incoming = 'incoming' } }
         function Stop-UpdateLauncher {}
         function Update-Dependencies($Revision) { @{ Python = 'fixture-python'; Summary = 'unchanged' } }
+        function Update-KeycloakTheme($Config) {}
         function Start-PathoDeskPostgreSQL($Config) {}
         function Update-DevelopmentDatabase($Python, $Config) { throw 'Synthetic migration failure' }
         function Start-UpdatedPathoDesk { $script:started = $true }
