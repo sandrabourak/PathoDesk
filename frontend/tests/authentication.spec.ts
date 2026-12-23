@@ -79,7 +79,9 @@ test("typing renews inactivity without losing the same-user working copy", async
     id: "synthetic-user", name: "Synthetic User", roles: ["Pathologist"], csrf: "fixture",
     server_time: Date.now(), expires_at: Date.now() + 3_600_000,
     idle_expires_at: Date.now() + (activity ? 900_000 : 60_000),
+    workspace_preferences: true,
   });
+  await page.route("**/api/workspace/preferences", route => route.fulfill({ json: { sidebar_expanded: false } }));
   await page.route("**/api/auth/session", route =>
     route.fulfill({ status, json: status === 200 ? account() : { detail: "Session unavailable" } }));
   await page.route("**/api/auth/activity", route => {
@@ -90,6 +92,8 @@ test("typing renews inactivity without losing the same-user working copy", async
   });
   await page.goto("/?storage=temporary");
   await expect(page.getByText("The workspace will lock soon due to inactivity.")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - document.scrollingElement!.clientHeight)).toBe(0);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   expect(activity).toBe(0);
   await page.getByRole("button", { name: "Open synthetic example" }).click();

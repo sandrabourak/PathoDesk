@@ -109,7 +109,7 @@ export function NotificationProvider({ children, scope }: { children: ReactNode;
   }, [active]);
   const dismiss = useCallback((id: string) => setItems(current => current.filter(item => item.id !== id)), []);
   return <Notify.Provider value={notify}>{children}
-    <div aria-live="polite" className="visually-hidden" aria-atomic="true">
+    <div aria-live="polite" className="visually-hidden feedback-announcement" aria-atomic="true">
       {scope && active.scope === scope && latest && <span key={latest.id}>{latest.title} {latest.detail}</span>}
     </div>
     {scope && active.scope === scope && items.length > 0 && <ul ref={stack} className="feedback-notifications" aria-label="Notifications">

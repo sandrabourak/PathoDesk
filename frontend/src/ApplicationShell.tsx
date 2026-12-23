@@ -1,10 +1,10 @@
-import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Button, IconButton, IdentityTooltip, NavigationLink } from "./actions";
 import { useAccess } from "./access";
 import { Icon, type IconName } from "./icons";
 import { Logo } from "./Logo";
 import { destinationUrl, type Destination } from "./navigation";
-import { ErrorText, Modal } from "./ui";
+import { ErrorText } from "./ui";
 import { useWorkspaceSettings } from "./WorkspaceAppearance";
 import "./applicationShell.css";
 
@@ -20,6 +20,7 @@ export const WorkspaceSession = createContext<SessionControls | null>(null);
 
 type ShellDestination = Exclude<Destination, { id: string }>;
 type Navigate = (route: ShellDestination) => void;
+const expandedSidebarQuery = "(min-width: 1024px)";
 type NavItem = { label: string; icon: IconName; route: ShellDestination; active: Destination["page"][] };
 const home: NavItem = { label: "Home", icon: "home", route: { page: "home" }, active: ["home"] };
 const patients: NavItem = { label: "Patients", icon: "patients", route: { page: "search" }, active: ["search", "patient"] };
@@ -46,15 +47,11 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
   const access = useAccess();
   const [fallbackEnabled, setFallbackEnabled] = useState(true);
   const enabled = settings?.preference.sidebar_expanded ?? fallbackEnabled;
-  const [wide, setWide] = useState(() => matchMedia("(min-width: 1280px)").matches);
-  const [overlay, setOverlay] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
-  const overlayStart = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(() => matchMedia(expandedSidebarQuery).matches);
   useEffect(() => {
-    const query = matchMedia("(min-width: 1280px)");
+    const query = matchMedia(expandedSidebarQuery);
     function resize() {
       setWide(query.matches);
-      if (query.matches) setOverlay(false);
     }
     query.addEventListener("change", resize);
     return () => query.removeEventListener("change", resize);
@@ -66,22 +63,17 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
   const canAdminister = access.managed && ["account.directory", "laboratory.read", "referral.manage", "audit.administrative"]
     .some(access.can);
   const primary = [...(canSeePatients ? [home, patients] : []), ...(canSeeReports ? [reports] : [])];
-  const label = state === "hidden" ? "Show sidebar" : state === "compact" ? "Expand sidebar" : "Hide sidebar";
+  const label = enabled ? "Hide sidebar" : "Show sidebar";
   const brand = canSeePatients ? home.route : canSeeReports ? reports.route : canAdminister ? administration.route : undefined;
   function setEnabled(value: boolean) {
-    setOverlay(false);
     if (settings) settings.change({ sidebar_expanded: value });
     else setFallbackEnabled(value);
-  }
-  function activate(action: () => void) {
-    setOverlay(false);
-    action();
   }
   function renderLink(item: NavItem, compact: boolean) {
     const isAdmin = item === administration;
     const external = isAdmin && !item.active.includes(route.page);
     const href = destinationUrl(item.route);
-    const action = navigate && !isAdmin ? () => activate(() => navigate(item.route)) : undefined;
+    const action = navigate && !isAdmin ? () => navigate(item.route) : undefined;
     return <NavigationLink key={item.label} icon={item.icon} compact={compact} label={item.label}
       current={item.active.includes(route.page)} link={{ href, target: external ? "_blank" : undefined,
         rel: external ? "noopener noreferrer" : undefined, onClick: event => guardLink(event, action) }} />;
@@ -98,14 +90,14 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
     return <>
       <nav aria-label="Main navigation">
         {primary.map(item => renderLink(item, compact))}
-        {openTemplates && access.can("template.use") && action("templates", "Templates", () => activate(openTemplates), compact)}
+        {openTemplates && access.can("template.use") && action("templates", "Templates", openTemplates, compact)}
         {canAdminister && renderLink(administration, compact)}
       </nav>
       <div className="shell-footer">
-        {action("settings", "Settings", () => activate(openSettings), compact)}
+        {action("settings", "Settings", openSettings, compact)}
         {identity && (compact ? <IdentityTooltip label={identity} initials={initials ?? ""} />
           : <p className="shell-identity"><strong>{session?.name}</strong>{roles && <span>{roles}</span>}</p>)}
-        {session && action("signOut", "Sign out", () => activate(session.signOut), compact)}
+        {session && action("signOut", "Sign out", session.signOut, compact)}
       </div>
     </>;
   }
@@ -117,8 +109,8 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
     <header className="shell-header">
       <div className="shell-brand">
         <div className="shell-toggle-slot">
-          <IconButton ref={toggle} icon="sidebar" label={label} aria-expanded={state === "expanded" || overlay}
-            className="shell-toggle" onClick={() => state === "compact" ? setOverlay(true) : setEnabled(!enabled)} />
+          <IconButton icon="sidebar" label={label} aria-expanded={enabled}
+            className="shell-toggle" onClick={() => setEnabled(!enabled)} />
           {state === "compact" && <div className="shell-compact-mark"><Logo variant="monogram" decorative /></div>}
         </div>
         {state !== "compact" && (brand && (navigate || route.page !== brand.page)
@@ -128,28 +120,21 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
       </div>
       {route.page === "home" && homeUtilities}
     </header>
-    {state !== "hidden" && <aside className="shell-sidebar" inert={overlay}>{sidebar(state === "compact")}</aside>}
+    {enabled && <aside className="shell-sidebar">{sidebar(state === "compact")}</aside>}
     <div className="shell-workspace">
-      {session && (session.error || session.warning) && <div className="shell-session">
-        <ErrorText message={session.error} />
-        {session.warning && <div className="account-session-warning">
+      {(session?.error || session?.warning || settings?.retryable) && <div className="shell-session">
+        <ErrorText message={session?.error ?? ""} />
+        {session?.warning && <div className="account-session-warning">
           <span role="status">{session.warning === "absolute" ? "Your session is ending soon. Save your work." :
             "The workspace will lock soon due to inactivity."}</span>
           {session.warning === "idle" && <Button size="compact" onClick={session.staySignedIn}>Stay signed in</Button>}
         </div>}
+        {settings?.retryable && <div className="shell-preference-error" role="status">
+          <span>{settings.error}</span><Button size="compact" onClick={settings.retry}>Retry saving preferences</Button>
+        </div>}
       </div>}
       {children}
     </div>
-    {settings?.retryable && <div className="shell-preference-error" role="status">
-      <span>{settings.error}</span><Button size="compact" onClick={settings.retry}>Retry saving preferences</Button>
-    </div>}
-    {overlay && state === "compact" && <Modal title="Navigation" size="shell-overlay"
-      close={() => setOverlay(false)} initialFocus={overlayStart} returnFocus={toggle} dismissOnBackdrop>
-      <div className="shell-overlay-content" tabIndex={-1} ref={overlayStart}>
-        {sidebar(false)}
-        <Button variant="ghost" icon="sidebar" onClick={() => setEnabled(false)}>Hide sidebar</Button>
-      </div>
-    </Modal>}
   </div>;
 }
 

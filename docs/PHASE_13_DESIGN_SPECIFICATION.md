@@ -203,19 +203,18 @@ Clinical forms, dialogs, issued documents and the four theme palettes retain the
 
 | Comfortable shell dimension | CSS px |
 |---|---:|
-| Sidebar, expanded / compact / intentionally hidden | 232 / 56 / 0 |
-| Top bar / standard workspace padding | 56 / 24 |
+| Sidebar, expanded / compact / intentionally hidden | 184 / 56 / 0 |
+| Top bar / shell logo height / standard workspace padding | 40 / 26 / 24 |
 | Navigation row / horizontal inset / vertical gap | 40 / 8 / 4 |
 | Icon-to-label gap / selection radius | 12 / 6 |
 
 Use the 18 px inline glyph and 1.75 stroke with the 14 px navigation type role. Show the current
 destination with tint and accent foreground. Compact links retain their accessible names and use
-the shared tooltips. At 1280 px and wider the default visible sidebar expands. Below that it
-compacts, with an explicit full navigation overlay including below 768 px. Escape or the dialog
-close action dismisses it and returns focus. Manual hiding removes the sidebar and its controls;
-the persistent header restores it without reserving a rail. The existing per-user
-`sidebar_expanded` preference represents enabled or intentionally hidden navigation. Responsive
-changes and overlay expansion cause no preference writes.
+the shared tooltips. Enabled navigation expands at 1024 CSS px and compacts below that width.
+The persistent header toggle directly hides or restores navigation at every width and retains
+focus. The existing per-user `sidebar_expanded` preference represents the two user-controlled
+states, enabled and intentionally hidden. Hidden navigation occupies zero width. Responsive
+changes cause no preference writes.
 
 The expanded and hidden headers show the horizontal PD lockup for their actual surface and a
 sidebar toggle. The compact header shows the PD monogram in the toggle slot. Pointer entry over
@@ -239,8 +238,9 @@ shortcut until that contract exists.
 
 The shell keeps `App` and the editor mounted during presentation changes. The existing guarded
 History API remains authoritative for clinical navigation, save-before-transition, direct links
-and working-copy recovery. Scroll restoration targets the workspace container, and native
-dialogs and shared tooltips retain their top-layer behavior. The shell does not change backend
+and working-copy recovery. The workspace owns page scrolling and restoration. Sticky session
+and preference feedback stay within that scroll container. The fixed screen-reader notification
+region stays inside the viewport. Native dialogs and shared tooltips retain their top-layer behavior. The shell does not change backend
 authorization, clinical APIs, persistence contracts or report rendering.
 
 Implementation is pending owner review. Verify hidden and compact restoration, keyboard and touch

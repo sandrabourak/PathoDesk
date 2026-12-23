@@ -50,6 +50,7 @@ test("branding follows the existing workspace, compact navigation and sign-in la
     await expect(mark).toHaveAttribute("src", asset);
     await expect(mark).toHaveAttribute("alt", "");
     await expect(mark).toHaveAttribute("aria-hidden", "true");
+    await expect(mark).toHaveCSS("height", "26px");
     const aspectRatio = await mark.evaluate(async (image: HTMLImageElement) => {
       await image.decode();
       const { width, height } = image.getBoundingClientRect();

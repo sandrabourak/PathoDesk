@@ -167,6 +167,7 @@ test("patient registration notifies only after success and clears on lock", asyn
   const notifications = page.getByRole("list", { name: "Notifications" });
   await expect(notifications).toContainText("Patient registered successfully.");
   await expect(notifications).not.toContainText("Feedbackcheck");
+  expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - document.scrollingElement!.clientHeight)).toBe(0);
   signedIn = false;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(notifications).toHaveCount(0);

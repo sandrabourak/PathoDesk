@@ -17,7 +17,7 @@ test("loads the shipped wordmark and fonts for identifiers, measurements and Gre
   });
   await page.goto("/?storage=temporary");
   const wordmark = page.getByRole("link", { name: "PathoDesk" });
-  await expect(wordmark.locator(".pathodesk-logo")).toHaveCSS("font-size", "26px");
+  await expect(wordmark.locator(".pathodesk-logo")).toHaveCSS("height", "26px");
   await expect(wordmark.locator("img")).toHaveAttribute("src", "/brand/pathodesk-horizontal.svg");
   await expect(wordmark.locator("img")).toHaveAttribute("alt", "");
   await expect(wordmark.locator("img")).toHaveJSProperty("complete", true);

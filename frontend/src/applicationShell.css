@@ -1,7 +1,8 @@
 .application-shell {
-  --shell-expanded: 14.5rem;
+  --shell-expanded: 11.5rem;
   --shell-compact: 3.5rem;
-  --shell-header: 3.5rem;
+  --shell-header: 2.5rem;
+  --shell-logo-height: 1.625rem;
   --shell-padding: 1.5rem;
   --shell-target: 2.5rem;
   --shell-inset: .5rem;
@@ -29,10 +30,15 @@
   background: var(--surface-navigation);
 }
 .shell-brand { display: flex; align-items: center; gap: var(--shell-icon-gap); min-inline-size: 0; }
-.shell-brand > a { display: block; min-inline-size: 0; }
-.shell-brand .pathodesk-logo--horizontal { font-size: min(1.625rem, 10vw); }
+.shell-brand > a { display: flex; min-inline-size: 0; }
+.shell-brand .pathodesk-logo {
+  display: block;
+  block-size: var(--shell-logo-height);
+  inline-size: auto;
+}
 .shell-toggle-slot { position: relative; flex: 0 0 auto; }
 .shell-toggle-slot .shell-toggle { inline-size: var(--shell-target); min-block-size: var(--shell-target); }
+.shell-toggle-slot .shell-toggle:focus-visible { outline-offset: -3px; }
 .shell-compact-mark {
   position: absolute;
   inset: 0;
@@ -41,7 +47,6 @@
   pointer-events: none;
   background: var(--surface-navigation);
 }
-.shell-compact-mark .pathodesk-logo { inline-size: 1.5rem; }
 @media (hover: hover) and (pointer: fine) {
   .application-shell:has(.shell-sidebar:hover) .shell-compact-mark,
   .shell-toggle-slot:hover .shell-compact-mark,
@@ -58,12 +63,12 @@
   padding: var(--shell-inset);
   background: var(--surface-navigation);
 }
-.shell-sidebar, .shell-overlay-content {
+.shell-sidebar {
   display: flex;
   flex-direction: column;
   gap: var(--shell-inset);
 }
-.shell-sidebar nav, .shell-overlay-content nav, .shell-footer { display: grid; gap: var(--shell-gap); }
+.shell-sidebar nav, .shell-footer { display: grid; gap: var(--shell-gap); }
 .shell-footer { margin-block-start: auto; }
 .shell-nav-row, .shell-nav-row.action-button {
   display: flex;
@@ -108,7 +113,7 @@
 .shell-workspace > .workspace { max-inline-size: none; padding: var(--shell-padding); }
 .shell-workspace > .workspace:focus { outline-offset: -2px; }
 .shell-session { position: sticky; inset-block-start: 0; z-index: 1; background: var(--surface-workspace); }
-.shell-preference-error { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem; }
+.shell-preference-error { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem; }
 .shell-skip { position: fixed; inset-block-start: .25rem; inset-inline-start: .25rem; z-index: 2; background: var(--surface-elevated); padding: .5rem; }
 .shell-skip:not(:focus) { clip-path: inset(50%); }
 .shell-page-heading h1 { display: flex; gap: .5rem; align-items: center; overflow-wrap: anywhere; }
@@ -116,8 +121,6 @@
 .shell-page-heading h1 > svg { flex: 0 0 auto; color: var(--icon-foreground); }
 .shell-breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-block-end: .5rem; font-size: var(--type-secondary); overflow-wrap: anywhere; }
 .shell-breadcrumb a { color: var(--contextual-action-foreground); }
-.shell-overlay-content { overflow: auto; padding: var(--shell-inset); }
-dialog.shell-overlay { inline-size: min(var(--shell-expanded), 100%); max-block-size: 100dvh; margin: 0 auto 0 0; }
 @media (max-width: 48rem) {
   .shell-workspace > .workspace { padding: clamp(.5rem, 2.5vw, var(--shell-padding)); }
 }

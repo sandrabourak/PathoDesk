@@ -110,8 +110,11 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   let releaseAutosave = () => {};
   const waitForAutosaveEdit = new Promise<void>(resolve => { releaseAutosave = resolve; });
   firstAutosave = true;
+  const autosaveWrites: { revision: number; lease_id: string }[] = [];
   await page.route(draftRoute, async route => {
-    if (route.request().method() !== "PUT" || !firstAutosave) return route.continue();
+    if (route.request().method() !== "PUT") return route.continue();
+    autosaveWrites.push(route.request().postDataJSON());
+    if (!firstAutosave) return route.continue();
     firstAutosave = false;
     const saved = await route.fetch();
     await waitForAutosaveEdit;
@@ -119,10 +122,23 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   });
   await autosaveComments.fill("First synthetic autosave.");
   await expect(page.getByRole("status").filter({ hasText: /^Saving\u2026$/ })).toBeVisible();
+  await expect.poll(() => autosaveWrites.length).toBe(1);
+  const specimen = page.getByLabel("Specimen identifier");
+  const selectedSpecimen = await specimen.inputValue();
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.setViewportSize({ width: 1023, height: 768 });
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(page.locator(".application-shell")).toHaveAttribute("data-sidebar", "compact");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(specimen).toHaveValue(selectedSpecimen);
+  await expect(autosaveComments).toHaveValue("First synthetic autosave.");
   await autosaveComments.fill("Later synthetic input while the save is pending.");
   releaseAutosave();
   await expect(autosaveComments).toHaveValue("Later synthetic input while the save is pending.");
   await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  expect(autosaveWrites).toHaveLength(2);
+  expect(autosaveWrites[1].lease_id).toBe(autosaveWrites[0].lease_id);
+  expect(autosaveWrites[1].revision).toBe(autosaveWrites[0].revision + 1);
   await expect(page.getByRole("list", { name: "Notifications" }).getByText("All changes saved")).toHaveCount(0);
   await page.unroute(draftRoute);
   let lostResponses = 0;
