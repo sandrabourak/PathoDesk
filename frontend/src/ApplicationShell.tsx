@@ -62,7 +62,9 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
   const canSeeReports = access.can("report.read") || (!canSeePatients && access.can("issued.read"));
   const canAdminister = access.managed && ["account.directory", "laboratory.read", "referral.manage", "audit.administrative"]
     .some(access.can);
-  const primary = [...(canSeePatients ? [home, patients] : []), ...(canSeeReports ? [reports] : [])];
+  const registry: NavItem = { ...reports, label: "Cases", icon: "cases" };
+  const internal = access.registry;
+  const primary = [...(canSeePatients ? [home, patients] : []), ...(internal ? [registry] : canSeeReports ? [reports] : [])];
   const label = enabled ? "Hide sidebar" : "Show sidebar";
   const brand = canSeePatients ? home.route : canSeeReports ? reports.route : canAdminister ? administration.route : undefined;
   function setEnabled(value: boolean) {
@@ -72,7 +74,7 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
   function renderLink(item: NavItem, compact: boolean) {
     const isAdmin = item === administration;
     const external = isAdmin && !item.active.includes(route.page);
-    const href = destinationUrl(item.route);
+    const href = item === reports ? "/reports" : destinationUrl(item.route);
     const action = navigate && !isAdmin ? () => navigate(item.route) : undefined;
     return <NavigationLink key={item.label} icon={item.icon} compact={compact} label={item.label}
       current={item.active.includes(route.page)} link={{ href, target: external ? "_blank" : undefined,
@@ -114,7 +116,7 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
           {state === "compact" && <div className="shell-compact-mark"><Logo variant="monogram" decorative /></div>}
         </div>
         {state !== "compact" && (brand && (navigate || route.page !== brand.page)
-          ? <a href={destinationUrl(brand)} aria-label="PathoDesk"
+          ? <a href={brand === reports.route ? "/reports" : destinationUrl(brand)} aria-label="PathoDesk"
             onClick={event => guardLink(event, navigate && brand.page !== "administration" ? () => navigate(brand) : undefined)}><Logo decorative /></a>
           : <Logo />)}
       </div>

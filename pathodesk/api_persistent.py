@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from . import case_registry
 from . import clinical_assignment as assignment
 from . import clinical_cases as cases, clinical_drafts as drafts, clinical_finalization as finalization, clinical_patients as patients, db_models as db
 from .authentication import Principal, authenticated
@@ -163,6 +164,20 @@ def patient_cases(patient_id: UUID, session: Database, limit: int = Query(25, ge
 @router.post("/patients/{patient_id}/cases", status_code=201, dependencies=[guard('case.register', 'patient_id')])
 def register_case(patient_id: UUID, command: RegisterCase, session: Database, actor: Actor, request: Request):
     return cases.register_case(session, patient_id, command, actor, laboratory(request))
+
+
+REGISTRY_ACCESS = [guard("case.read"), guard("patient.read"), guard(("report.read", "case.prepare"))]
+
+
+@router.post("/case-registry/search", dependencies=REGISTRY_ACCESS)
+def registry_search(query: case_registry.RegistryQuery, request: Request, session: Database,
+                    principal: Principal = Depends(authenticated)) -> case_registry.Batch:
+    return case_registry.search(session, principal, query, request.app.state.authentication.settings.session_key)
+
+
+@router.post("/case-registry/options", dependencies=REGISTRY_ACCESS)
+def registry_options(query: case_registry.Choices, session: Database) -> list[case_registry.Option]:
+    return case_registry.options(session, query)
 
 
 @router.get("/cases", dependencies=[guard('case.read')])

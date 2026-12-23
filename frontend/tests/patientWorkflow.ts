@@ -27,8 +27,8 @@ export async function registerPatient(page: Page, first: string, last: string, m
 }
 
 export async function newReportForm(page: Page, accession: string, specimen = "A") {
-  await page.getByRole("button", { name: "Create new report", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New report" });
+  await page.getByRole("button", { name: "New case", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New case" });
   await dialog.getByLabel("Case identifier or accession number").fill(accession);
   await dialog.getByLabel("Initial specimen identifier").fill(specimen);
   return dialog;

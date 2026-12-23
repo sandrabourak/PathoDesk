@@ -46,8 +46,8 @@ test("synthetic workspace, report, templates, settings and preview", async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
   await capture(page, "editor-tablet-large-text");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports" }).click();
-  const recent = page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ });
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home" }).click();
+  const recent = page.getByRole("region", { name: "Recently opened cases" }).getByRole("button", { name: /Open report/ });
   await expect(recent).toBeVisible();
   await capture(page, "workspace-recent");
   await recent.click();
@@ -90,7 +90,7 @@ test("restricted access and ordinary laboratory administration", async ({ page }
   await page.route("**/api/persistent/issued-reports**", route => route.fulfill({ json: [] }));
   await page.goto("/patients");
   await expect(page.getByRole("heading", { name: "Issued reports" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "New report" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New case" })).toHaveCount(0);
   await capture(page, "external-issued-empty");
   await page.unroute("**/api/auth/session");
   await page.route("**/api/auth/session", route => route.fulfill({ json: {

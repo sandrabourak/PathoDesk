@@ -51,13 +51,13 @@ export function RecentReports({ entries, storage, dirtyId, open, patient, active
     return !query || (row && [row.accession, row.patient, row.laboratory].some(value => value.toLocaleLowerCase().includes(query)));
   });
   return <section className="panel patient-panel" aria-labelledby="recent-reports-title">
-    <h2 id="recent-reports-title">Recently opened reports</h2>
-    {clear && entries.length > 0 && <button className="button secondary" onClick={() => void clear()}>Clear recent reports</button>}
-    <label className="field">Filter recent reports<input type="search" value={filter}
+    <h2 id="recent-reports-title">Recently opened cases</h2>
+    {clear && entries.length > 0 && <button className="button secondary" onClick={() => void clear()}>Clear recent cases</button>}
+    <label className="field">Filter recent cases<input type="search" value={filter}
       onChange={event => setFilter(event.target.value)} /></label>
     {storage === "unavailable" ? <p>Report storage is unavailable.</p> :
-      entries.length === 0 ? <p>{clear ? "No recently opened reports." : "No reports opened in this session."}</p> :
-      shown.length === 0 ? <p>No matching recent reports.</p> : <ul className="patient-results">
+      entries.length === 0 ? <p>{clear ? "No recently opened cases." : "No cases opened in this session."}</p> :
+      shown.length === 0 ? <p>No matching recent cases.</p> : <ul className="patient-results">
         {shown.map(entry => {
           const { id, openedAt } = entry;
           const item = recordFor(entry);

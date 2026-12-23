@@ -50,8 +50,8 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await demographics.getByLabel("Last name").fill("Example-Familyname-With-Several-Established-Components");
   await demographics.getByRole("button", { name: "Save patient details" }).click();
   await expect(page.getByRole("heading", { name: "Synthetic Very Long Forename Example-Familyname-With-Several-Established-Components" })).toBeVisible();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports", exact: true }).click();
-  await page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
+  await page.getByRole("region", { name: "Recently opened cases" }).getByRole("button", { name: /Open report/ }).click();
   await editCaseDetails(page, { "Requesting service": "Synthetic consultation service" });
   await page.getByRole("combobox", { name: "Specimen name" }).fill(
     "Synthetic gastric specimen with a deliberately long descriptive name",

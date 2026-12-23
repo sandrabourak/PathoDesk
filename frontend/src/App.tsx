@@ -22,6 +22,7 @@ import { SearchableField, SpecimenNameField } from "./SpecimenNameField";
 import { SpecimenList, specimenAccent, specimenLabel, type SpecimenAction } from "./SpecimenList";
 import { DecisionContext, DecisionDialog, ErrorText, Field, Icon, Modal, useDecision, type Decision } from "./ui";
 import { destination, destinationUrl, useNavigation, type Destination } from "./navigation";
+import { CasesRegistry } from "./CasesRegistry";
 import { RecentReports, type RecentAccess } from "./RecentReports";
 import { ApplicationShell, PageHeader } from "./ApplicationShell";
 import { ReportPreview } from "./ReportPreview";
@@ -34,7 +35,7 @@ import { PatientForm, PatientRecordView, PatientSearch, patientName, type Patien
 import { displayPatientDate } from "./patientRegistration";
 import type { RegistrationSuggestion } from "./patientRegistration";
 
-type EditorModal = "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
+type EditorModal = "pickPatient" | "new" | "register" | "editPatient" | "specimen" | "preview" | "savedPreview" | "library" | "settings"
   | "correctCase" | "registerSpecimen" | "directSpecimen" | "correctSpecimen" | "discardDraft" | "finalize" | null;
 const requestingServices = [
   "Gastroenterology", "General Surgery", "Visceral Surgery", "Internal Medicine", "Dermatology", "Gynecology",
@@ -52,7 +53,6 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
   persistent: boolean; uncertain: boolean; reviewCases: () => void;
   reviewedCases?: ReportSummary[]; acknowledge: () => void; open: (id: string) => void;
 }) {
-  const { can } = useAccess();
   const requestId = useRef(crypto.randomUUID());
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,7 +60,7 @@ function NewReport({ close, create, pending, error, patient, persistent, uncerta
     if (!pending && !uncertain) create(persistent ? caseFormValues(event.currentTarget)
       : { ...values, patient_id: patient.id, request_id: requestId.current });
   }
-  return <Modal title={can("report.read") ? "New report" : "Register case"} subtitle={patientName(patient)} close={close} size="small-modal">
+  return <Modal title="New case" subtitle={patientName(patient)} close={close} size="small-modal">
     <form onSubmit={submit}>
       <div className="modal-scroll form-stack">
         {persistent ? <>
@@ -406,6 +406,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const access = useAccess();
   const notifySuccess = useSuccessNotification();
   const canReadReports = access.can("report.read");
+  const registryAccess = access.registry;
   const canSeeRecent = canReadReports && access.can("patient.read") && access.can("case.read");
   const [preparedCase, setPreparedCase] = useState<PersistentCase>();
   const [preparedCaseAcknowledgment, setPreparedCaseAcknowledgment] = useState<string>();
@@ -1026,11 +1027,12 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
     void perform(async () => {
       await loadPatient(id, confirmedMessage);
       showDestination({ page: "patient", id });
+      if (view === "reports") setModal("new");
     });
   }
 
   useEffect(() => {
-    if (!persistent || !access.managed || !access.available || !canSeeRecent || view !== "reports") return;
+    if (!persistent || !access.managed || !access.available || !canSeeRecent || view !== "home") return;
     const controller = new AbortController();
     const generation = recentGeneration.current;
     recentWrites.current.then(() => api<RecentAccess[]>("/workspace/recent", { signal: controller.signal })).then(
@@ -1499,11 +1501,11 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
       openTemplates={() => openShellModal("library")}>
     <main className="workspace" id="workspace" tabIndex={-1} ref={shortcutScope}>
       <div className={view === "report" ? "workspace-heading report-workspace-heading" : "workspace-heading"}>
-        <PageHeader icon={view === "home" ? "home" : view === "search" || view === "patient" ? "patients" : "file"}
+        <PageHeader icon={view === "reports" ? "cases" : view === "home" ? "home" : view === "search" || view === "patient" ? "patients" : "file"}
           title={view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
             : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable"
-            : view === "home" ? "Home" : "Reports"}
-          parent={view === "report" ? { label: "Reports", href: destinationUrl({ page: "reports" }),
+            : view === "home" ? "Home" : "Cases"}
+          parent={view === "report" ? { label: "Cases", href: destinationUrl({ page: "reports" }),
             open: () => void navigate({ page: "reports" }) } : view === "patient" ? { label: "Patients",
             href: destinationUrl({ page: "search" }), open: () => void navigate({ page: "search" }) } : undefined}
           current={view === "report" ? draft?.accession : undefined}>
@@ -1521,11 +1523,14 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
               })}>{reportAccess.status === "ready_for_review" ? "Return to Draft" : "Mark ready for review"}</button>}
           </div>}
         </PageHeader>
+        {view === "reports" && registryAccess && access.can("case.register") && access.available &&
+          (persistent || storage === "temporary") && <Button variant="primary" icon="plus" disabled={busy}
+            onClick={() => { setError(""); setModal("pickPatient"); }}>New case</Button>}
         {view === "search" && access.can("case.register") && <button className="button primary"
-          type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> {canReadReports ? "New report" : "Register case"}</button>}
+          type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> New case</button>}
         {view === "report" && draft && <div className="workspace-actions editor-actions">
           {access.can("case.register") && <button className="button secondary" onClick={openNew} disabled={busy}>
-            <Icon name="plus" size={17} /> New report
+            <Icon name="plus" size={17} /> New case
           </button>}
           {persistent && reportAccess?.can_finalize && writable && lease && revision !== undefined &&
             <button type="button" className="button primary" disabled={busy || dirty || backgroundSave.current}
@@ -1569,13 +1574,13 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
             onClick={() => setModal("discardDraft")}>Discard working draft</button>}
         </div>}
       </div>
-      <div className="session-notice"><Icon name="info" size={17} />
+      {(view !== "reports" || !persistent) && <div className="session-notice"><Icon name="info" size={17} />
         {persistent ? <p><strong>PostgreSQL storage.</strong> Confirmed saves persist across restarts. Use synthetic data only.</p>
           : storage === "temporary" ? <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p>
           : <p>{storage === "checking" ? "Checking storage readiness…" : new URLSearchParams(location.search).get("storage") === "temporary"
             ? "Temporary storage is unavailable. Start the dedicated temporary workspace with the Windows launcher, then retry."
             : "Persistent storage is unavailable. Start PathoDesk with the Windows launcher, then retry."}
-            {storage === "unavailable" && <button className="button secondary compact" onClick={() => setStorage("checking")}>Retry connection</button>}</p>}</div>
+            {storage === "unavailable" && <button className="button secondary compact" onClick={() => setStorage("checking")}>Retry connection</button>}</p>}</div>}
       {(view === "search" || visitedSearch) && (storage === "persistent" || storage === "temporary") &&
         <div hidden={view !== "search"}><PatientSearch persistent={persistent} active={view === "search"} select={openPatient} register={suggestion => {
         setRegistrationSuggestion(suggestion);
@@ -1629,19 +1634,26 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
           </>}
         </>}
       </div>}
-      {view === "missing" && <p>Use Reports or Patients to open a workspace.</p>}
-      {(view === "reports" || view === "home") && <section className="panel welcome" aria-labelledby="welcome-title">
+      {view === "missing" && <p>Use Cases or Patients to open a workspace.</p>}
+      {persistent && registryAccess && access.available && <CasesRegistry key={access.scope}
+        active={view === "reports" && !preparedCase} restore={scrollPositions.current.get("/cases") ?? 0}
+        navigation={{ patient: openPatient, report: openReport, prepare: id => void perform(async () => {
+          setPreparedCase(await api<PersistentCase>(persistentPath(`/cases/${id}?intent=open`)));
+        }) }} />}
+      {view === "reports" && persistent && !registryAccess && <p role="alert">Case access denied.</p>}
+      {view === "reports" && storage === "temporary" && <p>Use Patients to find cases in this temporary session.</p>}
+      {view === "home" && <section className="panel welcome" aria-labelledby="welcome-title">
         <span className="welcome-icon section-icon"><Icon name="file" size={28} /></span>
         <h2 id="welcome-title">{canReadReports ? "Start a pathology report" : "Prepare a case"}</h2>
         <p>{persistent ? "Find a patient to open a registered report or register a new synthetic case."
           : "Create a draft for a synthetic case or open an example with two specimens."}</p>
         <div className="welcome-actions">
           {access.can("case.register") && <button className="button primary" onClick={openNew}
-            disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> {canReadReports ? "New report" : "Register case"}</button>}
+            disabled={busy || storage === "checking" || storage === "unavailable"}><Icon name="plus" size={16} /> New case</button>}
           {canReadReports && storage === "temporary" && <button className="button secondary" onClick={openExample} disabled={busy}>Open synthetic example <Icon name="arrow" size={16} /></button>}
         </div>
       </section>}
-      {canSeeRecent && <div hidden={view !== "reports" && view !== "home"}><RecentReports entries={recent} storage={storage} active={view === "reports" || view === "home"}
+      {canSeeRecent && <div hidden={view !== "home"}><RecentReports entries={recent} storage={storage} active={view === "home"}
         dirtyId={dirty ? draft?.reportId : undefined} open={openReport} patient={openPatient}
         clear={persistent && access.managed ? clearRecent : undefined} /></div>}
       {view === "report" && removal && <div className="specimen-undo">
@@ -1746,6 +1758,14 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
       if (canonicalCase?.id === assignmentCase.id)
         void perform(() => loadPersistentReport(assignmentCase.report_id, assignmentCase.id, false));
     }} />}
+    {modal === "pickPatient" && <Modal title="Select patient" close={close} width="medium">
+      <div className="modal-scroll" inert={busy}>
+        <PatientSearch persistent={persistent} select={id => void navigate({ page: "patient", id }, undefined, false, true)}
+          register={suggestion => { setRegistrationSuggestion(suggestion); setModal("register"); }} />
+      </div>
+      <ErrorText message={error} />
+      <footer className="modal-footer"><Button disabled={busy} onClick={close}>Cancel</Button></footer>
+    </Modal>}
     {modal === "new" && patient && <NewReport close={close} create={create} pending={busy} error={error} patient={patient}
       persistent={persistent} uncertain={uncertainCase} reviewedCases={reviewedCases} open={openReport}
       acknowledge={() => { setUncertainCase(false); setReviewedCases(undefined); setError(""); }}

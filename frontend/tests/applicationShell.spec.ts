@@ -17,7 +17,7 @@ test("shell keeps clinical input while hiding, compacting and restoring navigati
   await expect(mainNavigation.getByRole("link", { name: "Home" })).toHaveCSS("box-shadow", "none");
   await expect(header).toHaveCSS("background-color", await sidebar.evaluate(el =>
     getComputedStyle(el.parentElement!).backgroundColor));
-  await expect(mainNavigation.getByRole("link", { name: "Cases" })).toHaveCount(0);
+  await expect(mainNavigation.getByRole("link", { name: "Cases" })).toHaveAttribute("href", "/cases?storage=temporary");
   await page.screenshot({ path: testInfo.outputPath("home.png") });
   await mainNavigation.getByRole("link", { name: "Patients" }).click();
   await expect(page.getByRole("heading", { name: "Patients", exact: true })).toBeVisible();
@@ -51,8 +51,8 @@ test("shell keeps clinical input while hiding, compacting and restoring navigati
   await editor.scrollIntoViewIfNeeded();
   await expect(editor).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("long-report.png") });
-  await expect(mainNavigation.getByRole("link", { name: "Reports" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Reports" })).toBeVisible();
+  await expect(mainNavigation.getByRole("link", { name: "Cases" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Cases" })).toBeVisible();
   await header.getByRole("button", { name: "Hide sidebar" }).click();
   await expect(shell).toHaveAttribute("data-sidebar", "hidden");
   await expect(sidebar).toHaveCount(0);

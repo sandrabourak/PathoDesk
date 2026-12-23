@@ -405,8 +405,8 @@ test("warns before replacing an unsaved draft and exposes the read-only library"
   await creation.getByRole("button", { name: "Create", exact: true }).click();
   await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
   await creation.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports", exact: true }).click();
-  await page.getByRole("region", { name: "Recently opened reports" }).getByRole("button", { name: /Open report/ }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
+  await page.getByRole("region", { name: "Recently opened cases" }).getByRole("button", { name: /Open report/ }).click();
   await expect(page.getByLabel("Comments", { exact: true })).toHaveValue("Synthetic unsaved change.");
 });
 

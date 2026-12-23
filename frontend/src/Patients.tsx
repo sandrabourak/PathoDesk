@@ -102,7 +102,7 @@ function PatientMatchesList({ patients, select, disabled, authorities = null, id
     <button type="button" className="button secondary" disabled={disabled} onClick={() => select(patient.id)}>{patient.display_name}</button>
     <p>{patient.laboratory_identifier} · {displayPatientDate(patient.birth_date)}
       {patient.administrative_gender && ` · ${administrativeSexLabels[patient.administrative_gender]}`}
-      {patient.report_count !== undefined && ` · ${patient.report_count} ${patient.report_count === 1 ? "report" : "reports"}`}</p>
+      {patient.report_count !== undefined && ` · ${patient.report_count} ${patient.report_count === 1 ? "case" : "cases"}`}</p>
     {identifierQuery && patient.external_identifiers?.filter(item => {
       const system = identifierQuery.get("namespace");
       const value = identifierQuery.get("identifier") ?? identifierQuery.get("q");
@@ -245,16 +245,16 @@ export function PatientRecordView({ patient, reports, edit, create, open, assign
     <section className="panel patient-panel" aria-label="Patient details">
       <div className="workspace-actions"><button type="button" className="button secondary" disabled={busy} onClick={back}>Back to patient search</button>
         {can("patient.correct") && <button type="button" className="button secondary" disabled={busy} onClick={edit}>Edit patient details</button>}
-        {can("case.register") && <button type="button" className="button primary" disabled={busy} onClick={create}>{can("report.read") ? "Create new report" : "Register case"}</button>}</div>
+        {can("case.register") && <button type="button" className="button primary" disabled={busy} onClick={create}>New case</button>}</div>
       <dl className="patient-details">{detail.map(([label, value]) => value && <div key={label}>
         <dt>{label}</dt><dd>{value}</dd></div>)}
         {patient.external_identifiers.map(item => <div key={JSON.stringify([item.system, item.value])}>
           <dt>External patient number · {authorityName(item.system, authorities)}</dt><dd>{item.value}</dd></div>)}
       </dl>
     </section>
-    <section className="panel patient-panel" aria-label="Pathology reports">
-      <h2>Pathology reports</h2>
-      {reports.length === 0 && <p>No reports for this patient.</p>}
+    <section className="panel patient-panel" aria-label="Case history">
+      <h2>Case history</h2>
+      {reports.length === 0 && <p>No cases for this patient.</p>}
       <ul className="patient-results">{reports.map(report => <li key={report.id}>
         <button type="button" className="button secondary" disabled={busy} onClick={() => open(report.id)}>{can("report.read") ? "Open report" : "Prepare case"} {report.accession_number}</button>
         <ReportStatusBadge status={report.status} />
@@ -266,7 +266,7 @@ export function PatientRecordView({ patient, reports, edit, create, open, assign
           {report.specimen_names.length > 0 && ` · ${report.specimen_names.join(", ")}`}
           {report.reporting_pathologist && ` · ${report.reporting_pathologist}`}</p>
       </li>)}</ul>
-      {loadMore && <button className="button secondary" disabled={busy} onClick={loadMore}>Load more reports</button>}
+      {loadMore && <button className="button secondary" disabled={busy} onClick={loadMore}>Load more cases</button>}
     </section>
   </div>;
 }

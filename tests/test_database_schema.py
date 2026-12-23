@@ -718,6 +718,139 @@ class PostgreSQLSchemaTests(TestCase):
         rows = connection.execute(text("SELECT reading_size, appearance, sidebar_expanded FROM workspace_preferences"))
         self.assertCountEqual(rows, [(size, "hematoxylin-light", True) for size in sizes])
 
+    def test_case_registry(self):
+        from time import perf_counter
+        from pathodesk.authentication import Principal, authenticated
+        from pathodesk.permissions import ROLE_DEFAULTS
+
+        with self.persistent_environment(("Pathologist",)) as (owner, actor), TestClient(app) as client:
+            tables = Base.metadata.tables
+            size = int(os.getenv("PATHODESK_REGISTRY_SAMPLE", "105"))
+            with owner() as connection:
+                patient = connection.scalar(insert(tables["patients"]).values(
+                    first_name="Synthetic", middle_names="Marie", last_name="Example-L\u00f3pez",
+                    birth_date=date(1990, 1, 1), revision=1).returning(tables["patients"].c.id))
+                connection.execute(insert(tables["patient_identifiers"]), [
+                    dict(patient_id=patient, system=LAB_SYSTEM, value=format_lab_identifier(105)),
+                    dict(patient_id=patient, system="urn:one", value="0000123456789")])
+                outside = uuid4()
+                connection.execute(insert(tables["laboratories"]).values(id=outside, name="Synthetic other lab"))
+                foreign = connection.scalar(insert(tables["patients"]).values(
+                    first_name="Outside", last_name="Laboratory", laboratory_id=outside,
+                    birth_date=date(1990, 1, 1), revision=1).returning(tables["patients"].c.id))
+                other = connection.scalar(insert(tables["cases"]).values(
+                    patient_id=foreign, accession_number="OUTSIDE").returning(tables["cases"].c.id))
+                connection.execute(insert(tables["reports"]).values(case_id=other, status="draft"))
+                patients = [patient]
+                if size > 200:
+                    patients.extend(connection.scalars(insert(tables["patients"]).returning(tables["patients"].c.id), [
+                        dict(first_name="Synthetic", last_name=f"Registry {i}", birth_date=date(1990, 1, 1),
+                             revision=1) for i in range(size // 3)]))
+                ids = [uuid4() for _ in range(size)]
+                connection.execute(insert(tables["cases"]), [
+                    dict(id=value, patient_id=patients[i % len(patients)], accession_number=f"2026-{i:06}",
+                         date_received=date(2026, 1, 1) if i else None)
+                    for i, value in enumerate(ids)])
+                connection.execute(insert(tables["reports"]), [
+                    dict(case_id=value, status="draft" if i % 2 else "in_progress",
+                         assigned_pathologist_id=actor if i % 3 else None) for i, value in enumerate(ids)])
+                connection.execute(insert(tables["specimens"]), [
+                    dict(case_id=value, position=j, identifier=str(j), specimen_name=name)
+                    for i, value in enumerate(ids)
+                    for j, name in enumerate(["Colon biopsy", "Gallbladder"][:1 + i % 2])])
+            def clinical_state():
+                with owner() as connection:
+                    return [connection.execute(select(tables[name]).order_by(tables[name].c.id)).all()
+                            for name in ("cases", "reports", "specimens")] + [
+                        connection.execute(select(tables[name])).all()
+                        for name in ("editing_locks", "report_drafts", "recent_reports")]
+
+            before_search = clinical_state()
+            url = "/api/persistent/case-registry/search"
+
+            def query(**criteria):
+                before = perf_counter()
+                response = client.post(url, json=criteria)
+                self.assertEqual(response.status_code, 200, response.text[:300])
+                if size > 200:
+                    print(list(criteria), round((perf_counter() - before)*1000), len(response.content))
+                return response.json()
+
+            if size > 200:
+                from sqlalchemy import event
+                from sqlalchemy.engine import Engine
+
+                def inspect_plan(conn, cursor, statement, params, context, many):
+                    if " AS order_key" in statement:
+                        cursor.execute("EXPLAIN " + statement, params)
+                        print("\n".join(line[0] for line in cursor if "Scan" in line[0] or "Join" in line[0]))
+
+                event.listen(Engine, "before_cursor_execute", inspect_plan)
+                try:
+                    query(search="Gallbladder")
+                finally:
+                    event.remove(Engine, "before_cursor_execute", inspect_plan)
+
+            batch = query()
+            self.assertEqual(len(batch["rows"]), 50)
+            cursor = batch["cursor"]
+            self.assertTrue(cursor)
+            self.assertFalse({row["id"] for row in batch["rows"]} &
+                             {row["id"] for row in query(cursor=cursor)["rows"]})
+            for bad in (dict(cursor=cursor + "x"), dict(cursor=cursor, view="mine"),
+                        dict(search="x " * 11), dict(sort="notes"), dict(start="2026-02-01", end="2026-01-01")):
+                self.assertEqual(client.post(url, json=bad).status_code, 422)
+            self.assertTrue(all(not row["assigned_pathologist_id"] for row in query(view="unassigned")["rows"]))
+            for term in ("Marie example-l\u00f3pez", "LAB-105", "0000123456789", "Example synthetic",
+                         "01.01.1990", "2026-01-01", "colon biopsy", "Unassigned",
+                         "in progress", "2026-000001", "development"):
+                self.assertTrue(query(search=term)["rows"], term)
+            for term in ("Outside", "123456789", "%", "_", "' OR 1=1"):
+                self.assertFalse(query(search=term)["rows"])
+            filtered = query(view="mine", search="gallBLADDER", statuses=["draft"], materials=["Colon biopsy"],
+                             start="2026-01-01", end="2026-01-01", assignee=str(actor))
+            self.assertTrue(filtered["rows"])
+            for row in filtered["rows"]:
+                self.assertEqual(row["materials"], ["Colon biopsy", "Gallbladder"])
+                self.assertEqual(row["assigned_pathologist_id"], str(actor))
+            for category in ("pathologist", "material"):
+                self.assertTrue(client.post("/api/persistent/case-registry/options", json={"category": category}).json())
+            for sort in ("accession", "received", "material", "status", "patient", "pathologist"):
+                for descending in (True, False):
+                    found = []
+                    token = None
+                    while True:
+                        page = query(sort=sort, descending=descending, cursor=token)
+                        found.extend(row["id"] for row in page["rows"])
+                        token = page["cursor"]
+                        if not token or size > 200:
+                            break
+                        self.assertLess(len(found), size)
+                    if size <= 200:
+                        self.assertCountEqual(found, map(str, ids))
+            roles = ("Pathologist", "Administrator")
+            combined = Principal(actor, "Synthetic", roles, frozenset().union(*(ROLE_DEFAULTS[r] for r in roles)))
+            with patch.dict(app.dependency_overrides, {authenticated: lambda: combined}):
+                self.assertTrue(query(view="mine")["rows"])
+                self.assertTrue(client.get("/api/persistent/cases", params={"accession": "2026-000001"}).json())
+            for role in ("Administrator", "External Clinician", "Accessioning Staff", "Pathologist"):
+                identity = uuid4() if role == "Pathologist" else actor
+                principal = Principal(identity, "Synthetic", (role,), frozenset(ROLE_DEFAULTS[role]))
+                with patch.dict(app.dependency_overrides, {authenticated: lambda: principal}):
+                    if role in ("Administrator", "External Clinician"):
+                        self.assertEqual(client.post(url, json={}).status_code, 403)
+                        self.assertEqual(client.post(url, json={"cursor": cursor}).status_code, 403)
+                        self.assertEqual(client.post("/api/persistent/case-registry/options",
+                                                     json={"category": "material"}).status_code, 403)
+                    elif role == "Accessioning Staff":
+                        self.assertIsNone(query()["rows"][0]["report_id"])
+                        self.assertFalse(query(search="Draft")["rows"])
+                        self.assertEqual(client.post(url, json={"sort": "status"}).status_code, 403)
+                    else:
+                        self.assertEqual(client.post(url, json={"cursor": cursor}).status_code, 422)
+
+            self.assertEqual(clinical_state(), before_search)
+
     def test_workspace_preferences_and_account_directory_are_user_scoped(self):
         from pathodesk.authentication import Principal, authenticated
 

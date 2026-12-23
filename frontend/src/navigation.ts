@@ -6,7 +6,7 @@ export type Destination = { page: "home" | "reports" | "search" | "administratio
 export function destination(): Destination {
   const path = location.pathname.replace(/\/$/, "") || "/";
   if (path === "/") return { page: "home" };
-  if (path === "/reports") return { page: "reports" };
+  if (path === "/cases" || path === "/reports") return { page: "reports" };
   if (path === "/administration") return { page: "administration" };
   if (path === "/administration/development") return { page: "development" };
   if (path === "/patients") return { page: "search" };
@@ -18,7 +18,7 @@ export function destinationUrl(route: Destination) {
   const path = route.page === "report" ? "/reports/" + route.id : route.page === "patient" ? "/patients/" + route.id
     : route.page === "search" ? "/patients" : route.page === "home" ? "/"
     : route.page === "administration" ? "/administration"
-    : route.page === "development" ? "/administration/development" : "/reports";
+    : route.page === "development" ? "/administration/development" : "/cases";
   return path + (new URLSearchParams(location.search).get("storage") === "temporary" ? "?storage=temporary" : "");
 }
 

@@ -114,7 +114,7 @@ test("temporary registration keeps ambiguous search text as a reference and requ
 test("register, review a potential duplicate and search by external identifier", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/?storage=temporary");
-  await page.getByRole("main").getByRole("button", { name: "New report" }).click();
+  await page.getByRole("main").getByRole("button", { name: "New case" }).click();
   await page.getByRole("button", { name: "Register new patient" }).click();
   let dialog = page.getByRole("dialog", { name: "Register patient" });
   await dialog.getByLabel("First name").focus();
@@ -131,7 +131,7 @@ test("register, review a potential duplicate and search by external identifier",
   await dialog.getByLabel("Issuing institution or system 1").selectOption({ label: "Synthetic Workflow Hospital" });
   await dialog.getByLabel("External patient number 1").fill("000071");
   await dialog.getByRole("button", { name: "Register patient" }).click();
-  await expect(page.getByText("No reports for this patient.")).toBeVisible();
+  await expect(page.getByText("No cases for this patient.")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole("button", { name: "Back to patient search" }).click();
   const search = page.getByLabel("Search patients");

@@ -1,4 +1,4 @@
-const labels: Record<string, string> = {
+export const labels: Record<string, string> = {
   draft: "Draft",
   in_progress: "In progress",
   ready_for_review: "Ready for review",

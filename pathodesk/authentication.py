@@ -40,7 +40,7 @@ ACR = "2"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 ROLES = tuple(ROLE_DEFAULTS)
 _REQUEST_ASSERTION_KEY = token_bytes(32)
-DESTINATION = re.compile(r"/(?:reports|patients)(?:/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?", re.I)
+DESTINATION = re.compile(r"/cases|/(?:reports|patients)(?:/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?", re.I)
 
 
 def local_destination(value: str) -> str:
@@ -372,6 +372,7 @@ def current_session(request: Request, principal: Principal = Depends(authenticat
               "expires_at": int(deadlines[1].timestamp() * 1000),
               "server_time": int(time() * 1000), "idle_timeout": auth.settings.idle_seconds} if deadlines else {}
     return JSONResponse({"id": str(principal.id), "name": principal.name, "roles": principal.roles, **timing,
+                         "can_have_cases": principal.has_role("Pathologist"),
                          "csrf": request.state.csrf, "permissions": sorted(principal.permissions),
                          "security_url": security_url, "workspace_preferences": auth is not None},
                         headers={"Cache-Control": "no-store"})

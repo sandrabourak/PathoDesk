@@ -134,15 +134,15 @@ export function StandardSelect({ placeholder = "Choose…", options, value, defa
 
 export type SelectOption = { id: string; name: string };
 
-export function SearchSelect({ label, options, value, onChange, required, disabled, clearable, error }: {
-  label: string; options: readonly SelectOption[]; value: string; onChange: (id: string) => void;
+export function SearchSelect({ onSearch, label, options, value, onChange, required, disabled, clearable, error }: {
+  onSearch?: (text: string) => void; label: string; options: readonly SelectOption[]; value: string; onChange: (id: string) => void;
   required?: boolean; disabled?: boolean; clearable?: boolean; error?: string;
 }) {
   const [query, setQuery] = useState<string>();
   const selected = options.find(option => option.id === value);
   return <SearchableField selector label={label} suggestionsLabel={`${label} options`}
-    catalog={options} selected={selected} value={query ?? selected?.name ?? ""} onEdit={setQuery}
-    onFinish={() => setQuery(undefined)} onCancel={() => setQuery(undefined)}
+    catalog={options} selected={selected} value={query ?? selected?.name ?? ""} onEdit={text => { setQuery(text); onSearch?.(text); }}
+    onFinish={() => { setQuery(undefined); onSearch?.(""); }} onCancel={() => { setQuery(undefined); onSearch?.(""); }}
     onSelect={option => { onChange(option.id); setQuery(undefined); }}
     required={required} disabled={disabled} error={error}
     clear={clearable ? () => { onChange(""); setQuery(undefined); } : undefined} />;

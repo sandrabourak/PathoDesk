@@ -590,10 +590,10 @@ test("patient case pages and uncertain case registration remain reviewable", asy
   await page.goto("/");
   await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Cases" }).click();
-  await page.getByRole("button", { name: "Load more reports" }).click();
+  await page.getByRole("button", { name: "Load more cases" }).click();
   await expect(page.getByRole("button", { name: "Open report SYN-C26", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open report SYN-C1", exact: true })).toHaveCount(1);
-  await page.getByRole("button", { name: "Create new report", exact: true }).click();
+  await page.getByRole("button", { name: "New case", exact: true }).click();
   const form = page.getByRole("dialog");
   await form.getByLabel("Date received").fill("2025-01-02");
   await form.getByRole("button", { name: "Create", exact: true }).click();

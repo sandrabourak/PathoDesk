@@ -222,10 +222,9 @@ the compact rail or toggle and visible keyboard focus reveal the toggle. Coarse-
 have a visible control. The footer orders Settings, authenticated identity and Sign out. Account
 security remains in Settings, and session warnings remain actionable independently of the sidebar.
 
-The intended clinical destination order is **Home, Patients, Cases, Reports, Templates**.
-Home uses the existing welcome foundation. Patients, Reports and the existing Templates dialog
-remain available according to capability. General Cases awaits its authorized case-centered
-workspace. The issued-report destination remains available to eligible external clinicians.
+Internal navigation uses **Home, Patients, Cases, Templates** according to effective access.
+The legacy internal Reports overview opens Cases. Eligible external clinicians retain their
+separate issued-report destination. Home owns recently opened cases.
 Administration is capability-scoped. The active patient or report detail uses its parent navigation
 state and an in-content breadcrumb. Clinical identity and existing report links remain intact.
 Settings and Templates retain their modal workflows.
@@ -243,7 +242,7 @@ and preference feedback stay within that scroll container. The fixed screen-read
 region stays inside the viewport. Native dialogs and shared tooltips retain their top-layer behavior. The shell does not change backend
 authorization, clinical APIs, persistence contracts or report rendering.
 
-Implementation is pending owner review. Verify hidden and compact restoration, keyboard and touch
+The owner accepted the shell at `7b3bcd2`. Verify hidden and compact restoration, keyboard and touch
 operation, reachable footer controls, all four appearances and continuous surfaces, direct links,
 guarded navigation with unsaved edits, and 320 px reflow at increased text size. Review the
 authenticated administration and issued-report workspaces separately from the clinical editor.
@@ -278,7 +277,7 @@ formal safety follow-up. Omit runtime controls for unavailable contracts.
 | Table | Approved columns in order |
 |---|---|
 | Patients | Patient ID · Last name · First name · Date of birth · Sex · Number of cases · Most recent case date |
-| Cases | Case ID · Patient name · Date received · Material/specimen summary · Reporting pathologist · Report status · Slide readiness · Shared notes |
+| Cases | Case ID · Patient name · Date received · Material/specimen summary · Assigned pathologist · Report status · Slide readiness · Shared notes |
 
 Use canonical demographics and structured names, exact identifiers with namespaces and
 leading zeros, and authorized case summaries without disclosing inaccessible cases.
@@ -290,11 +289,13 @@ Patient records are compact read-only facts and case history with contextual aut
 correction and case creation. Retain correction reason, audit, identifier integrity and
 active-draft synchronization.
 
-Cases offers authorized My cases / All cases. Allocate more width to material and notes.
-Filter by report status, readiness, received range and pathologist where All cases
-permits, with predictable reset and received-date sorting. Label the pathologist column
-according to the authoritative source approved for FD13-04. Assignee, editor and signatory
-are separate. Requires FD13-01/03/04/05 for new data contracts.
+[Cases](cases-registry.md) uses My cases, All cases and Unassigned views. The default order is
+newest received first. Keep patient and material names readable. Use the assigned pathologist,
+independent of authorship and signature. Status and assignment remain read-only. Slides and
+Notes reserve their columns and show unavailable until FD13-01 and FD13-03 are approved and built.
+
+Phase 13.5 uses Select patient followed by the existing New case dialog. The following
+dedicated workspace design is deferred.
 
 Case creation is a dedicated workspace with confirmed patient identity, case metadata,
 applicable collection and receipt, referral/service, supplied clinical information and

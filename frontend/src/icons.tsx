@@ -1,5 +1,5 @@
 import {
-  ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert, Clipboard, Ellipsis, Eye, FileText,
+  Folder, ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert, Clipboard, Ellipsis, Eye, FileText,
   History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, Search, UserRound,
   X, House, Users, ClipboardList, Settings, ShieldCheck, LogOut,
   type LucideIcon,
@@ -18,6 +18,7 @@ const SpecimenContainer: LucideIcon = forwardRef(function SpecimenContainer({ si
 // The runtime registry is also the source of the playground's existing action glyphs.
 export const icons = {
   specimen: SpecimenContainer,
+  cases: Folder,
   file: FileText,
   template: Clipboard,
   eye: Eye,

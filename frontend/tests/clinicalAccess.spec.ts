@@ -382,8 +382,8 @@ test("accessioning prepares and assigns a case without opening the draft editor"
 
   await page.goto("/patients");
   await page.getByRole("button", { name: "Synthetic Patient", exact: true }).click();
-  await page.getByRole("region", { name: "Patient details" }).getByRole("button", { name: "Register case" }).click();
-  const registration = page.getByRole("dialog", { name: "Register case" });
+  await page.getByRole("region", { name: "Patient details" }).getByRole("button", { name: "New case" }).click();
+  const registration = page.getByRole("dialog", { name: "New case" });
   await registration.getByLabel("Date received").fill("2025-01-02");
   await registration.getByLabel("Supplied clinical information").fill("Synthetic referral.");
   await registration.getByRole("button", { name: "Create", exact: true }).click();
@@ -416,7 +416,7 @@ test("external access opens the issued list without patient search or draft acti
   await expect(page.getByRole("heading", { name: "Issued reports" })).toBeVisible();
   await expect(page.getByText("No authorized issued reports.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Patients", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "New report" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New case" })).toHaveCount(0);
 });
 
 test("an eligible pathologist can claim an empty case without a premature editing lease", async ({ page }) => {

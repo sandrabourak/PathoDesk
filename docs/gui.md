@@ -82,19 +82,19 @@ For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.
 
 ## Navigate the workspace
 
-The horizontal logo and **Home** open the workspace landing page. **Reports** opens the report overview and **Patients** returns to the search workspace with its current criteria. Breadcrumbs lead to the parent workspace, and browser Back and Forward follow visited pages. Templates and Settings remain dialogs. Enabled navigation uses a 184 px sidebar from 1024 CSS px upward and a 56 px rail below that width. The top bar toggle directly hides or restores either presentation. The report scrolls within the workspace while the top bar and sidebar stay in place. Settings includes Account security when available. Identity and Sign out are in the sidebar footer.
+The horizontal logo and **Home** open the workspace landing page. **Cases** opens the [authorized registry](cases-registry.md) and **Patients** returns to the search workspace with its current criteria. Breadcrumbs lead to the parent workspace, and browser Back and Forward follow visited pages. Templates and Settings remain dialogs. Enabled navigation uses a 184 px sidebar from 1024 CSS px upward and a 56 px rail below that width. The top bar toggle directly hides or restores either presentation. The report scrolls within the workspace while the top bar and sidebar stay in place. Settings includes Account security when available. Identity and Sign out are in the sidebar footer.
 
 | Destination | Route |
 | --- | --- |
 | Home | `/` |
-| Reports overview | `/reports` |
+| Cases registry | `/cases` (internal `/reports` links still work) |
 | Report editor | `/reports/<report UUID>` |
 | Patient search | `/patients` |
 | Patient record | `/patients/<patient UUID>` |
 
 Direct routes retrieve the current records, subject to availability and editing access. Temporary mode carries `?storage=temporary` through navigation. The browser stores route IDs and a numeric history position. Search input, filters, scroll positions, and selected specimens are kept in page memory. Refresh and tab closure clear that context.
 
-**Recently opened reports** shows up to 20 successful opens in recency order. Reopening moves the report to the top. Filter by accession, patient name, or laboratory number. The overview reads record details from the existing APIs and marks the active unsaved report. Refresh clears recent access history. Opening a report leaves its clinical modification timestamp and versions alone.
+On Home, **Recently opened cases** shows up to 20 successful opens in recency order. Reopening moves the report to the top. Filter by accession, patient name, or laboratory number. The overview reads record details from the existing APIs and marks the active unsaved report. Persistent history is private to the account and survives refresh. Temporary history clears on refresh. Opening a report leaves its clinical modification timestamp and versions alone.
 
 A visit to another workspace can keep the current working copy. A clean PostgreSQL draft releases its lease when leaving the editor. A dirty working copy can keep and renew its lease in the background. Returning after a lease release checks the current saved revision and case before allowing edits. If access or the saved baseline changes, the editor keeps unsaved content available for review. In-app confirmations protect replacement, browser history transitions with a dirty draft, and dirty patient forms. **Save draft and continue** waits for success. **Discard unsaved changes** preserves the last saved draft. **Discard working draft** remains a separate explicit action.
 
@@ -105,10 +105,10 @@ Navigation verification covered direct routes, refresh, Back and Forward, cancel
 ## Work with persistent records
 
 - Use **Patients** to search by name, date of birth, laboratory patient number or external patient number. Select an issuing authority to narrow identifier searches. When the same external number matches different authorities, review the authority, demographics and laboratory number before choosing a patient. Registration needs names and birth date or an explicit reason for missing data. PostgreSQL issues new permanent numbers in the form `LAB-NNNNNN-C` with six sequence digits and a calculated Damm check digit. Previously issued numbers keep their stored format.
-- Choose **Create new report** from a patient record. Provide the required case receipt date and any referral details. The server issues the accession and creates the case and report together. Use **Load more reports** for additional cases.
+- Choose **New case** from Cases and select a patient or register one. You can also start from a patient record. Provide the required case receipt date and any referral details. The server issues the accession and creates the case and report together. Use **Load more cases** for additional cases.
 - Use **Add specimen** to register one directly or record provisional findings before registering it. Registration assigns the permanent specimen identifier, normally the accession followed by an alphabetical suffix. Promotion preserves the provisional specimen UUID and its findings. Use the correction and reorder actions to manage registered metadata. Reset clears draft findings. Provisional specimens support removal and undo. Registered specimens remain associated with the case.
 - Select a specimen name from the catalog to enable applicable templates. A custom name supports manual reporting. Review the generated text before inserting it, and choose **Append** or **Replace** when available. Saved forms reopen with their original archived definition when available. If inserted text has been edited or deleted, review its replacement location explicitly.
-- Use **Save draft** and wait for **Draft saved to PostgreSQL**. Reopen it from the patient's report list. Unsaved changes remain in the page. A conflict or failed save keeps pending input available for review. A second session can read a leased report, switch specimens, copy text and open the preview.
+- Use **Save draft** and wait for **Draft saved to PostgreSQL**. Reopen it from the patient's case history. Unsaved changes remain in the page. A conflict or failed save keeps pending input available for review. A second session can read a leased report, switch specimens, copy text and open the preview.
 - Use **Preview report** for the canonical unsigned A4 draft and **Print / Save PDF** for the browser print dialog. Diagnosis, Clinical information and Comments are shared across the report. Gross description, Microscopic description and ancillary findings belong to individual specimens. **Settings** controls on-screen reading size.
 
 Acknowledging a specimen or Diagnosis review does not authorize or sign a report. The editor supports working drafts and local synthetic use. Production authentication, authorization, issuance and registered specimen cancellation remain out of scope. The educational template catalog is clinically unvalidated. Private G085 files need an authorized local copy.

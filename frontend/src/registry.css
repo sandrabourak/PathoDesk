@@ -1,0 +1,56 @@
+.case-registry {
+  overflow-anchor: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+.case-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.case-registry .case-controls button[aria-pressed=true] {
+  background: var(--selection-surface);
+  color: var(--contextual-action-foreground);
+}
+.case-controls > .field { flex: 1 1 18rem; min-width: 0; max-width: 40rem; }
+.case-filters {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+}
+.case-filters fieldset { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; min-width: 0; }
+.case-filters label { font-size: var(--type-table); }
+.registry-table { overflow-anchor: none; overflow-x: auto; min-width: 0; }
+.registry-table table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+  font-size: var(--type-table);
+  font-variant-numeric: tabular-nums;
+}
+.registry-table thead {
+  position: relative;
+  transform: translateY(var(--header-offset, 0));
+  background: var(--surface-workspace);
+  color: var(--text-secondary);
+  font-size: var(--type-secondary);
+  z-index: 1;
+}
+.registry-table th { font-weight: var(--weight-regular); height: 1.75rem; white-space: nowrap; padding-inline: var(--space-2); }
+.registry-table button { font: inherit; color: inherit; border: none; padding: 0; background: transparent; cursor: pointer; min-height: 1.65rem; }
+.registry-table th span { display: inline-block; width: 1em; }
+.registry-table td { padding: var(--space-1) var(--space-2); height: var(--action-table-size); }
+.registry-table td:is(:first-child, :nth-child(3)) { white-space: nowrap; }
+.registry-table td:is(:nth-child(2), :nth-child(4), :nth-child(5)) { min-width: 9rem; overflow-wrap: anywhere; }
+.registry-table td:is(:nth-child(2), :nth-child(4)) { width: 24%; }
+.registry-table tbody tr { cursor: pointer; }
+.registry-table tbody tr:nth-child(even) { background: var(--table-stripe); }
+.registry-table tbody tr:is(:hover, :focus-within) { background: var(--selection-surface); }
+.registry-table a, .registry-table .case-accession { color: var(--contextual-action-foreground); text-decoration: underline; text-underline-offset: .15em; }
+.registry-table :is(a, summary, button) { scroll-margin-block: 3rem; }
+.registry-table :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.registry-table summary { cursor: pointer; }
+.registry-table ol { margin: var(--space-1); padding-inline-start: 1.5rem; }

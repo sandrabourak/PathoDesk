@@ -93,6 +93,6 @@ The first backup attempt exposed a missing required case ID in the test fixture.
 ## Manual acceptance checklist
 
 1. Start PathoDesk with `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .scriptsStart-PathoDesk.ps1`. Enter the restricted application password and confirm **PostgreSQL storage**.
-2. Find Michael Élodie Anne Scott and use **Load more reports**. Open the mapping case listed in the [local scenario index guide](synthetic-dataset.md). Select specimen AA and preview the unsigned report.
+2. Find Michael Élodie Anne Scott and use **Load more cases**. Open the mapping case listed in the [local scenario index guide](synthetic-dataset.md). Select specimen AA and preview the unsigned report.
 3. Use a separate, clearly identified synthetic acceptance draft if testing changes. Save, leave the editor, restart both servers from a fresh terminal, and reopen the same draft. Compare the identifiers, exact text and saved form. The earlier full Windows restart is already on record.
 4. Keep the synthetic development data and its ignored scenario index for later regression checks.
