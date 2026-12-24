@@ -29,3 +29,11 @@ transactional integrity and protected history. Verify backup and recovery and th
 updater with the restricted runtime role and disposable PostgreSQL first. Keep routine
 startup schema-read-only. Preserve UUIDs, sequences, triggers, grants and actual actor
 attribution. Existing production data must survive the change.
+
+
+## Phase 14 approved dependencies
+
+| Work package | Functional dependency |
+|---|---|
+| Independent specimen catalog | Establish a standardized specimen/material catalog with its own terminology, independent of individual registered specimen descriptions and report templates. Use it for future specimen registration, Material filtering and template associations. Preserve existing descriptions and clinically necessary custom descriptions. Until the catalog is implemented, Material choices are derived from registered specimen descriptions, including verbose synthetic entries. |
+| Application-wide search audit | Review text searches and searchable selection controls against [UX-SEARCH](requirements.md#6-uiux-requirements). Verify case-insensitive matching, existing partial-match semantics, and preservation of stored values and display capitalization. Registry search and the Assigned pathologist and Material directories were checked in Phase 13.5B. |

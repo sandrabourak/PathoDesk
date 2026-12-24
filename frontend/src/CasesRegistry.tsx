@@ -1,19 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useAccess } from "./access";
 import { Icon } from "./icons";
 import { ControlInput } from "./ControlInput";
 import { Button } from "./actions";
 import { CalendarField } from "./CalendarField";
-import { SearchSelect, type SelectOption } from "./FormSelections";
+import { SearchSelect, StandardSelect, type SelectOption } from "./FormSelections";
 import { InlineFeedback } from "./feedback";
 import { calendarDate, displayPatientDate, todayCalendar } from "./patientRegistration";
 import { destinationUrl } from "./navigation";
 import { ReportStatusBadge, labels } from "./ReportStatus";
 import { RegistryTable } from "./RegistryTable";
-import { useRegistry, useChoices, type Criteria, type CaseRow } from "./caseRegistry";
+import { useRegistry, useRegistryCount, useChoices, type Criteria, type CaseRow } from "./caseRegistry";
 import "./registry.css";
 
-const empty = { materials: [] as string[], statuses: [] as string[], start: "", end: "", doctor: null as SelectOption | null };
+type DateMode = "exact" | "range";
+const dateModes = [{ id: "exact", name: "Exact date" }, { id: "range", name: "Date range" }];
+const futureDateError = "Date received cannot be in the future.";
+const empty = { dateMode: "exact" as DateMode, materials: [] as string[], statuses: [] as string[], start: "", end: "", doctor: null as SelectOption | null };
 const unassigned = { id: "unassigned", name: "Unassigned" };
 
 const statusesList = Object.entries(labels).map(([id, name]) => ({ id, name }));
@@ -83,18 +86,24 @@ export function CasesRegistry({ active, navigation, restore }: {
   const [reset, setReset] = useState(0);
   const [filters, update] = useState(empty);
   const [order, sort] = useState<Pick<Criteria, "sort" | "descending">>({ sort: "received", descending: true });
-  const { doctor, materials, statuses } = filters;
+  const dateModeId = useId();
+  const { doctor, materials, statuses, dateMode } = filters;
   const start = calendarDate(filters.start);
-  const end = calendarDate(filters.end);
-  const incomplete = (filters.start && !start) || (filters.end && !end);
+  const end = dateMode === "exact" ? start : calendarDate(filters.end);
+  const incomplete = (filters.start && !start) || (dateMode === "range" && filters.end && !end);
   const invalid =
     start && end && start > end ? "From must be on or before Until." :
     doctor && ((view === "mine" && doctor.id !== access.id) || (view === "unassigned" && doctor.id !== "unassigned"))
       ? "The assigned pathologist conflicts with this view. Change the view or remove the filter." :
     search.trim().split(/\s+/).length > 10 ? "Use up to ten search terms." : "";
-  const { batch, error, loading, sentinel, earlier, back, load } = useRegistry({
-    ...order, view, search, materials, statuses, start, end, assignee: doctor?.id ?? null,
-  }, active && !incomplete && !invalid && !composing, delay, refresh);
+  const [laboratoryTimezone, setLaboratoryTimezone] = useState<string>();
+  const today = todayCalendar(true, laboratoryTimezone);
+  const future = !!((start && start > today) || (end && end > today));
+  const enabled = active && !incomplete && !invalid && !composing && !future;
+  const criteria = { view, search, materials, statuses, start, end, assignee: doctor?.id ?? null };
+  const { batch, error, accessDenied, loading, sentinel, earlier, back, load } =
+    useRegistry({ ...criteria, ...order }, enabled, delay, refresh, setLaboratoryTimezone);
+  const total = useRegistryCount(criteria, enabled, delay, refresh);
 
   const target = useRef(0);
   useLayoutEffect(() => {
@@ -115,20 +124,32 @@ export function CasesRegistry({ active, navigation, restore }: {
     defer(false);
     update({ ...filters, ...part });
   }
+  function switchDateMode(mode: DateMode) {
+    if (mode === dateMode) return;
+    const retained = start && start <= today && (mode === "range" || start === end)
+      ? displayPatientDate(start) : "";
+    target.current = 0;
+    update({ ...filters, dateMode: mode, start: retained, end: mode === "range" ? retained : "" });
+  }
   function toggle(code: string) {
     change({ statuses: statuses.includes(code) ? statuses.filter(item => item !== code) : [...statuses, code] });
   }
+  const dateFields: ("start" | "end")[] = dateMode === "exact" ? ["start"] : ["start", "end"];
   const chips = [
     ...(doctor ? [{ label: doctor.name, remove: () => change({ doctor: null }) }] : []),
     ...statuses.map(code => ({ label: labels[code], remove: () => toggle(code) })),
     ...materials.map(name => ({ label: name, remove: () => change({ materials: materials.filter(item => item !== name) }) })),
-    ...(["start", "end"] as const).filter(key => filters[key]).map(key => ({
-      label: (key === "start" ? "From " : "Until ") + filters[key], remove: () => change({ [key]: "" }),
-    })),
+    ...dateFields.flatMap(key => {
+      const date = key === "start" ? start : end;
+      if (!date || date > today || (start && end && start > end)) return [];
+      const prefix = dateMode === "exact" ? "Date received: " : key === "start" ? "From " : "Until ";
+      return [{ label: prefix + displayPatientDate(date), remove: () => change({ [key]: "" }) }];
+    }),
   ];
-  const clearAll = <Button variant="outlined" size="compact" icon="close" disabled={!chips.length}
+  const clearAll = <Button variant="outlined" size="compact" icon="close" disabled={!chips.length && !filters.start && !filters.end && dateMode === "exact"}
     onClick={() => { change(empty); setReset(reset + 1); }}>Clear all filters</Button>;
-  const filtered = search.trim() || chips.length || view !== "all";
+  const matching = !!search.trim() || chips.length > 0;
+  const filtered = matching || view !== "all";
   return <section className="case-registry" aria-label="Case registry">
     <div className="case-controls" role="group" aria-label="Case view">
       {(["mine", "all", "unassigned"] as const).map(item => item === "mine" && !access.personalCases ? null :
@@ -154,13 +175,26 @@ export function CasesRegistry({ active, navigation, restore }: {
         <Directory category="material" filters={filters} change={change} />
         {clinical && <SearchSelect label="Report status" multiple selectOnly clearable placeholder="Select status"
           options={statusesList} value={statuses} onChange={values => change({ statuses: values })} />}
-        {(["start", "end"] as const).map(key => {
-          const label = key === "start" ? "From" : "Until";
-          return <CalendarField compact key={key} label={label} pickerLabel={`Open ${label} calendar`}
-            pickerRange={key === "end" ? { min: start || undefined } : { max: end || undefined }}
-            value={filters[key]} today={todayCalendar(true)} onChange={text => change({ [key]: text })} />;
-        })}
-        {clearAll}
+        <div className="registry-date-row">
+          <fieldset className="registry-date-filters">
+            <legend>Date received</legend>
+            <div className="field">
+              <label htmlFor={dateModeId}>Date mode</label>
+              <StandardSelect id={dateModeId} options={dateModes} value={dateMode}
+                onChange={mode => switchDateMode(mode === "range" ? "range" : "exact")} />
+            </div>
+            {dateFields.map(key => {
+              const label = dateMode === "exact" ? "Date" : key === "start" ? "From" : "Until";
+              return <CalendarField compact key={label} label={label} pickerLabel={`Open ${label} calendar`}
+                pickerRange={dateMode === "exact" ? undefined : key === "end"
+                  ? { min: start && start <= today ? start : undefined }
+                  : { max: end && end <= today ? end : today }}
+                max={today} today={today} validate={date => date > today ? futureDateError : undefined}
+                value={filters[key]} onChange={value => change({ [key]: value })} />;
+            })}
+          </fieldset>
+          {clearAll}
+        </div>
       </div>}
     </div>
     {chips.length > 0 && <div className="case-controls">
@@ -168,9 +202,11 @@ export function CasesRegistry({ active, navigation, restore }: {
         aria-label={"Remove " + label} onClick={remove}>{label}</Button>)}
       {!expanded && clearAll}
     </div>}
-    {batch && !error && <span className="registry-count" aria-live={batch.earlier || batch.cursor ? "off" : "polite"}>
-      {batch.rows.length} matching {batch.rows.length === 1 ? "case" : "cases"}{batch.earlier || batch.cursor ? " in view" : ""}
-    </span>}
+    <span className="registry-count" role="status">
+      {accessDenied && typeof total === "number" ? "Case count unavailable." : typeof total === "number"
+        ? `${total.toLocaleString()} ${matching || total === 0 ? "matching " : ""}${total === 1 ? "case" : "cases"}`
+        : total}
+    </span>
     {invalid && <InlineFeedback meaning="warning" title={invalid} />}
     {batch?.earlier && <div ref={earlier}><Button variant="contextual" disabled={loading} onClick={back}>
       Load earlier cases</Button></div>}
@@ -180,7 +216,6 @@ export function CasesRegistry({ active, navigation, restore }: {
       { label: "Pathologist", key: "pathologist" }, { label: "Status", key: clinical ? "status" : undefined },
       { label: "Slides" }, { label: "Notes" },
     ]} {...order} change={key => {
-      defer(false);
       sort({ sort: key, descending: order.sort === key && !order.descending });
     }}>
       <tbody>{batch.rows.map(row => <Entry key={row.id} row={row} navigation={navigation} />)}</tbody>

@@ -33,7 +33,7 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class RegistryQuery(Contract):
+class RegistryCriteria(Contract):
     view: Literal["mine", "all", "unassigned"] = "all"
     search: str = Field("", max_length=160)
     statuses: list[ReportStatus] = Field(default_factory=list, max_length=10)
@@ -41,15 +41,22 @@ class RegistryQuery(Contract):
     assignee: UUID | Literal["unassigned"] | None = None
     start: CalendarDate | None = None
     end: CalendarDate | None = None
-    sort: Literal["accession", "patient", "received", "material", "pathologist", "status"] = "received"
-    descending: bool = Field(True, strict=True)
-    cursor: str | None = Field(None, max_length=16384, min_length=1)
 
     @model_validator(mode="after")
     def bounds(self):
         if len(self.search.split()) > 10 or (self.start and self.end and self.start > self.end):
             raise ValueError("Invalid registry criteria")
         return self
+
+
+class RegistryQuery(RegistryCriteria):
+    sort: Literal["accession", "patient", "received", "material", "pathologist", "status"] = "received"
+    descending: bool = Field(True, strict=True)
+    cursor: str | None = Field(None, max_length=16384, min_length=1)
+
+
+class Total(Contract):
+    count: int
 
 
 class Summary(Contract):
@@ -71,6 +78,7 @@ class Summary(Contract):
 class Batch(Contract):
     rows: list[Summary]
     cursor: str | None
+    laboratory_timezone: str | None = None
 
 
 class Choices(Contract):
@@ -147,24 +155,11 @@ class Continuation:
             raise ClinicalError(422, "invalid_registry_cursor") from None
 
 
-def search(session: Session, actor: Principal, query: RegistryQuery, key: bytes) -> Batch:
+def matching(statement, actor: Principal, query: RegistryCriteria):
     clinical = "report.read" in actor.permissions
-    if (query.view == "mine" and not actor.has_role("Pathologist")) or (
-            not clinical and (query.statuses or query.sort == "status")):
+    if (query.view == "mine" and not actor.has_role("Pathologist")) or (not clinical and query.statuses):
         raise ClinicalError(403, "permission_denied")
-    first = (select(material).where(S.case_id == C.id, S.removed_at.is_(None)).order_by(S.position, S.id)
-             .limit(1).correlate(C).scalar_subquery())
-    column = dict(accession=C.accession_number, patient=func.lower(patient), received=C.date_received,
-                  material=func.lower(first), pathologist=func.lower(doctor), status=status_label)[query.sort]
-    dated = query.sort == "received"
-    missing = column.is_(None)
-    order_key = func.coalesce(column, date.min if dated else "")
-    statement = scope(select(
-        C.id, P.id.label("patient_id"), (R.id if clinical else literal(None)).label("report_id"),
-        C.accession_number.label("accession"), P.first_name, P.middle_names, P.last_name,
-        C.date_received.label("received"), R.assigned_pathologist_id, doctor.label("pathologist"),
-        (R.status if clinical else literal(None)).label("status"),
-        missing.label("missing"), order_key.label("order_key")))
+    statement = scope(statement)
     if query.view == "mine":
         statement = statement.where(R.assigned_pathologist_id == actor.id)
     if query.view == "unassigned" or query.assignee == "unassigned":
@@ -182,6 +177,33 @@ def search(session: Session, actor: Principal, query: RegistryQuery, key: bytes)
     for term in query.search.split():
         statement = statement.where(matches(term, clinical))
 
+    return statement
+
+
+def count(session: Session, actor: Principal, criteria: RegistryCriteria) -> Total:
+    # One report per case and specimen EXISTS predicates keep one row per case.
+    statement = matching(select(func.count(C.id)), actor, criteria)
+    return Total(count=session.scalar(statement))
+
+
+def search(session: Session, actor: Principal, query: RegistryQuery, key: bytes) -> Batch:
+    clinical = "report.read" in actor.permissions
+    if not clinical and query.sort == "status":
+        raise ClinicalError(403, "permission_denied")
+    first = (select(material).where(S.case_id == C.id, S.removed_at.is_(None)).order_by(S.position, S.id)
+             .limit(1).correlate(C).scalar_subquery())
+    column = dict(accession=C.accession_number, patient=func.lower(patient), received=C.date_received,
+                  material=func.lower(first), pathologist=func.lower(doctor), status=status_label)[query.sort]
+    dated = query.sort == "received"
+    missing = column.is_(None)
+    order_key = func.coalesce(column, date.min if dated else "")
+    statement = select(
+        C.id, P.id.label("patient_id"), (R.id if clinical else literal(None)).label("report_id"),
+        C.accession_number.label("accession"), P.first_name, P.middle_names, P.last_name,
+        C.date_received.label("received"), R.assigned_pathologist_id, doctor.label("pathologist"),
+        (R.status if clinical else literal(None)).label("status"),
+        missing.label("missing"), order_key.label("order_key"))
+    statement = matching(statement, actor, query)
     cursor = Continuation(key, actor, query)
     if query.cursor:
         absent, value, identity = cursor.decode(query.cursor, dated)

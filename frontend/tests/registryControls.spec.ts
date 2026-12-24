@@ -38,6 +38,7 @@ test("authorized remote directory handles mixed case and pending responses", asy
 test("returning to search does not replay submitted text or open directory suggestions", async ({ page }) => {
   await page.route("**/api/health/ready", route => route.fulfill({ json: { database: "ready", persistent_api_storage: "postgresql" } }));
   await page.route("**/api/persistent/case-registry/search", route => route.fulfill({ json: { rows: [], cursor: null } }));
+  await page.route("**/api/persistent/case-registry/count", route => route.fulfill({ json: { count: 0 } }));
   await page.goto("/cases");
   const search = page.getByPlaceholder("Search cases...");
   await search.fill("Synthetic example");
@@ -55,4 +56,34 @@ test("returning to search does not replay submitted text or open directory sugge
   await page.keyboard.press("Enter");
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("");
+});
+
+test("rows remain usable during count failure and Enter refreshes the total once", async ({ page }) => {
+  await page.route("**/api/health/ready", route => route.fulfill({ json: { database: "ready", persistent_api_storage: "postgresql" } }));
+  await page.route("**/api/persistent/case-registry/search", route => route.fulfill({ json: {
+    rows: [{ id: "synthetic-case", patient_id: "synthetic-patient", report_id: null, accession: "SYN-1",
+      first_name: "Synthetic", last_name: "Example", received: null, materials: [],
+      specimen_count: 0, assigned_pathologist_id: null, status: null }],
+    cursor: null,
+  } }));
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  await page.route("**/api/persistent/case-registry/count", async route => {
+    if (++calls === 1) {
+      await blocked;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.fulfill({ json: { count: 1 } });
+  });
+  await page.goto("/cases");
+  const count = page.locator(".registry-count");
+  await expect(page.getByRole("row").last()).toContainText("SYN-1");
+  await expect(count).toContainText("Counting cases");
+  release();
+  await expect(count).toHaveText("Case count unavailable.");
+  await expect(page.getByRole("row").last()).toContainText("SYN-1");
+  await page.getByPlaceholder("Search cases...").press("Enter");
+  await expect(count).toHaveText("1 case");
+  expect(calls).toBe(2);
 });

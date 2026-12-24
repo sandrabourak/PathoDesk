@@ -169,10 +169,27 @@ def register_case(patient_id: UUID, command: RegisterCase, session: Database, ac
 REGISTRY_ACCESS = [guard("case.read"), guard("patient.read"), guard(("report.read", "case.prepare"))]
 
 
+def validate_registry_dates(query: case_registry.RegistryCriteria, session: Database, request: Request):
+    if query.start or query.end:
+        today = cases.local_date(session, laboratory(request))
+        if any(bound and bound > today for bound in (query.start, query.end)):
+            raise ClinicalError(422, "future_registry_received_date")
+
+
 @router.post("/case-registry/search", dependencies=REGISTRY_ACCESS)
 def registry_search(query: case_registry.RegistryQuery, request: Request, session: Database,
                     principal: Principal = Depends(authenticated)) -> case_registry.Batch:
-    return case_registry.search(session, principal, query, request.app.state.authentication.settings.session_key)
+    validate_registry_dates(query, session, request)
+    batch = case_registry.search(session, principal, query, request.app.state.authentication.settings.session_key)
+    batch.laboratory_timezone = str(laboratory(request))
+    return batch
+
+
+@router.post("/case-registry/count", dependencies=REGISTRY_ACCESS)
+def registry_count(query: case_registry.RegistryCriteria, request: Request, session: Database,
+                   principal: Principal = Depends(authenticated)) -> case_registry.Total:
+    validate_registry_dates(query, session, request)
+    return case_registry.count(session, principal, query)
 
 
 @router.post("/case-registry/options", dependencies=REGISTRY_ACCESS)

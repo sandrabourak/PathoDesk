@@ -12,6 +12,7 @@ async function ready(page: Page) {
   await page.route("**/api/health/ready", route => route.fulfill({
     json: { database: "ready", persistent_api_storage: "postgresql" },
   }));
+  await page.route("**/api/persistent/case-registry/count", route => route.fulfill({ json: { count: 1 } }));
   await page.route("**/api/persistent/case-registry/options", route =>
     route.fulfill({ json: [{ id: "Gallbladder", name: "Gallbladder" }] }));
 }
@@ -101,6 +102,14 @@ test("rapid replacement, permission loss and bounded extended scrolling", async 
   let release = () => {};
   const wait = new Promise<void>(resolve => { release = resolve; });
   let calls = 0;
+  let counts = 0;
+  await page.route("**/api/persistent/case-registry/count", async route => {
+    counts++;
+    const { search } = route.request().postDataJSON();
+    if (search === "slow") await wait;
+    if (search === "denied") return route.fulfill({ status: 403, json: {} });
+    return route.fulfill({ json: { count: search ? 123 : 5000 } });
+  });
   await page.route("**/api/persistent/case-registry/search", async route => {
     const { cursor, search } = route.request().postDataJSON();
     if (search === "slow") await wait;
@@ -129,11 +138,16 @@ test("rapid replacement, permission loss and bounded extended scrolling", async 
   }
   expect(calls).toBe(22);
   await expect(rows).toHaveCount(500);
-  await expect(page.locator(".registry-count")).toHaveText("500 matching cases in view");
+  await expect(page.locator(".registry-count")).toHaveText(`${(5000).toLocaleString()} cases`);
+  expect(counts).toBe(1);
   await page.locator(".shell-workspace").evaluate(el => { el.scrollTop = 0; });
   await expect(rows.first()).toContainText("SYN-550");
+  await page.getByRole("button", { name: "Patient", exact: true }).click();
+  await expect.poll(() => calls).toBeGreaterThan(22);
+  await expect(page.locator(".registry-count")).toHaveText(`${(5000).toLocaleString()} cases`);
+  expect(counts).toBe(1);
   const input = page.getByPlaceholder("Search cases...");
-  const pending = page.waitForRequest(request => request.postDataJSON()?.search === "slow");
+  const pending = page.waitForRequest(request => request.url().endsWith("/count") && request.postDataJSON()?.search === "slow");
   await input.fill("slow");
   await pending;
   await input.fill("denied");
@@ -141,7 +155,7 @@ test("rapid replacement, permission loss and bounded extended scrolling", async 
   await expect(page.getByRole("alert")).toContainText("access denied");
   release();
   await expect(rows).toHaveCount(0);
-  await expect(page.locator(".registry-count")).toHaveCount(0);
+  await expect(page.locator(".registry-count")).toHaveText("Case count unavailable.");
 });
 
 test("personal assignment, authorized history and isolated patient navigation", async ({ page }) => {
@@ -191,7 +205,7 @@ test("multi-select, internal clears, range bounds and anchored calendar", async 
   await page.route("**/api/persistent/case-registry/search", route =>
     route.fulfill({ json: { rows: [sample(1)], cursor: null } }));
   await page.goto("/cases");
-  await expect(page.locator(".registry-count")).toHaveText("1 matching case");
+  await expect(page.locator(".registry-count")).toHaveText("1 case");
   await page.getByRole("button", { name: "Filters" }).click();
   const material = page.getByRole("combobox", { name: "Material" });
   await material.fill("colon");
@@ -208,6 +222,8 @@ test("multi-select, internal clears, range bounds and anchored calendar", async 
   await expect(status).toHaveValue("2 selected");
   await expect(material).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "Clear Report status" }).click();
+  await page.getByRole("combobox", { name: "Date mode" }).click();
+  await page.getByRole("option", { name: "Date range" }).click();
   await expect(page.locator(".case-filters input[autocomplete=off]")).toHaveCount(5);
   const from = page.getByLabel("From", { exact: true });
   const until = page.getByLabel("Until", { exact: true });
@@ -278,7 +294,9 @@ test("Cases heading geometry and inline status contrast across appearances", asy
     await page.mouse.move(0, 0);
   }
   await page.getByRole("button", { name: "Filters" }).click();
-  const controls = page.locator(".case-filters input");
+  await page.getByRole("combobox", { name: "Date mode" }).click();
+  await page.getByRole("option", { name: "Date range" }).click();
+  const controls = page.locator(".case-filters input[autocomplete=off]");
   const positions = await controls.evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().top));
   expect(positions[0]).toBe(positions[1]);
   expect(positions[1]).toBe(positions[2]);
@@ -310,13 +328,87 @@ test("Cases heading geometry and inline status contrast across appearances", asy
         });
       });
       node.style.backgroundColor = "";
-      return { contrast: Math.min(...contrasts), gap: view.top - heading.bottom,
+      const filters = document.querySelector(".case-filters")!;
+      return { contrast: Math.min(...contrasts), filtersFit: filters.scrollWidth <= filters.clientWidth,
+        gap: view.top - heading.bottom,
         center: Math.abs(action.top + action.height / 2 - heading.top - heading.height / 2),
         searchGap: rect("form.case-controls").top - view.bottom };
     }, { theme, i });
     expect(metrics.contrast, theme).toBeGreaterThanOrEqual(4.5);
+    expect(metrics.filtersFit, theme).toBe(true);
     expect(metrics.center).toBeLessThan(1);
     expect(metrics.gap).toBe(16);
     expect(metrics.searchGap).toBe(12);
   }
+});
+
+test("received-date modes preserve only effective criteria and enforce laboratory today", async ({ page }) => {
+  await ready(page);
+  await page.clock.setFixedTime(new Date("2026-03-21T02:00:00Z"));
+  const queries: { start: string | null; end: string | null }[] = [];
+  const counts: object[] = [];
+  await page.route("**/api/persistent/case-registry/search", route => {
+    queries.push(route.request().postDataJSON());
+    return route.fulfill({ json: { rows: [sample(1)], cursor: null, laboratory_timezone: "America/Los_Angeles" } });
+  });
+  await page.route("**/api/persistent/case-registry/count", route => {
+    counts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { count: 1 } });
+  });
+  await page.goto("/cases");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const mode = page.getByRole("combobox", { name: "Date mode" });
+  const date = page.getByLabel("Date", { exact: true });
+  const from = page.getByLabel("From", { exact: true });
+  const until = page.getByLabel("Until", { exact: true });
+  async function selectMode(name: string) {
+    await mode.click();
+    await page.getByRole("option", { name }).click();
+  }
+  await expect(mode).toHaveText("Exact date");
+  await page.getByRole("button", { name: "Open Date calendar" }).click();
+  const calendar = page.getByRole("dialog");
+  await expect(calendar.getByLabel("21.03.2026")).toBeDisabled();
+  const today = calendar.getByLabel("20.03.2026");
+  await expect(today).toBeFocused();
+  await today.press("ArrowRight");
+  await expect(today).toBeFocused();
+  await today.press("Enter");
+  await expect(date).toHaveValue("20.03.2026");
+  await expect.poll(() => queries.at(-1)).toMatchObject({ start: "2026-03-20", end: "2026-03-20" });
+  await expect(page.locator(".registry-count")).toHaveText("1 matching case");
+  await expect(page.getByRole("button", { name: "Remove Date received: 20.03.2026" })).toBeVisible();
+
+  await selectMode("Date range");
+  await expect(from).toHaveValue("20.03.2026");
+  await expect(until).toHaveValue("20.03.2026");
+  await page.getByRole("button", { name: "Filters (2)" }).click();
+  await page.getByRole("button", { name: "Filters (2)" }).click();
+  await expect(from).toHaveValue("20.03.2026");
+  expect(counts).toHaveLength(2);
+  expect(queries).toHaveLength(2);
+  await selectMode("Exact date");
+  await expect(date).toHaveValue("20.03.2026");
+  await selectMode("Date range");
+  await page.getByRole("button", { name: "Remove From 20.03.2026" }).click();
+  await expect.poll(() => queries.at(-1)).toMatchObject({ start: null, end: "2026-03-20" });
+  await selectMode("Exact date");
+  await expect(date).toHaveValue("");
+  await expect.poll(() => queries.at(-1)).toMatchObject({ start: null, end: null });
+
+  await date.fill("21.03.2026");
+  await date.press("Tab");
+  await expect(page.getByText("Date received cannot be in the future.")).toBeVisible();
+  await expect(date).toHaveValue("21.03.2026");
+  expect(queries.find(query => query.start === "2026-03-21" || query.end === "2026-03-21")).toBeUndefined();
+  await page.getByRole("button", { name: "Clear all filters" }).click();
+  await expect(date).toHaveValue("");
+  await selectMode("Date range");
+  await from.fill("10.03.2026");
+  await expect.poll(() => queries.at(-1)).toMatchObject({ start: "2026-03-10", end: null });
+  await page.getByRole("button", { name: "Clear all filters" }).click();
+  await expect(mode).toHaveText("Exact date");
+  await expect(date).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
 });

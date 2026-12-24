@@ -1,5 +1,6 @@
 .workspace-heading.cases-heading { align-items: center; margin-bottom: var(--space-4); }
 .cases-heading .shell-page-heading { margin: 0; }
+.registry-count:empty { display: none; }
 .registry-count { font-size: var(--type-secondary); color: var(--text-secondary); }
 .case-controls button[aria-expanded=true] { background: var(--selection-surface); }
 .case-controls button[aria-expanded=true] .lucide-chevron-down { transform: rotate(180deg); }
@@ -35,9 +36,26 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: start;
 }
-.case-filters > button { justify-self: end; align-self: end; }
-.case-filters .calendar-field { min-width: 0; }
-.case-filters > .strict-selector + .calendar-field { grid-column: 1; }
+.registry-date-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+.registry-date-row > button { margin-inline-start: auto; }
+.registry-date-filters {
+  flex: 1 1 30rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-3);
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.registry-date-filters > legend { padding: 0; margin-block-end: var(--space-1); font-weight: var(--weight-semibold); }
+.registry-date-filters > .field { min-inline-size: 0; max-inline-size: 18rem; }
 .case-filters .field-help:has(.visually-hidden) { position: absolute; }
 @container (width < 50rem) { .case-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (width < 34rem) { .case-filters { grid-template-columns: minmax(0, 1fr); } }

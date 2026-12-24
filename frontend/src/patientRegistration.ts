@@ -104,9 +104,9 @@ export function editPatientDate(value: string, start: number, end: number, key: 
   const text = segments.slice(0, last + 1).join(".");
   return { text, caret: segments.slice(0, next).reduce((sum, part) => sum + part.length + 1, caret) };
 }
-export function todayCalendar(persistent: boolean) {
+export function todayCalendar(persistent: boolean, laboratoryTimezone = "Europe/Berlin") {
   const parts = new Intl.DateTimeFormat("en", { year: "numeric", month: "2-digit", day: "2-digit",
-    timeZone: persistent ? "Europe/Berlin" : undefined }).formatToParts(new Date());
+    timeZone: persistent ? laboratoryTimezone : undefined }).formatToParts(new Date());
   return ["year", "month", "day"].map(type => parts.find(part => part.type === type)?.value).join("-");
 }
 

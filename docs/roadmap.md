@@ -136,7 +136,8 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
   - **13.3C — Semantic feedback, notifications and operation states.** [Implemented for owner review](PHASE_13_INTERACTION_COMPONENTS.md#phase-133c-feedback).
 - **13.4 - Application shell and navigation.** Owner accepted at `7b3bcd2`.
 - **13.5 - [Cases registry reference page](cases-registry.md).** The owner approved the presentation and interactions at `6478040`. Final acceptance remains open.
-  - **13.5A - Cases registry refinement.** Implemented, awaiting owner acceptance. Shared filter controls, inline statuses, date ranges, calendar placement and bounded result feedback.
+  - **13.5A - Cases registry refinement.** Implemented, awaiting owner acceptance. Shared filter controls, inline statuses, date ranges and calendar placement.
+  - **13.5B - Final Cases registry corrections.** Implemented, awaiting owner acceptance. Exact authorized counts, Exact date and Date range modes, and laboratory-date validation. [Registry verification](cases-registry.md#phase-135b-corrections).
 - **13.6 — Clinical workspace migration.**
 - **13.7 — Administrative workspace migration.**
 - **13.8 — Advanced interactions and workflow efficiency.**
@@ -145,3 +146,11 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
 - **13.11 — Cleanup and consolidation.**
 
 The [UX/UI guidelines](ux-ui-guidelines.md) and [approved visual direction](../BRAND_GUIDELINES.md#approved-phase-13-appearance-direction) govern future work. Separately approve the operational worklist, slide readiness and shared notes prerequisites before enabling dependent runtime surfaces in 13.6. Roadmap approval sets the sequence. Each later milestone requires explicit scope approval before work begins.
+
+
+## Phase 14 - Functional Refinement & Feature Freeze
+
+- **Independent specimen catalog.** Approve consistent specimen and material terminology for registration, Material filtering and template associations. Keep the catalog independent of registered descriptions and report templates. Preserve existing descriptions and support clinically necessary custom descriptions.
+- **Application-wide search audit.** Review existing user-facing text search and searchable selection controls against [UX-SEARCH](requirements.md#6-uiux-requirements).
+
+See the [functional dependencies](PHASE_13_FUNCTIONAL_DEPENDENCIES.md#phase-14-approved-dependencies).

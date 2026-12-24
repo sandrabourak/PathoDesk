@@ -51,9 +51,14 @@ JSON bodies. Keep identifying criteria out of URLs, logs and durable preferences
 The existing GET accession lookup remains unchanged.
 
 - `search` accepts view, search, assignee, statuses, materials, start, end, sort, descending and
-  an optional cursor. The response has rows and a nullable continuation. A nonempty page uses
+  an optional cursor. The response has rows, a nullable continuation and the configured laboratory timezone. A nonempty page uses
   one projection with a lookahead and one scoped specimen query for at most 50 cases. No total
   count, draft, narrative, lease, version or recent-history retrieval is required.
+- `count` accepts the same matching criteria as `search`, excluding sorting and the cursor.
+  It returns `{"count": number}` from a single aggregate over the shared authorization and
+  filter predicates. The one-report-per-case relationship and specimen existence predicates
+  ensure that each qualifying case is counted once. Both operations reject receipt bounds
+  after the current date in the configured laboratory timezone.
 - `options` accepts category (material or pathologist) and search. It returns id/name pairs
   derived from eligible registered cases.
 - Every operation requires case.read, patient.read and either report.read or case.prepare.
@@ -107,12 +112,6 @@ the authorized directory. The client now distinguishes pending, failed and empty
 ignores superseded requests and accepts server matches without a second local name test.
 An unassigned clinician outside the directory does not become eligible through search.
 
-The count below the controls describes the current authorized window. A continuation or
-earlier boundary adds **in view**. With neither boundary the complete result is known.
-A 500-row window can represent part of a much larger result. Counting loaded rows adds
-no requests or SQL scans. A database total would need to evaluate all matching records
-even for the first page. Failed searches suppress the count.
-
 From and Until restrict each other's calendar inclusively after valid input. Clear either
 to release its bound. An inverted typed range remains editable and suspends the query.
 The format remains accessible through the input description. The calendar formerly
@@ -129,3 +128,39 @@ continuation. The Edge traversal still requested exactly 22 pages for 1,100 case
 500 retained. No total-count query was added. These synthetic measurements include local
 timing variation. Both Edge and Chrome checked re-entry after a synthetic search in
 isolated profiles. No application list appeared and the submitted term was not replayed.
+
+
+## Phase 13.5B corrections
+
+The count below the controls shows the exact authorized total for the selected view and
+effective criteria. Search or advanced filters add ?matching? to the label. Zero results
+display ?0 matching cases?. The browser requests the count independently of the first batch,
+debounces typed search, cancels replaced requests, and discards superseded totals. Sorting and
+continuation leave the count request alone. Submit search to refresh both results and count.
+Count failure leaves row retrieval usable and displays ?Case count unavailable.?
+
+Count and row requests read separate PostgreSQL snapshots. Each result is correct for its
+statement snapshot. Concurrent registrations, assignments or report status changes can cause
+a temporary mismatch between the total and the visible rows. An explicit refresh rereads both.
+
+**Date received** defaults to **Exact date**, sending the chosen date as both inclusive ISO
+bounds. **Date range** supports either bound independently and retains the existing calendar
+placement and inclusive reciprocal restrictions. Switching from an exact date copies that date
+to both bounds. Switching back retains only a valid equal pair. Future dates are disabled in
+the picker and rejected during manual validation and at both API boundaries. Exact date creates
+one removable chip. Range bounds create one chip each. Clear all resets the date mode and values
+while preserving search, view and sorting.
+
+Universal search and the Assigned pathologist and Material directories already meet the
+case-insensitive requirement. The PostgreSQL fixture verified partial and mixed-case terms
+against known synthetic records. Phase 14 owns the broader search audit and independent
+specimen catalog. See [functional dependencies](PHASE_13_FUNCTIONAL_DEPENDENCIES.md#phase-14-approved-dependencies).
+
+The disposable 5,000-case PostgreSQL fixture measured 13 ms for a plain count, 35 ms for a
+mixed-case material search, and 46 ms for a combined personal-view search with status, material,
+assignment and date filters through the local TestClient. The initial 50 rows took 45 ms in
+the same run. EXPLAIN ANALYZE measured 10.3 ms for the plain aggregate and 32.9 ms for the material
+search. Plans used the existing laboratory, patient-to-case and unique case-to-report indexes.
+The material search also scanned registered specimens and identifiers for literal matching.
+These are synthetic local samples. The count adds one query per effective search or refresh and
+needs no added index at this fixture size.

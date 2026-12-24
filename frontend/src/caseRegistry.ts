@@ -13,7 +13,7 @@ export type Criteria = {
   view: "mine" | "all" | "unassigned"; search: string; sort: Sort; descending: boolean;
   materials: string[]; statuses: string[]; start: string | null; end: string | null; assignee: string | null;
 };
-type Batch = { rows: CaseRow[]; cursor: string | null };
+type Batch = { rows: CaseRow[]; cursor: string | null; laboratory_timezone?: string };
 
 function request<T>(operation: string, data: unknown, signal: AbortSignal) {
   return api<T>("/persistent/case-registry/" + operation, {
@@ -37,11 +37,41 @@ export function useChoices(category: string, search: string) {
   return result?.term === term ? { ...result, loading: false } : { options: [], failed: false, loading: true };
 }
 
-export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean, refresh: number) {
+type MatchingCriteria = Omit<Criteria, "sort" | "descending">;
+
+export function useRegistryCount(criteria: MatchingCriteria, enabled: boolean, delay: boolean, refresh: number) {
+  const { view, search, materials, statuses, start, end, assignee } = criteria;
+  const key = JSON.stringify({ view, search,
+    materials: [...materials].sort(), statuses: [...statuses].sort(), start, end, assignee });
+  const debounce = useRef(delay);
+  useLayoutEffect(() => { debounce.current = delay; }, [delay]);
+  const [result, setResult] = useState<{ key: string; refresh: number; count?: number }>();
+  useEffect(() => {
+    setResult(undefined);
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      try {
+        const { count } = await request<{ count: number }>("count", JSON.parse(key), signal);
+        if (!signal.aborted) setResult({ key, refresh, count });
+      } catch {
+        if (!signal.aborted) setResult({ key, refresh });
+      }
+    }, debounce.current ? 300 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [key, enabled, refresh]);
+  if (!enabled) return "";
+  return result?.key === key && result.refresh === refresh ? result.count ?? "Case count unavailable." : "Counting cases…";
+}
+
+export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean, refresh: number,
+  setTimezone: (timezone: string) => void) {
   const key = JSON.stringify(criteria);
   const [batch, setBatch] = useState<(Batch & { earlier: boolean })>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const more = useRef<() => void>(() => {});
   const earlier = useRef<HTMLDivElement>(null);
   const previous = useRef<() => void>(() => {});
@@ -77,6 +107,8 @@ export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean
       try {
         const page = await request<Batch>("search", { ...JSON.parse(key), cursor }, signal);
         if (signal.aborted) return;
+        setAccessDenied(false);
+        if (page.laboratory_timezone) setTimezone(page.laboratory_timezone);
         // Preserve the visible row when evicting the distant end of the window.
         if (back || pages.length === 10) {
           const table = sentinel.current?.previousElementSibling;
@@ -99,6 +131,7 @@ export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean
       } catch (cause) {
         if (signal.aborted) return;
         if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+          setAccessDenied(true);
           pages.length = history.length = 0;
           resume.current.start = null;
           setBatch(undefined);
@@ -125,7 +158,7 @@ export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean
       controller.abort();
       more.current = previous.current = retry.current = () => {};
     };
-  }, [key, enabled, delay, refresh]);
+  }, [key, enabled, delay, refresh, setTimezone]);
 
   useLayoutEffect(() => {
     const saved = anchor.current;
@@ -156,6 +189,6 @@ export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean
     return () => { active = false; observer.disconnect(); };
   }, [batch, loading, error]);
 
-  return { batch, loading, error, sentinel, earlier, back: () => previous.current(),
+  return { batch, loading, error, accessDenied, sentinel, earlier, back: () => previous.current(),
     load: () => error ? retry.current() : more.current() };
 }

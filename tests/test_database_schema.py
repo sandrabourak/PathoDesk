@@ -781,22 +781,46 @@ class PostgreSQLSchemaTests(TestCase):
                     print(list(criteria), round((perf_counter() - before)*1000), len(response.content))
                 return response.json()
 
+            count_url = "/api/persistent/case-registry/count"
+
+            def total(**criteria):
+                before = perf_counter()
+                response = client.post(count_url, json=criteria)
+                self.assertEqual(response.status_code, 200, response.text[:300])
+                if size > 200:
+                    print("Count", list(criteria), round((perf_counter() - before) * 1000), "ms", flush=True)
+                return response.json()["count"]
+
             if size > 200:
                 from sqlalchemy import event
                 from sqlalchemy.engine import Engine
 
                 def inspect_plan(conn, cursor, statement, params, context, many):
-                    if " AS order_key" in statement:
-                        cursor.execute("EXPLAIN " + statement, params)
-                        print("\n".join(line[0] for line in cursor if "Scan" in line[0] or "Join" in line[0]))
+                    if "count(cases.id)" in statement:
+                        cursor.execute("EXPLAIN (ANALYZE, BUFFERS) " + statement, params)
+                        print("\n".join(line[0] for line in cursor), flush=True)
 
                 event.listen(Engine, "before_cursor_execute", inspect_plan)
                 try:
-                    query(search="Gallbladder")
+                    self.assertEqual(total(), size)
+                    self.assertEqual(total(search="gALLbLADDER"), size // 2)
                 finally:
                     event.remove(Engine, "before_cursor_execute", inspect_plan)
 
             batch = query()
+            self.assertEqual(batch["laboratory_timezone"], os.environ.get("PATHODESK_LAB_TIMEZONE", "Europe/Berlin"))
+            self.assertEqual(total(), size)
+            self.assertEqual(total(view="mine"), sum(i % 3 != 0 and i != 2 for i in range(size)))
+            self.assertEqual(total(view="unassigned"), (size + 2) // 3)
+            for received in (dict(start="2026-01-01"), dict(end="2026-01-01"),
+                             dict(start="2026-01-01", end="2026-01-01")):
+                self.assertEqual(total(**received), size - 1)
+                self.assertTrue(all(row["received"] == "2026-01-01" for row in query(**received)["rows"]))
+            for endpoint in (url, count_url):
+                for field in ("start", "end"):
+                    self.assertEqual(client.post(endpoint, json={field: "9999-12-31"}).status_code, 422)
+            self.assertEqual(total(search="Outside"), 0)
+            self.assertEqual(total(materials=["Colon biopsy", "Gallbladder"]), size)
             self.assertEqual(len(batch["rows"]), 50)
             cursor = batch["cursor"]
             self.assertTrue(cursor)
@@ -814,6 +838,9 @@ class PostgreSQLSchemaTests(TestCase):
                 self.assertFalse(query(search=term)["rows"])
             filtered = query(view="mine", search="gallBLADDER", statuses=["draft"], materials=["Colon biopsy"],
                              start="2026-01-01", end="2026-01-01", assignee=str(actor))
+            self.assertEqual(total(view="mine", search="gallBLADDER", statuses=["draft"], materials=["Colon biopsy"],
+                                   start="2026-01-01", end="2026-01-01", assignee=str(actor)),
+                             sum(i % 2 == 1 and i % 3 != 0 for i in range(size)))
             self.assertTrue(filtered["rows"])
             for row in filtered["rows"]:
                 self.assertEqual(row["materials"], ["Colon biopsy", "Gallbladder"])
@@ -850,12 +877,16 @@ class PostgreSQLSchemaTests(TestCase):
                 with patch.dict(app.dependency_overrides, {authenticated: lambda: principal}):
                     if role in ("Administrator", "External Clinician"):
                         self.assertEqual(client.post(url, json={}).status_code, 403)
+                        self.assertEqual(client.post(count_url, json={}).status_code, 403)
                         self.assertEqual(client.post(url, json={"cursor": cursor}).status_code, 403)
                         self.assertEqual(client.post("/api/persistent/case-registry/options",
                                                      json={"category": "material"}).status_code, 403)
                     elif role == "Accessioning Staff":
                         self.assertIsNone(query()["rows"][0]["report_id"])
                         self.assertFalse(query(search="Draft")["rows"])
+                        self.assertEqual(total(search="Draft"), 0)
+                        self.assertEqual(client.post(count_url, json={"statuses": ["draft"]}).status_code, 403)
+                        self.assertEqual(client.post(count_url, json={"view": "mine"}).status_code, 403)
                         self.assertEqual(client.post(url, json={"sort": "status"}).status_code, 403)
                     else:
                         self.assertEqual(client.post(url, json={"cursor": cursor}).status_code, 422)
