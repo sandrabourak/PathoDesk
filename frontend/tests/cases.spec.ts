@@ -241,7 +241,7 @@ test("multi-select, internal clears, range bounds and anchored calendar", async 
     if (width === 2560) expect(box.y).toBeGreaterThan(anchor.y);
     expect(box.y + box.height).toBeLessThanOrEqual(height);
     expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(Math.abs(box.x - anchor.x)).toBeLessThan(2);
+    expect(Math.abs(box.x - Math.min(anchor.x, width - box.width - 8))).toBeLessThan(2);
     expect(Math.min(Math.abs(box.y - anchor.y - anchor.height - 8),
       Math.abs(anchor.y - box.y - box.height - 8))).toBeLessThan(2);
     if (width === 2560) {
@@ -326,20 +326,12 @@ test("Cases heading geometry and inline status contrast across appearances", asy
         });
       });
       node.style.backgroundColor = "";
-      const filters = document.querySelector(".case-filters")!;
-      const dateLabel = rect(".registry-date-heading > span");
-      const dateMode = rect(".registry-date-mode");
-      const dates = rect(".registry-date-filters > .calendar-field");
-      return { contrast: Math.min(...contrasts), filtersFit: filters.scrollWidth <= filters.clientWidth,
-        dateModeFits: dateLabel.right < dateMode.left && dateMode.bottom <= dates.top &&
-          Math.abs(dateLabel.y + dateLabel.height / 2 - dateMode.y - dateMode.height / 2) < 1,
+      return { contrast: Math.min(...contrasts),
         gap: view.top - heading.bottom,
         center: Math.abs(action.top + action.height / 2 - heading.top - heading.height / 2),
         searchGap: rect("form.case-controls").top - view.bottom };
     }, { theme, i });
     expect(metrics.contrast, theme).toBeGreaterThanOrEqual(4.5);
-    expect(metrics.filtersFit, theme).toBe(true);
-    expect(metrics.dateModeFits, theme).toBe(true);
     expect(metrics.center).toBeLessThan(1);
     expect(metrics.gap).toBe(16);
     expect(metrics.searchGap).toBe(12);
@@ -425,4 +417,72 @@ test("received-date modes preserve only effective criteria and enforce laborator
   await expect(exactMode).toBeChecked();
   await expect(date).toHaveValue("");
   await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
+});
+
+test("date filters flow together across workspace widths and reading sizes", async ({ page }) => {
+  await ready(page);
+  await page.route("**/api/persistent/case-registry/search", route =>
+    route.fulfill({ json: { rows: [sample(1)], cursor: null } }));
+  await page.goto("/cases");
+  await page.getByRole("button", { name: "Filters", exact: true }).click();
+  const group = page.getByRole("radiogroup", { name: "Date received" });
+  const shell = page.locator(".application-shell");
+  const themes = ["hematoxylin-light", "hematoxylin-dark", "eosin-light", "eosin-dark"];
+  const sizes = ["compact", "comfortable", "large", "extra-large"];
+
+  for (const [index, theme] of themes.entries()) {
+    await page.evaluate(([appearance, readingSize]) => {
+      document.documentElement.dataset.appearance = appearance;
+      document.documentElement.dataset.reportReadingSize = readingSize;
+    }, [theme, sizes[index]]);
+    for (const [width, sidebar] of [[1920, "expanded"], [1366, "expanded"], [1024, "expanded"],
+      [800, "compact"], [800, "hidden"], [400, "hidden"]] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      if (sidebar === "hidden" && await page.getByRole("button", { name: "Hide sidebar" }).isVisible()) {
+        await page.getByRole("button", { name: "Hide sidebar" }).click();
+      }
+      if (sidebar !== "hidden" && await page.getByRole("button", { name: "Show sidebar" }).isVisible()) {
+        await page.getByRole("button", { name: "Show sidebar" }).click();
+      }
+      await expect(shell).toHaveAttribute("data-sidebar", sidebar);
+      for (const mode of ["Exact date", "Date range"]) {
+        await group.getByText(mode, { exact: true }).click();
+        const layout = await page.locator(".case-filters").evaluate(filters => {
+          const row = filters.querySelector(".registry-date-row")!;
+          const caption = row.querySelector(".field-label")!;
+          const mode = row.querySelector(".registry-date-mode")!;
+          const dates = [...row.querySelectorAll(".calendar-field input")];
+          const triggers = [...row.querySelectorAll(".field-control > button")];
+          const mainLabels = [...filters.querySelectorAll(":scope > .strict-selector label")].slice(0, 3);
+          const box = (el: Element) => el.getBoundingClientRect();
+          const center = (el: Element) => box(el).top + box(el).height / 2;
+          const rowBox = box(row);
+          const clear = row.querySelector(":scope > button")!;
+          const matchingLabels = mainLabels.length === 3 && mainLabels.every(label =>
+            ["font-family", "font-size", "font-weight", "color"].every(property =>
+              getComputedStyle(label).getPropertyValue(property) === getComputedStyle(caption).getPropertyValue(property)));
+          return {
+            matchingLabels,
+            noOverflow: filters.scrollWidth <= filters.clientWidth &&
+              [caption, mode, clear, ...dates, ...triggers].every(el => box(el).right <= rowBox.right + 1),
+            intact: dates.every((input, i) => box(input).right <= box(triggers[i]).left &&
+              Math.abs(center(input) - center(triggers[i])) < 2 && box(input).width >= 130),
+            aligned: [caption, ...dates].every(el => Math.abs(center(el) - center(mode)) < 3),
+            grouped: box(caption).right <= box(mode).left && box(mode).right <= box(dates[0]).left,
+            clearRight: Math.abs(box(clear).right - rowBox.right) < 1,
+            dateStacked: dates.length === 2 && center(dates[1]) > center(dates[0]),
+          };
+        });
+        expect(layout.matchingLabels, theme).toBe(true);
+        expect(layout.noOverflow, `${theme}, ${width}, ${sidebar}, ${mode}`).toBe(true);
+        expect(layout.intact).toBe(true);
+        expect(layout.clearRight).toBe(true);
+        if (width >= 1366) {
+          expect(layout.aligned).toBe(true);
+          expect(layout.grouped).toBe(true);
+        }
+        if (width === 400 && mode === "Date range") expect(layout.dateStacked).toBe(true);
+      }
+    }
+  }
 });

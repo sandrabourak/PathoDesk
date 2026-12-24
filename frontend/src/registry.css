@@ -40,32 +40,20 @@
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+  align-items: flex-start;
 }
-.registry-date-row > button { margin-inline-start: auto; }
-.registry-date-filters {
-  flex: 1 1 30rem;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
-  gap: var(--space-3);
-  min-inline-size: 0;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.registry-date-filters > .field { min-inline-size: 0; max-inline-size: 18rem; }
+.registry-date-row > button { margin-inline-start: auto; align-self: flex-start; }
 .registry-date-heading {
-  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
   align-items: center;
-  font-weight: var(--weight-semibold);
+  gap: var(--space-1) var(--space-2);
+  min-block-size: var(--field-size);
+  min-inline-size: 0;
 }
 .registry-date-mode {
   display: inline-flex;
-  margin-inline-start: auto;
   background: var(--surface-secondary);
   border: 1px solid var(--border-decorative);
   border-radius: var(--radius-control);
@@ -91,10 +79,23 @@
   color: var(--contextual-action-foreground);
 }
 .registry-date-mode :focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* Reserve space for the date text, internal clear action and separate calendar trigger. */
+.registry-date-row .calendar-field { min-inline-size: 0; max-inline-size: 100%; }
+.registry-date-row .calendar-field > .field {
+  --date-control-width: calc(12ch + 2 * var(--action-compact-size) + var(--space-6));
+  grid-template-columns: auto minmax(0, var(--date-control-width));
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--type-action);
+}
+.registry-date-row .calendar-field > .field:has(> label.visually-hidden) {
+  grid-template-columns: minmax(0, var(--date-control-width));
+}
+.registry-date-row .calendar-field :is(.field-help, .field-error) { grid-column: 1 / -1; }
 .case-filters .field-help:has(.visually-hidden) { position: absolute; }
 @container (width < 50rem) { .case-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (width < 34rem) { .case-filters { grid-template-columns: minmax(0, 1fr); } }
-.case-filters label { font-size: var(--type-table); }
+.case-filters :is(label, .field-label) { font-size: var(--type-table); }
 .registry-table { overflow-anchor: none; overflow-x: auto; min-width: 0; }
 .registry-table table {
   width: 100%;

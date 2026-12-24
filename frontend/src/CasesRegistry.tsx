@@ -176,27 +176,25 @@ export function CasesRegistry({ active, navigation, restore }: {
         {clinical && <SearchSelect label="Report status" multiple selectOnly clearable placeholder="Select status"
           options={statusesList} value={statuses} onChange={values => change({ statuses: values })} />}
         <div className="registry-date-row">
-          <div className="registry-date-filters">
-            <div className="registry-date-heading">
-              <span id={dateModeId}>Date received</span>
-              <div className="registry-date-mode" role="radiogroup" aria-labelledby={dateModeId}>
-                {dateModes.map(({ id, name }) => <label key={id}>
-                  <input className="visually-hidden" type="radio" name={dateModeId}
-                    checked={dateMode === id} onChange={() => switchDateMode(id)} />
-                  <span>{name}</span>
-                </label>)}
-              </div>
+          <div className="registry-date-heading">
+            <span className="field-label" id={dateModeId}>Date received</span>
+            <div className="registry-date-mode" role="radiogroup" aria-labelledby={dateModeId}>
+              {dateModes.map(({ id, name }) => <label key={id}>
+                <input className="visually-hidden" type="radio" name={dateModeId}
+                  checked={dateMode === id} onChange={() => switchDateMode(id)} />
+                <span>{name}</span>
+              </label>)}
             </div>
-            {dateFields.map(key => {
-              const label = dateMode === "exact" ? "Date" : key === "start" ? "From" : "Until";
-              return <CalendarField compact key={label} label={label} pickerLabel={`Open ${label} calendar`}
-                pickerRange={dateMode === "exact" ? undefined : key === "end"
-                  ? { min: start && start <= today ? start : undefined }
-                  : { max: end && end <= today ? end : today }}
-                max={today} today={today} validate={date => date > today ? futureDateError : undefined}
-                value={filters[key]} onChange={value => change({ [key]: value })} />;
-            })}
           </div>
+          {dateFields.map(key => {
+            const label = dateMode === "exact" ? "Date" : key === "start" ? "From" : "Until";
+            return <CalendarField compact hiddenLabel={dateMode === "exact"} key={label} label={label} pickerLabel={`Open ${label} calendar`}
+              pickerRange={dateMode === "exact" ? undefined : key === "end"
+                ? { min: start && start <= today ? start : undefined }
+                : { max: end && end <= today ? end : today }}
+              max={today} today={today} validate={date => date > today ? futureDateError : undefined}
+              value={filters[key]} onChange={value => change({ [key]: value })} />;
+          })}
           {clearAll}
         </div>
       </div>}

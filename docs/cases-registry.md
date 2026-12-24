@@ -183,7 +183,7 @@ restarts the application servers together.
 
 The **Date received** heading now shares a row with an **Exact date** / **Date range** segment
 group. Native radio controls provide one tab stop and arrow-key selection. The date fields
-remain below the selector and keep the Phase 13.5B criteria, validation and calendar behavior.
+keep the Phase 13.5B criteria, validation and calendar behavior.
 
 An authenticated read-only check on the regular Windows launcher (Vite 5173, API 8000,
 restricted PostgreSQL role and Keycloak) verified totals for views, search and a receipt-date
@@ -191,3 +191,13 @@ filter. Sorting and continuation requested rows without requesting another total
 browser regressions cover missing-route guidance, recovery, pointer and keyboard selection,
 calendar anchoring, and control alignment across all four appearances and representative
 desktop and laptop widths. Phase 13.5C is implemented and awaiting owner acceptance.
+
+
+The owner verified the exact count correction and accepted date-filter behavior. The final
+visual refinement uses the same label typography and color as the other registry filters.
+The label, mode selector, and date controls share a compact row when the workspace has room.
+Each input wraps with its calendar trigger, and range labels stay beside their inputs.
+Clear all filters aligns to the right of its line. Browser checks covered both modes across
+400?1920 CSS px, expanded, compact, and hidden navigation, all four appearances and reading
+presets, keyboard selection, clearing, and viewport-bounded calendars. Phase 13.5C remains
+awaiting owner acceptance of the refined layout.

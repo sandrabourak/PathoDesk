@@ -129,9 +129,9 @@ function CalendarPicker({ selected, today, min, max, clear, close, choose, ancho
 }
 
 export function CalendarField({ label, pickerLabel = "Open calendar", name, value, today, min = "0001-01-01",
-  max = "9999-12-31", required, nativeRequired, error, onChange, onInvalid, validate, compact, pickerRange }: {
+  max = "9999-12-31", required, nativeRequired, error, onChange, onInvalid, validate, compact, pickerRange, hiddenLabel }: {
   pickerRange?: { min?: string; max?: string }; compact?: boolean; label: string; pickerLabel?: string; name?: string; value: string; today: string; min?: string; max?: string;
-  required?: boolean; nativeRequired?: boolean; error?: string; onChange: (value: string) => void;
+  required?: boolean; nativeRequired?: boolean; hiddenLabel?: boolean; error?: string; onChange: (value: string) => void;
   onInvalid?: (message: string) => void; validate?: (date: string) => string | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -203,7 +203,7 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
     }
   }
   return <div className="calendar-field">
-    <Field label={label} required={required} error={error || localError} help={compact ? <span className="visually-hidden">DD.MM.YYYY</span> : "DD.MM.YYYY"}
+    <Field label={label} hiddenLabel={hiddenLabel} required={required} error={error || localError} help={compact ? <span className="visually-hidden">DD.MM.YYYY</span> : "DD.MM.YYYY"}
       action={<IconButton icon="calendar" size="compact" label={pickerLabel} onClick={() => setOpen(true)} />}>
       <ControlInput ref={inputRef} name={name} clearLabel={`Clear ${label} date`}
         clear={compact && !required && !nativeRequired && (value || composition || localError) ? () => commit("") : undefined} inputMode="numeric" required={nativeRequired}
