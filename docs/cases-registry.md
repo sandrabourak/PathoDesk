@@ -1,6 +1,8 @@
 # Cases registry · Phase 13.5
 
-Implemented, awaiting owner acceptance. The owner accepted the Phase 13.4 shell at `7b3bcd2`.
+Phase 13.5A implemented, awaiting owner acceptance. The owner approved the layout, density,
+striping, column distribution, navigation and interactions at `6478040`. Final registry acceptance
+remains open. Slides (FD13-01) and shared notes (FD13-03) remain unavailable.
 
 ## Using Cases
 
@@ -89,3 +91,41 @@ A separate Edge test with synthetic responses traversed 1,100 rows in 22 request
 render including startup was 307 ms. Garbage-collected JavaScript heap was approximately
 9.9 MB at 50 rows, 21.7 MB at 500 and 19.4 MB at 1,100. Up to 500 rows were rendered.
 These samples exclude native browser memory and do not establish production latency guarantees.
+
+## Phase 13.5A interaction and verification notes
+
+Choose **Filters** to reveal Assigned pathologist, Material and authorized Report status above
+From, Until and Clear all filters. The grid wraps on narrow screens. Select multiple registered
+materials (up to 30) or statuses with the pointer or arrow keys and Enter. Selections apply
+immediately. Escape or leaving the list closes it. Each internal X clears only its own category.
+The chips and advanced count remain available when collapsed. The search X preserves filters.
+
+The directory previously displayed an empty match during debounce and network retrieval.
+This reproduced for lower, upper and mixed case. After responses arrived, eligible results
+matched. PostgreSQL already normalizes Unicode and compares lowercase substrings within
+the authorized directory. The client now distinguishes pending, failed and empty replies,
+ignores superseded requests and accepts server matches without a second local name test.
+An unassigned clinician outside the directory does not become eligible through search.
+
+The count below the controls describes the current authorized window. A continuation or
+earlier boundary adds **in view**. With neither boundary the complete result is known.
+A 500-row window can represent part of a much larger result. Counting loaded rows adds
+no requests or SQL scans. A database total would need to evaluate all matching records
+even for the first page. Failed searches suppress the count.
+
+From and Until restrict each other's calendar inclusively after valid input. Clear either
+to release its bound. An inverted typed range remains editable and suspends the query.
+The format remains accessible through the input description. The calendar formerly
+centered itself if neither side fit. It now remains beside the field with internal scrolling
+when needed. Extremely small viewports prioritize reachable controls.
+
+Registry inputs request autocomplete off and the search form suppresses native completion.
+Browser history, extensions, password managers and organizational policies can override
+this preference. A clean browser profile cannot reproduce a particular owner's stored
+suggestions. PathoDesk neither stores these queries as suggestions nor clears browser history.
+
+The 13.5A disposable 5,000-case rerun measured 64 ms for the first page and 62 ms for
+continuation. The Edge traversal still requested exactly 22 pages for 1,100 cases, with
+500 retained. No total-count query was added. These synthetic measurements include local
+timing variation. Both Edge and Chrome checked re-entry after a synthetic search in
+isolated profiles. No application list appeared and the submitted term was not replayed.

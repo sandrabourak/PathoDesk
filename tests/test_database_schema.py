@@ -746,6 +746,10 @@ class PostgreSQLSchemaTests(TestCase):
                     patients.extend(connection.scalars(insert(tables["patients"]).returning(tables["patients"].c.id), [
                         dict(first_name="Synthetic", last_name=f"Registry {i}", birth_date=date(1990, 1, 1),
                              revision=1) for i in range(size // 3)]))
+                directory_user = uuid4()
+                connection.execute(insert(tables["users"]).values(
+                    id=directory_user, username="synthetic_directory", first_name="Test",
+                    last_name="Pathologist", is_active=True, synthetic_access=True))
                 ids = [uuid4() for _ in range(size)]
                 connection.execute(insert(tables["cases"]), [
                     dict(id=value, patient_id=patients[i % len(patients)], accession_number=f"2026-{i:06}",
@@ -753,7 +757,8 @@ class PostgreSQLSchemaTests(TestCase):
                     for i, value in enumerate(ids)])
                 connection.execute(insert(tables["reports"]), [
                     dict(case_id=value, status="draft" if i % 2 else "in_progress",
-                         assigned_pathologist_id=actor if i % 3 else None) for i, value in enumerate(ids)])
+                         assigned_pathologist_id=directory_user if i == 2 else actor if i % 3 else None)
+                    for i, value in enumerate(ids)])
                 connection.execute(insert(tables["specimens"]), [
                     dict(case_id=value, position=j, identifier=str(j), specimen_name=name)
                     for i, value in enumerate(ids)
@@ -813,8 +818,14 @@ class PostgreSQLSchemaTests(TestCase):
             for row in filtered["rows"]:
                 self.assertEqual(row["materials"], ["Colon biopsy", "Gallbladder"])
                 self.assertEqual(row["assigned_pathologist_id"], str(actor))
-            for category in ("pathologist", "material"):
-                self.assertTrue(client.post("/api/persistent/case-registry/options", json={"category": category}).json())
+            choices = "/api/persistent/case-registry/options"
+            for category, name in (("pathologist", "Test Pathologist"), ("material", "Gallbladder")):
+                self.assertTrue(client.post(choices, json={"category": category}).json())
+                for term in (name[:4].lower(), name[:4].upper(), name[:4].swapcase(), name.upper(), f"  {name}  "):
+                    options = client.post(choices, json={"category": category, "search": term})
+                    self.assertEqual(options.status_code, 200)
+                    self.assertEqual(options.json(), [{"id": str(directory_user) if category == "pathologist" else name,
+                                                       "name": name}])
             for sort in ("accession", "received", "material", "status", "patient", "pathologist"):
                 for descending in (True, False):
                     found = []

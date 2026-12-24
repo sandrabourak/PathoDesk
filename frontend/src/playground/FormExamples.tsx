@@ -65,7 +65,7 @@ function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?
       <Field label="Finalized value"><input disabled value="Unavailable in this draft" /></Field>
     </div>}
     <CalendarField label={patient ? "Date of birth" : "Collection date"} value={date} today={today}
-      max={today} required={patient} nativeRequired={patient}
+      compact={!patient} max={today} required={patient} nativeRequired={patient}
       error={submitted && (invalidDate || patient && !date.trim()) ? invalidCalendarDate : undefined}
       validate={value => value > today ? `${patient ? "Date of birth" : "Collection date"} cannot be in the future.` : undefined}
       onChange={setDate} />
@@ -73,7 +73,7 @@ function ExampleForm({ patient = false, onDirty }: { patient?: boolean; onDirty?
       <StandardSelect required name="service" value={service} onChange={id => { setService(id); markEdited(); }}
         options={[{ id: "dermatology", name: "Dermatology" }, { id: "surgery", name: "Surgery" }]} />
     </Field>
-    <SearchSelect label="Referring institution" options={options} value={organization} onChange={id => {
+    <SearchSelect placeholder="Select institution" label="Referring institution" options={options} value={organization} onChange={id => {
       setOrganization(id); onDirty?.();
     }} clearable />
     {!patient && <fieldset className="form-example-choices">

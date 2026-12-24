@@ -38,8 +38,11 @@ test("Cases query, material disclosure, filters, sorting and new patient flow", 
   await expect.poll(() => calls.at(-1)).toMatchObject({ search: "colon", view: "unassigned" });
   expect(calls.filter(item => (item as {search: string}).search)).toHaveLength(1);
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  await page.getByLabel("Ready for review").check();
-  await page.getByRole("combobox", { name: "Add material" }).fill("Gall");
+  await page.getByRole("combobox", { name: "Report status" }).click();
+  await page.getByRole("option", { name: "Ready for review" }).click();
+  await expect(page.getByRole("option", { name: "Ready for review" })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "Material" }).fill("Gall");
   await page.getByRole("option", { name: "Gallbladder" }).click();
   await page.getByRole("button", { name: "Filters (2)" }).click();
   await expect.poll(() => calls.at(-1)).toMatchObject({ materials: ["Gallbladder"], statuses: ["ready_for_review"] });
@@ -126,6 +129,7 @@ test("rapid replacement, permission loss and bounded extended scrolling", async 
   }
   expect(calls).toBe(22);
   await expect(rows).toHaveCount(500);
+  await expect(page.locator(".registry-count")).toHaveText("500 matching cases in view");
   await page.locator(".shell-workspace").evaluate(el => { el.scrollTop = 0; });
   await expect(rows.first()).toContainText("SYN-550");
   const input = page.getByPlaceholder("Search cases...");
@@ -137,6 +141,7 @@ test("rapid replacement, permission loss and bounded extended scrolling", async 
   await expect(page.getByRole("alert")).toContainText("access denied");
   release();
   await expect(rows).toHaveCount(0);
+  await expect(page.locator(".registry-count")).toHaveCount(0);
 });
 
 test("personal assignment, authorized history and isolated patient navigation", async ({ page }) => {
@@ -177,4 +182,141 @@ test("personal assignment, authorized history and isolated patient navigation", 
   expect(recent).toBe(1);
   await page.goBack();
   await expect(page.getByRole("button", { name: "All cases" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("multi-select, internal clears, range bounds and anchored calendar", async ({ page }) => {
+  await ready(page);
+  await page.route("**/api/persistent/case-registry/options", route =>
+    route.fulfill({ json: ["Colon biopsy", "Colon polyp"].map(name => ({ name, id: name })) }));
+  await page.route("**/api/persistent/case-registry/search", route =>
+    route.fulfill({ json: { rows: [sample(1)], cursor: null } }));
+  await page.goto("/cases");
+  await expect(page.locator(".registry-count")).toHaveText("1 matching case");
+  await page.getByRole("button", { name: "Filters" }).click();
+  const material = page.getByRole("combobox", { name: "Material" });
+  await material.fill("colon");
+  for (const name of ["Colon biopsy", "Colon polyp"]) await page.getByRole("option", { name }).click();
+  await expect(material).toHaveValue("2 selected");
+  await material.press("Escape");
+  const status = page.getByRole("combobox", { name: "Report status" });
+  await status.click();
+  await expect(page.getByRole("option")).toHaveCount(10);
+  for (const key of ["ArrowDown", "Enter", "ArrowDown", "Space"]) await status.press(key);
+  await expect(status).toHaveValue("2 selected");
+  await status.press("Escape");
+  await page.getByRole("button", { name: "Clear material filter" }).click();
+  await expect(status).toHaveValue("2 selected");
+  await expect(material).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Clear Report status" }).click();
+  await expect(page.locator(".case-filters input[autocomplete=off]")).toHaveCount(5);
+  const from = page.getByLabel("From", { exact: true });
+  const until = page.getByLabel("Until", { exact: true });
+  await from.fill("10.03.2026");
+  await until.fill("20.03.2026");
+  for (const [width, height] of [[2560, 1440], [1366, 768], [1280, 720], [1024, 576], [900, 480]]) {
+    await page.setViewportSize({ width, height });
+    if (width === 1024) await page.getByRole("button", { name: "Hide sidebar" }).click();
+    if (width === 900) await page.getByRole("button", { name: "Show sidebar" }).click();
+    await page.getByRole("button", { name: "Open From calendar" }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByLabel("21.03.2026")).toBeDisabled();
+    await expect(modal.getByLabel("20.03.2026")).toBeEnabled();
+    const anchor = (await from.boundingBox())!;
+    const box = (await modal.boundingBox())!;
+    if (width === 2560) expect(box.y).toBeGreaterThan(anchor.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(Math.abs(box.x - anchor.x)).toBeLessThan(2);
+    expect(Math.min(Math.abs(box.y - anchor.y - anchor.height - 8),
+      Math.abs(anchor.y - box.y - box.height - 8))).toBeLessThan(2);
+    if (width === 2560) {
+      // Resize around the actual anchor to require placement above the field.
+      await page.setViewportSize({ width, height: Math.ceil(anchor.y + anchor.height + 60) });
+      await expect.poll(async () => {
+        const input = (await from.boundingBox())!;
+        const popup = (await modal.boundingBox())!;
+        return Math.abs(input.y - popup.y - popup.height - 8);
+      }).toBeLessThan(2);
+    }
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole("button", { name: "Open Until calendar" }).click();
+  const session = await page.context().newCDPSession(page);
+  for (const scale of [1.25, 1.5, 1]) {
+    await session.send("Emulation.setPageScaleFactor", { pageScaleFactor: scale });
+    await expect.poll(() => page.getByRole("dialog").evaluate(dialog => {
+      const box = dialog.getBoundingClientRect();
+      const viewport = window.visualViewport!;
+      return box.bottom <= viewport.offsetTop + viewport.height && box.right <= viewport.offsetLeft + viewport.width;
+    })).toBe(true);
+  }
+  await expect(page.getByLabel("09.03.2026")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await until.fill("09.03.2026");
+  await until.press("Tab");
+  await expect(page.getByText("From must be on or before Until.")).toBeVisible();
+  await expect(until).toHaveValue("09.03.2026");
+  await page.getByRole("button", { name: "Clear From date" }).click();
+  await expect(from).toHaveValue("");
+  await expect(until).toHaveValue("09.03.2026");
+});
+
+test("Cases heading geometry and inline status contrast across appearances", async ({ page }) => {
+  await ready(page);
+  const codes = ["draft", "in_progress", "ready_for_review", "completed", "finalized", "amendment_in_progress",
+    "amended", "addendum_in_progress", "appended", "cancelled"];
+  await page.route("**/api/persistent/case-registry/search", route => route.fulfill({
+    json: { rows: codes.map((status, i) => ({ ...sample(i), status })), cursor: null },
+  }));
+  await page.goto("/cases");
+  await expect(page.locator(".inline-report-status svg")).toHaveCount(10);
+  for (const link of await page.locator("tbody tr").first().locator("a").all()) {
+    await expect(link).toHaveCSS("text-decoration-line", "none");
+    await link.hover();
+    await expect(link).toHaveCSS("text-decoration-line", "underline");
+    await page.mouse.move(0, 0);
+  }
+  await page.getByRole("button", { name: "Filters" }).click();
+  const controls = page.locator(".case-filters input");
+  const positions = await controls.evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().top));
+  expect(positions[0]).toBe(positions[1]);
+  expect(positions[1]).toBe(positions[2]);
+  expect(positions[3]).toBeGreaterThan(positions[2]);
+  expect(positions[4]).toBe(positions[3]);
+  await expect(page.getByRole("button", { name: "Clear all filters" })).toHaveCount(1);
+  for (const [i, theme] of ["hematoxylin-light", "hematoxylin-dark", "eosin-light", "eosin-dark"].entries()) {
+    await page.setViewportSize({ width: [1366, 1280, 1920, 2560][i], height: 768 });
+    const metrics = await page.evaluate(({ theme, i }) => {
+      document.documentElement.dataset.appearance = theme;
+      document.documentElement.dataset.reportReadingSize = ["compact", "comfortable", "large", "extra-large"][i];
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const heading = rect(".cases-heading");
+      const view = rect(".case-controls");
+      const action = rect(".cases-heading button");
+      function luminance(rgb: string) {
+        return rgb.match(/\d+/g)!.slice(0, 3).reduce((sum, channel, j) => {
+          const c = Number(channel) / 255;
+          return sum + [0.2126, 0.7152, 0.0722][j] * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+        }, .05);
+      }
+      const node = document.querySelector<HTMLElement>(".registry-count")!;
+      const contrasts = ["--surface-workspace", "--table-stripe", "--selection-surface"].flatMap(token => {
+        node.style.backgroundColor = "var(" + token + ")";
+        const bg = luminance(getComputedStyle(node).backgroundColor);
+        return Array.from(document.querySelectorAll(".inline-report-status"), el => {
+          const ratio = luminance(getComputedStyle(el).color) / bg;
+          return Math.max(ratio, 1 / ratio);
+        });
+      });
+      node.style.backgroundColor = "";
+      return { contrast: Math.min(...contrasts), gap: view.top - heading.bottom,
+        center: Math.abs(action.top + action.height / 2 - heading.top - heading.height / 2),
+        searchGap: rect("form.case-controls").top - view.bottom };
+    }, { theme, i });
+    expect(metrics.contrast, theme).toBeGreaterThanOrEqual(4.5);
+    expect(metrics.center).toBeLessThan(1);
+    expect(metrics.gap).toBe(16);
+    expect(metrics.searchGap).toBe(12);
+  }
 });

@@ -107,3 +107,19 @@ The owner accepted Phase 13.3B at `44d17d4`. Phase 13.3C is pending review. Use 
 - Patient registration and case creation acknowledge confirmed results without including patient details. Patient search distinguishes loading, empty records, no matching results, unavailable results and denied retrieval. The notification lifecycle and amber warning palette are unchanged. Case creation confirms in the case preparation dialog when that dialog remains open, or uses the existing notification after the report opens. The backend remains authoritative for permissions, persistence and reconciliation.
 
 Review captures are stored under `local-data/phase133c-emerald-review`.
+
+## Shared filter controls (13.5A)
+
+ControlInput reserves space inside the field for a leading search icon, optional neutral
+clear action and trailing disclosure chevron. Keep the calendar trigger separate. Clear
+uses a named compact button and restores focus. Required dates retain their guidance.
+SearchSelect uses Select pathologist, Select material or Select status in Cases. Free-text
+suggestions retain their own treatment. Multiple selection uses the attached listbox,
+checkmarks, one label or a selection count and individually removable registry chips.
+Selection is immediate, so Escape and click-away dismiss without an Apply step.
+
+CalendarField supports compact guidance and separate picker bounds for paired dates.
+The shared compact modal measures content and available visual viewport space on resize
+and scroll. Prefer below when it fits, otherwise use the larger side, constrain the body
+and preserve footer controls. Ordinary dialogs retain their layout. ReportStatusBadge
+uses one presentation map and an opt-in inline variant. See [Cases](cases-registry.md).

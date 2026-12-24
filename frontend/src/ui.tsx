@@ -40,32 +40,49 @@ export function Modal({ title, subtitle, close, size = "", width, children, init
       const anchor = compactAnchor?.current;
       if (!dialog || !anchor) return;
       const origin = anchor.getBoundingClientRect();
-      const bounds = dialog.getBoundingClientRect();
+      const viewport = window.visualViewport;
       const gap = 8;
-      const below = origin.bottom + gap;
-      const above = origin.top - gap - bounds.height;
-      const availableWidth = document.documentElement.clientWidth;
-      const availableHeight = document.documentElement.clientHeight;
-      const anchorVisible = origin.bottom > 0 && origin.top < availableHeight;
-      const top = !anchorVisible ? undefined : below + bounds.height <= availableHeight - gap
-        ? below : above >= gap ? above : undefined;
-      if (top === undefined) {
-        dialog.style.removeProperty("inset");
-        dialog.style.removeProperty("margin");
-      } else {
-        const left = Math.max(gap, Math.min(origin.left, availableWidth - bounds.width - gap));
-        dialog.style.inset = `${top}px auto auto ${left}px`;
-        dialog.style.margin = "0";
-      }
+      const left = (viewport?.offsetLeft ?? 0) + gap;
+      const top = (viewport?.offsetTop ?? 0) + gap;
+      const right = left + (viewport?.width ?? document.documentElement.clientWidth) - gap * 2;
+      const bottom = top + (viewport?.height ?? document.documentElement.clientHeight) - gap * 2;
+      const below = Math.max(top, origin.bottom + gap);
+      const above = Math.min(bottom, origin.top - gap);
+      const after = bottom - below;
+      const before = above - top;
+      // Measure natural content even when the previous placement constrained the scroller.
+      const content = dialog.querySelector<HTMLElement>(".modal-scroll")!;
+      const preferred = content.scrollHeight + (dialog.querySelector("footer")?.offsetHeight ?? 0) + 2;
+      const upward = preferred > after && before > after;
+      const room = upward ? before : after;
+      const constrained = room < Math.min(140, preferred);
+      dialog.style.maxHeight = `${constrained ? bottom - top : room}px`;
+      dialog.style.maxWidth = `${right - left}px`;
+      dialog.style.margin = "0";
+      const x = Math.max(left, Math.min(origin.left, right - dialog.offsetWidth));
+      const y = constrained ? top : upward ? above - dialog.offsetHeight : below;
+      dialog.style.inset = `${y}px auto auto ${x}px`;
     }
     const observer = compactAnchor && dialog ? new ResizeObserver(positionCompactDialog) : undefined;
-    if (dialog) observer?.observe(dialog);
-    if (compactAnchor) window.addEventListener("resize", positionCompactDialog);
+    if (dialog && observer && compactAnchor?.current) {
+      observer.observe(dialog);
+      observer.observe(compactAnchor.current);
+      dialog.querySelectorAll(".calendar-days, .calendar-navigation, footer").forEach(node => observer.observe(node));
+      const container = compactAnchor.current.closest("form, .case-registry, .modal-scroll");
+      if (container) observer.observe(container);
+      window.addEventListener("resize", positionCompactDialog);
+      window.addEventListener("scroll", positionCompactDialog, true);
+      window.visualViewport?.addEventListener("resize", positionCompactDialog);
+      window.visualViewport?.addEventListener("scroll", positionCompactDialog);
+    }
     positionCompactDialog();
     initialFocus?.current?.focus(compactAnchor ? { preventScroll: true } : undefined);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", positionCompactDialog);
+      window.removeEventListener("scroll", positionCompactDialog, true);
+      window.visualViewport?.removeEventListener("resize", positionCompactDialog);
+      window.visualViewport?.removeEventListener("scroll", positionCompactDialog);
       dialog?.close();
       if (previous instanceof HTMLElement && previous.isConnected && !previous.matches(":disabled, [inert]")) previous.focus();
       else returnFocus?.current?.focus();

@@ -181,7 +181,7 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 .modal.calendar-modal { position: fixed; width: min(calc(100vw - 16px), max(290px, 18.125rem)); box-shadow: 0 4px 14px var(--overlay); }
 .modal.calendar-modal :is(.modal-scroll, .modal-footer) { padding: .75rem; }
 .modal.calendar-modal::backdrop { background: transparent; }
-.calendar-modal .modal-scroll { overflow: visible; container-type: inline-size; }
+.calendar-modal .modal-scroll { overflow: auto; flex-shrink: 1; container-type: inline-size; }
 .calendar-modal .calendar-navigation { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, var(--calendar-year-track, 5rem)) auto; gap: var(--space-1); align-items: start; }
 [data-report-reading-size="extra-large"] .calendar-navigation { --calendar-year-track: 4.375rem; }
 @container (max-width: 15rem) {
@@ -203,6 +203,17 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
   .calendar-days .action-button[data-size] { min-height: var(--control-size); }
 }
 .calendar-days [aria-current="date"] { font-weight: var(--weight-semibold); text-decoration: underline; }
+.control-input { position: relative; display: grid; align-items: center; width: 100%; min-width: 0; }
+.control-input > svg, .control-chevron { position: absolute; pointer-events: none; color: var(--icon-foreground); }
+.control-input > svg { inset-inline-start: var(--space-2); }
+.control-chevron { display: flex; inset-inline-end: var(--space-2); }
+.control-input[data-dropdown] { --end-space: 2rem; }
+.control-input:has(.control-clear) { --clear-space: var(--action-compact-size); }
+.control-input .control-clear { position: absolute; inset-inline-end: calc(var(--end-space, 0px) + 2px); color: var(--text-secondary); }
+.field .control-input input:not(.select-proxy) { padding-inline-end: calc(var(--end-space, 0px) + var(--clear-space, 0px) + .5rem); }
+.field .control-input[data-search="true"] input:not(.select-proxy) { padding-inline-start: 2rem; }
+.control-input input[type="search"]::-webkit-search-cancel-button { appearance: none; display: none; }
+.field .control-input[data-dropdown] input[readonly] { background: var(--surface-editable); cursor: pointer; }
 .standard-select, .selector-input { display: grid; position: relative; min-width: 0; width: 100%; }
 .field .standard-select .select-only { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1); text-align: start; cursor: pointer; }
 .select-only [data-placeholder] { color: var(--text-placeholder); }

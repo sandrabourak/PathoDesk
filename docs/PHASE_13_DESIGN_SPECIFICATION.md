@@ -430,3 +430,15 @@ performance, live MFA and role combinations still requiring verification.
 Scope approval is required at each gate. The approved visual direction and sequence
 are settled. Ask only for genuinely open implementation decisions identified here
 and in the dependency register.
+
+## Cases reference page refinement (13.5A)
+
+Preserve the owner-reviewed 13.5 shell and eight-column registry at `6478040`. Center the
+heading and New case on one row, with space-4 before views and space-3 before search.
+Accent links underline on hover or keyboard focus. A chevron expands specimen details.
+Use the shared inline status icon and full label without a box. Draft uses secondary text,
+in progress uses blue, review and work on revisions use amber, completed and finalized
+use emerald, amended and appended use violet and cancelled uses error red. Withheld or
+unknown status carries no implied lifecycle state. Other workspaces retain their badges.
+Follow the [Cases interaction rules](cases-registry.md) for compact filters, bounds and
+window counts. Implementation awaits owner acceptance.

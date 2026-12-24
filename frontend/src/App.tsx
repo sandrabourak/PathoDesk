@@ -1500,7 +1500,8 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
     <ApplicationShell route={route} navigate={next => void navigate(next)} openSettings={() => openShellModal("settings")}
       openTemplates={() => openShellModal("library")}>
     <main className="workspace" id="workspace" tabIndex={-1} ref={shortcutScope}>
-      <div className={view === "report" ? "workspace-heading report-workspace-heading" : "workspace-heading"}>
+      <div className={view === "report" ? "workspace-heading report-workspace-heading" :
+        view === "reports" ? "workspace-heading cases-heading" : "workspace-heading"}>
         <PageHeader icon={view === "reports" ? "cases" : view === "home" ? "home" : view === "search" || view === "patient" ? "patients" : "file"}
           title={view === "search" ? "Patients" : view === "patient" && patient ? patientName(patient) || patient.laboratory_identifier
             : view === "report" ? draft ? "Report editor" : "Case overview" : view === "missing" ? "Page unavailable"

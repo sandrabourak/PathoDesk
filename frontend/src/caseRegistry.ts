@@ -22,20 +22,19 @@ function request<T>(operation: string, data: unknown, signal: AbortSignal) {
 }
 
 export function useChoices(category: string, search: string) {
-  const [options, setOptions] = useState<SelectOption[]>([]);
-  const [failed, setFailed] = useState(false);
+  const term = search.trim();
+  const [result, setResult] = useState<{ term: string; options: SelectOption[]; failed: boolean }>();
   useEffect(() => {
     const controller = new AbortController();
-    setOptions([]);
-    setFailed(false);
+    setResult(undefined);
     const timer = setTimeout(() => {
-      request<SelectOption[]>("options", { category, search }, controller.signal).then(
-        items => { if (!controller.signal.aborted) setOptions(items); },
-        () => { if (!controller.signal.aborted) setFailed(true); });
-    }, search ? 280 : 0);
+      request<SelectOption[]>("options", { category, search: term }, controller.signal).then(
+        options => { if (!controller.signal.aborted) setResult({ term, options, failed: false }); },
+        () => { if (!controller.signal.aborted) setResult({ term, options: [], failed: true }); });
+    }, term ? 280 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [category, search]);
-  return { options, failed };
+  }, [category, term]);
+  return result?.term === term ? { ...result, loading: false } : { options: [], failed: false, loading: true };
 }
 
 export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean, refresh: number) {

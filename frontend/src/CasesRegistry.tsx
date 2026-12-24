@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useAccess } from "./access";
-import { Button, IconButton } from "./actions";
+import { Icon } from "./icons";
+import { ControlInput } from "./ControlInput";
+import { Button } from "./actions";
 import { CalendarField } from "./CalendarField";
 import { SearchSelect, type SelectOption } from "./FormSelections";
 import { InlineFeedback } from "./feedback";
@@ -14,20 +16,29 @@ import "./registry.css";
 const empty = { materials: [] as string[], statuses: [] as string[], start: "", end: "", doctor: null as SelectOption | null };
 const unassigned = { id: "unassigned", name: "Unassigned" };
 
-function Directory({ category, selected, choose }: {
-  category: "pathologist" | "material"; selected: SelectOption | null; choose: (option: SelectOption | null) => void;
+const statusesList = Object.entries(labels).map(([id, name]) => ({ id, name }));
+
+function Directory({ category, filters, change }: {
+  category: "pathologist" | "material"; filters: typeof empty; change: (part: Partial<typeof empty>) => void;
 }) {
   const [term, setTerm] = useState("");
-  const { options, failed } = useChoices(category, term);
-  const staff = category === "pathologist";
-  const choices = [...(staff ? [unassigned] : []), ...options];
-  if (selected && !choices.some(option => option.id === selected.id)) choices.push(selected);
-  return <SearchSelect label={staff ? "Assigned pathologist" : "Add material"} options={choices}
-    error={failed ? "Choices unavailable. Try searching again." : undefined} onSearch={setTerm}
-    clearable={staff} value={selected?.id ?? ""} onChange={id => {
-      choose(choices.find(option => option.id === id) ?? null);
-      setTerm("");
-    }} />;
+  const { options, failed, loading } = useChoices(category, term);
+  const { doctor, materials } = filters;
+  const shared = { loading, onSearch: setTerm, clearable: true,
+    error: failed ? "Choices unavailable. Try searching again." : undefined };
+  // Retain committed labels separately from the bounded remote result set.
+  if (category === "material") {
+    const choices = [...options];
+    if (!term.trim()) for (const id of materials) {
+      if (!choices.some(option => option.id === id)) choices.unshift({ id, name: id });
+    }
+    return <SearchSelect {...shared} multiple limit={30} label="Material" placeholder="Select material"
+      clearLabel="Clear material filter" options={choices} value={materials} onChange={values => change({ materials: values })} />;
+  }
+  const choices = unassigned.name.toLowerCase().includes(term.trim().toLowerCase()) ? [unassigned, ...options] : [...options];
+  if (!term.trim() && doctor && !choices.some(option => option.id === doctor.id)) choices.push(doctor);
+  return <SearchSelect {...shared} label="Assigned pathologist" placeholder="Select pathologist"
+    options={choices} value={doctor?.id ?? ""} onChange={id => change({ doctor: choices.find(item => item.id === id) ?? null })} />;
 }
 
 type Navigation = { patient: (id: string) => void; report: (id: string) => void; prepare: (id: string) => void };
@@ -50,10 +61,10 @@ function Entry({ row, navigation }: { row: CaseRow; navigation: Navigation }) {
     <td><a href={destinationUrl({ page: "patient", id: row.patient_id })}
       onClick={event => follow(event, () => navigation.patient(row.patient_id))}>{name || "Patient record"}</a></td>
     <td>{row.received ? displayPatientDate(row.received) : "—"}</td>
-    <td>{row.specimen_count > 1 ? <details><summary>{row.materials[0]} +{row.specimen_count - 1}</summary>
+    <td>{row.specimen_count > 1 ? <details><summary><Icon name="chevron" size="small" />{row.materials[0]} +{row.specimen_count - 1}</summary>
       <ol>{row.materials.map((item, index) => <li key={index}>{item}</li>)}</ol></details> : row.materials[0] || "—"}</td>
     <td>{row.assigned_pathologist_id ? row.pathologist || "Assigned" : "Unassigned"}</td>
-    <td>{row.status ? <ReportStatusBadge status={row.status} /> : "Unavailable"}</td>
+    <td><ReportStatusBadge inline status={row.status} /></td>
     {["Slides", "Notes"].map(label => <td key={label}><span role="img" aria-label={label + " unavailable"}>—</span></td>)}
   </tr>;
 }
@@ -69,20 +80,21 @@ export function CasesRegistry({ active, navigation, restore }: {
   const [delay, defer] = useState(false);
   const [refresh, reload] = useState(0);
   const [expanded, expand] = useState(false);
+  const [reset, setReset] = useState(0);
   const [filters, update] = useState(empty);
   const [order, sort] = useState<Pick<Criteria, "sort" | "descending">>({ sort: "received", descending: true });
   const { doctor, materials, statuses } = filters;
   const start = calendarDate(filters.start);
   const end = calendarDate(filters.end);
-  const invalid = materials.length > 30 ? "Select up to 30 materials." :
-    (filters.start && !start) || (filters.end && !end) ? "Enter complete valid dates." :
+  const incomplete = (filters.start && !start) || (filters.end && !end);
+  const invalid =
     start && end && start > end ? "From must be on or before Until." :
     doctor && ((view === "mine" && doctor.id !== access.id) || (view === "unassigned" && doctor.id !== "unassigned"))
       ? "The assigned pathologist conflicts with this view. Change the view or remove the filter." :
     search.trim().split(/\s+/).length > 10 ? "Use up to ten search terms." : "";
   const { batch, error, loading, sentinel, earlier, back, load } = useRegistry({
     ...order, view, search, materials, statuses, start, end, assignee: doctor?.id ?? null,
-  }, active && !invalid && !composing, delay, refresh);
+  }, active && !incomplete && !invalid && !composing, delay, refresh);
 
   const target = useRef(0);
   useLayoutEffect(() => {
@@ -114,6 +126,8 @@ export function CasesRegistry({ active, navigation, restore }: {
       label: (key === "start" ? "From " : "Until ") + filters[key], remove: () => change({ [key]: "" }),
     })),
   ];
+  const clearAll = <Button variant="outlined" size="compact" icon="close" disabled={!chips.length}
+    onClick={() => { change(empty); setReset(reset + 1); }}>Clear all filters</Button>;
   const filtered = search.trim() || chips.length || view !== "all";
   return <section className="case-registry" aria-label="Case registry">
     <div className="case-controls" role="group" aria-label="Case view">
@@ -121,33 +135,42 @@ export function CasesRegistry({ active, navigation, restore }: {
         <Button key={item} variant="ghost" aria-pressed={view === item} onClick={() => { defer(false); setView(item); }}>
           {{ mine: "My cases", all: "All cases", unassigned: "Unassigned" }[item]}</Button>)}
     </div>
-    <form className="case-controls" role="search" onSubmit={event => {
+    <form className="case-controls" role="search" autoComplete="off" onSubmit={event => {
       event.preventDefault();
       if (!composing) { defer(false); reload(refresh + 1); }
     }}>
-      <div className="field"><input type="search" autoComplete="off" aria-label="Search cases" placeholder="Search cases..." maxLength={160} value={search}
+      <div className="field"><ControlInput searchIcon type="search" aria-label="Search cases" placeholder="Search cases..."
+        maxLength={160} value={search} clearLabel="Clear search"
+        clear={search ? () => { compose(false); defer(false); setSearch(""); } : undefined}
         onCompositionStart={() => compose(true)} onCompositionEnd={() => compose(false)}
         onChange={event => { defer(true); setSearch(event.target.value); }} /></div>
-      {search && <IconButton label="Clear search" type="button" icon="close" onClick={() => { defer(false); setSearch(""); }} />}
-      <Button type="button" variant="outlined" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-        Filters{chips.length ? " (" + chips.length + ")" : ""}</Button>
+      <Button type="button" variant="outlined" icon="filters" aria-expanded={expanded} aria-controls="case-filters"
+        onClick={() => expand(!expanded)}>
+        Filters{chips.length ? " (" + chips.length + ")" : ""}<Icon name="dropdown" size="small" /></Button>
     </form>
-    {expanded && <div className="case-filters">
-      <Directory category="pathologist" selected={doctor} choose={doctor => change({ doctor })} />
-      <Directory category="material" selected={null} choose={item => {
-        if (item && !materials.includes(item.id)) change({ materials: [...materials, item.id] });
-      }} />
-      {(["start", "end"] as const).map(key => <CalendarField key={key} label={key === "start" ? "From" : "Until"}
-        value={filters[key]} today={todayCalendar(true)} onChange={text => change({ [key]: text })} />)}
-      {clinical && <fieldset className="case-controls"><legend>Report status</legend>
-        {Object.entries(labels).map(([code, label]) => <label key={code}><input type="checkbox"
-          checked={statuses.includes(code)} onChange={() => toggle(code)} /> {label}</label>)}</fieldset>}
-    </div>}
-    {(expanded || chips.length > 0) && <div className="case-controls">
+    <div id="case-filters" hidden={!expanded}>
+      {expanded && <div key={reset} className="case-filters">
+        <Directory category="pathologist" filters={filters} change={change} />
+        <Directory category="material" filters={filters} change={change} />
+        {clinical && <SearchSelect label="Report status" multiple selectOnly clearable placeholder="Select status"
+          options={statusesList} value={statuses} onChange={values => change({ statuses: values })} />}
+        {(["start", "end"] as const).map(key => {
+          const label = key === "start" ? "From" : "Until";
+          return <CalendarField compact key={key} label={label} pickerLabel={`Open ${label} calendar`}
+            pickerRange={key === "end" ? { min: start || undefined } : { max: end || undefined }}
+            value={filters[key]} today={todayCalendar(true)} onChange={text => change({ [key]: text })} />;
+        })}
+        {clearAll}
+      </div>}
+    </div>
+    {chips.length > 0 && <div className="case-controls">
       {chips.map(({ label, remove }, i) => <Button key={i} variant="secondary" size="compact" icon="close"
         aria-label={"Remove " + label} onClick={remove}>{label}</Button>)}
-      <Button variant="contextual" disabled={!chips.length} onClick={() => change(empty)}>Clear all filters</Button>
+      {!expanded && clearAll}
     </div>}
+    {batch && !error && <span className="registry-count" aria-live={batch.earlier || batch.cursor ? "off" : "polite"}>
+      {batch.rows.length} matching {batch.rows.length === 1 ? "case" : "cases"}{batch.earlier || batch.cursor ? " in view" : ""}
+    </span>}
     {invalid && <InlineFeedback meaning="warning" title={invalid} />}
     {batch?.earlier && <div ref={earlier}><Button variant="contextual" disabled={loading} onClick={back}>
       Load earlier cases</Button></div>}
@@ -165,7 +188,7 @@ export function CasesRegistry({ active, navigation, restore }: {
     <div ref={sentinel} className="case-controls">
       {error ? <InlineFeedback meaning="error" title={error}><Button onClick={load}>Retry</Button></InlineFeedback> :
         <span role="status">{loading ? batch ? "Loading more cases…" : filtered ? "Searching cases…" : "Loading cases…" :
-          batch ? batch.rows.length ? batch.rows.length + " loaded" + (batch.cursor ? "" : " · End of results") :
+          batch ? batch.rows.length ? batch.cursor ? "" : "End of results" :
             filtered ? "No matching cases." : "No accessible registered cases." : ""}</span>}
       {!error && batch?.cursor && <Button variant="contextual" disabled={loading} onClick={load}>Load more</Button>}
     </div>

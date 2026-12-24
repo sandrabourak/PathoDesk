@@ -21,6 +21,7 @@
   --action-foreground: #ffffff;
   --hover-neutral: #f5f5f7;
   --pressed-neutral: #ededf0;
+  --feedback-revision: #654097;
   --feedback-error: #8d2939;
   --feedback-error-surface: #fbebee;
   --feedback-warning: #594211;
@@ -58,6 +59,7 @@
   --period-scrollbar: #626d80;
   --period-scrollbar-hover: #7c879a;
   --action-foreground: #171719;
+  --feedback-revision: #dec3ff;
   --feedback-error: #ffc0c9;
   --feedback-error-surface: #44252c;
   --feedback-warning: #f8d990;

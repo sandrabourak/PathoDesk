@@ -134,16 +134,40 @@ export function StandardSelect({ placeholder = "Choose…", options, value, defa
 
 export type SelectOption = { id: string; name: string };
 
-export function SearchSelect({ onSearch, label, options, value, onChange, required, disabled, clearable, error }: {
-  onSearch?: (text: string) => void; label: string; options: readonly SelectOption[]; value: string; onChange: (id: string) => void;
-  required?: boolean; disabled?: boolean; clearable?: boolean; error?: string;
-}) {
+type SelectionProps = {
+  label: string; options: readonly SelectOption[]; required?: boolean; disabled?: boolean;
+  clearable?: boolean; error?: string; placeholder?: string; clearLabel?: string;
+  onSearch?: (text: string) => void; loading?: boolean;
+} & ({ value: string; onChange: (id: string) => void; multiple?: false } |
+  { multiple: true; value: string[]; onChange: (ids: string[]) => void; limit?: number; selectOnly?: boolean });
+
+export function SearchSelect(props: SelectionProps) {
+  const { label, options, onSearch, loading, required, disabled, clearable, error, placeholder, clearLabel } = props;
   const [query, setQuery] = useState<string>();
-  const selected = options.find(option => option.id === value);
+  const values = props.multiple ? props.value : props.value ? [props.value] : [];
+  const selected = options.find(option => option.id === values[0]);
+  const summary = values.length > 1 ? `${values.length} selected` : selected?.name ?? "";
+  function reset() {
+    setQuery(undefined);
+    onSearch?.("");
+  }
   return <SearchableField selector label={label} suggestionsLabel={`${label} options`}
-    catalog={options} selected={selected} value={query ?? selected?.name ?? ""} onEdit={text => { setQuery(text); onSearch?.(text); }}
-    onFinish={() => { setQuery(undefined); onSearch?.(""); }} onCancel={() => { setQuery(undefined); onSearch?.(""); }}
-    onSelect={option => { onChange(option.id); setQuery(undefined); }}
+    catalog={options} selected={selected} value={query ?? summary}
+    selection={{ query, placeholder, remote: !!onSearch, loading, clearLabel,
+      selectOnly: props.multiple && props.selectOnly,
+      atLimit: props.multiple && !!props.limit && values.length >= props.limit,
+      multiple: props.multiple ? option => values.includes(option.id) : undefined }}
+    onEdit={text => { setQuery(text); onSearch?.(text); }}
+    onFinish={reset} onCancel={reset}
+    onSelect={({ id }) => {
+      if (props.multiple) props.onChange(values.includes(id) ? values.filter(value => value !== id) : [...values, id]);
+      else props.onChange(id);
+      reset();
+    }}
     required={required} disabled={disabled} error={error}
-    clear={clearable ? () => { onChange(""); setQuery(undefined); } : undefined} />;
+    clear={clearable && (values.length || query) ? () => {
+      reset();
+      if (props.multiple) props.onChange([]);
+      else props.onChange("");
+    } : undefined} />;
 }

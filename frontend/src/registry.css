@@ -1,4 +1,17 @@
+.workspace-heading.cases-heading { align-items: center; margin-bottom: var(--space-4); }
+.cases-heading .shell-page-heading { margin: 0; }
+.registry-count { font-size: var(--type-secondary); color: var(--text-secondary); }
+.case-controls button[aria-expanded=true] { background: var(--selection-surface); }
+.case-controls button[aria-expanded=true] .lucide-chevron-down { transform: rotate(180deg); }
+.inline-report-status { display: inline-flex; gap: var(--space-1); align-items: center; vertical-align: middle; color: var(--text-secondary); }
+.inline-report-status svg { flex: none; }
+.inline-report-status[data-tone=info] { color: var(--feedback-info); }
+.inline-report-status[data-tone=warning] { color: var(--feedback-warning); }
+.inline-report-status[data-tone=revision] { color: var(--feedback-revision); }
+.inline-report-status[data-tone=success] { color: var(--feedback-success-text); }
+.inline-report-status[data-tone=error] { color: var(--feedback-error); }
 .case-registry {
+  container-type: inline-size;
   overflow-anchor: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -19,9 +32,15 @@
 .case-filters {
   display: grid;
   gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
 }
-.case-filters fieldset { grid-column: 1 / -1; border: 0; padding: 0; margin: 0; min-width: 0; }
+.case-filters > button { justify-self: end; align-self: end; }
+.case-filters .calendar-field { min-width: 0; }
+.case-filters > .strict-selector + .calendar-field { grid-column: 1; }
+.case-filters .field-help:has(.visually-hidden) { position: absolute; }
+@container (width < 50rem) { .case-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (width < 34rem) { .case-filters { grid-template-columns: minmax(0, 1fr); } }
 .case-filters label { font-size: var(--type-table); }
 .registry-table { overflow-anchor: none; overflow-x: auto; min-width: 0; }
 .registry-table table {
@@ -49,8 +68,12 @@
 .registry-table tbody tr { cursor: pointer; }
 .registry-table tbody tr:nth-child(even) { background: var(--table-stripe); }
 .registry-table tbody tr:is(:hover, :focus-within) { background: var(--selection-surface); }
-.registry-table a, .registry-table .case-accession { color: var(--contextual-action-foreground); text-decoration: underline; text-underline-offset: .15em; }
+.registry-table a, .registry-table .case-accession { color: var(--contextual-action-foreground); text-decoration: none; font-weight: var(--weight-semibold); text-underline-offset: .15em; }
 .registry-table :is(a, summary, button) { scroll-margin-block: 3rem; }
 .registry-table :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.registry-table summary { cursor: pointer; }
+.registry-table :is(a, .case-accession):is(:hover, :focus-visible) { text-decoration: underline; }
+.registry-table summary { cursor: pointer; list-style: none; }
+.registry-table summary::-webkit-details-marker { display: none; }
+.registry-table summary svg { vertical-align: middle; margin-inline-end: var(--space-1); }
+.registry-table details[open] summary svg { transform: rotate(90deg); }
 .registry-table ol { margin: var(--space-1); padding-inline-start: 1.5rem; }

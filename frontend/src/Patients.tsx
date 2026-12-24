@@ -159,7 +159,7 @@ export function PatientSearch({ select, register, persistent = false, active = t
   }, [submitted, persistent, active]);
 
   return <section className="panel patient-panel" aria-label="Patient search">
-    <form className="form-stack" onSubmit={event => {
+    <form className="form-stack" autoComplete="off" onSubmit={event => {
       event.preventDefault();
       activeSearch.current?.abort();
       setPatients(null);

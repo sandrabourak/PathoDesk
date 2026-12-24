@@ -1,12 +1,13 @@
 import { OptionRow, scrollOption, useOptionPanel } from "./OptionPanel";
-import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ComponentPropsWithRef } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { SpecimenName } from "./report";
-import { IconButton } from "./actions";
+import { ControlInput, type ControlProps } from "./ControlInput";
 import { Field, Icon } from "./ui";
 
-function SelectorInput({ periodIcon, ...props }: ComponentPropsWithRef<"input"> & { periodIcon?: boolean }) {
+function SelectorInput({ periodIcon, ...props }: ControlProps & { periodIcon?: boolean }) {
+  if (!periodIcon) return <ControlInput {...props} dropdown />;
   return <span className="selector-input">
-    <Icon name={periodIcon ? "chevron" : "search"} size="small" />
+    <Icon name="chevron" size="small" />
     <input {...props} />
   </span>;
 }
@@ -59,23 +60,28 @@ export function SpecimenNameField({ value, catalog, onEdit, onSelect }: {
 }
 
 export function SearchableField<T extends { name: string }>({ label, suggestionsLabel, value, catalog, onEdit, onSelect, onFinish, onCancel,
-  selector, error, required, disabled, clear, selected, period }: {
+  selector, error, required, disabled, clear, selected, period, selection }: {
   label: string; suggestionsLabel: string; value: string; catalog: readonly T[];
   onEdit: (name: string) => void; onSelect: (entry: T) => void;
   onFinish?: () => void; onCancel?: () => void;
   selector?: boolean; error?: string; required?: boolean; disabled?: boolean;
   clear?: () => void; selected?: T;
+  selection?: {
+    placeholder?: string; remote?: boolean; loading?: boolean; query?: string; clearLabel?: string;
+    multiple?: (entry: T) => boolean; selectOnly?: boolean; atLimit?: boolean;
+  };
   period?: { filter: (entry: T) => boolean; commit: () => void; numeric?: boolean };
 }) {
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [firstVisible, setFirstVisible] = useState(0);
+  const selectorRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const initialPeriod = useRef<number | null>(null);
-  const query = value.trim().toLowerCase().replace(/\s+/g, " ");
+  const query = (selection ? selection.query ?? "" : value).trim().toLowerCase().replace(/\s+/g, " ");
   const matches = period ? (open ? catalog.filter(period.filter).map(entry => ({ entry, rank: 0 })) : []) : catalog.map(entry => ({ entry, rank: selector
-    ? (entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
+    ? (selection?.remote || entry.name.toLowerCase().includes(query) ? 0 : Infinity) : score(entry.name.toLowerCase(), query) }))
     .filter(item => Number.isFinite(item.rank))
     .sort((a, b) => a.rank - b.rank || (query ? a.entry.name.length - b.entry.name.length : 0)
       || a.entry.name.localeCompare(b.entry.name));
@@ -123,16 +129,30 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
   }
 
   function choose(entry: T) {
+    if (selection?.atLimit && !selection.multiple?.(entry)) return;
     onSelect(entry);
+    if (selection?.multiple) {
+      if (selection.remote) {
+        setActive(-1);
+        requestAnimationFrame(() => {
+          if (selectorRef.current === document.activeElement) selectorRef.current?.select();
+        });
+      }
+      return;
+    }
     setOpen(false);
     setActive(-1);
   }
 
-  return <div className={`specimen-name-field${selector ? " strict-selector" : ""}${period?.numeric ? " period-year" : ""}`}>
-    <Field label={label} hiddenLabel={Boolean(period)} error={error} required={required}
-      action={clear && selected ? <IconButton icon="close" size="compact" label={`Clear ${label}`} disabled={disabled} onClick={clear} /> : undefined}>
-      <Control {...(period ? { periodIcon: true } : {})} role="combobox" aria-autocomplete="list" aria-expanded={visible} disabled={disabled}
-      aria-required={required} placeholder={selector && !period ? "Search…" : undefined} inputMode={period?.numeric ? "numeric" : undefined}
+  return <div onBlur={event => {
+    if (selection && !event.currentTarget.contains(event.relatedTarget)) onFinish?.();
+  }} className={`specimen-name-field${selector ? " strict-selector" : ""}${period?.numeric ? " period-year" : ""}`}>
+    <Field label={label} hiddenLabel={Boolean(period)} error={error} required={required}>
+      <Control {...(period ? { periodIcon: true } : selector ? {
+        ref: selectorRef, searchIcon: !selection?.selectOnly, clear, clearLabel: selection?.clearLabel ?? `Clear ${label}`,
+        readOnly: selection?.selectOnly, maxLength: selection?.remote ? 160 : undefined,
+      } : {})} role="combobox" aria-autocomplete={selection?.selectOnly ? "none" : "list"} aria-expanded={visible} disabled={disabled}
+      aria-required={required} placeholder={selector && !period ? selection?.placeholder ?? "Search…" : undefined} inputMode={period?.numeric ? "numeric" : undefined}
       aria-controls={visible ? listId : undefined}
       aria-activedescendant={visible && active >= first && active < last ? `${listId}-${active}` : undefined}
       autoComplete="off" value={value}
@@ -142,7 +162,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
         if (selector && !open) openSelector(event.currentTarget);
         else setOpen(true);
       }}
-      onBlur={() => { setOpen(false); setActive(-1); onFinish?.(); }}
+      onBlur={() => { setOpen(false); setActive(-1); if (!selection) onFinish?.(); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") {
@@ -165,7 +185,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           setActive(next);
           scrollToOption(next);
         }
-        if (event.key === "Enter" && visible && matches[active]) {
+        if ((event.key === "Enter" || (selection?.selectOnly && event.key === " ")) && visible && matches[active]) {
           event.preventDefault();
           choose(matches[active].entry);
         } else if (event.key === "Enter" && (period || onFinish && !selector || selector && visible)) {
@@ -176,7 +196,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
           else if (!selector) onFinish?.();
         }
       }} /></Field>
-    {visible && <ul ref={bindPanel} id={listId} popover="manual" className="selection-panel" role="listbox" aria-label={suggestionsLabel} onScroll={event => {
+    {visible && <ul ref={bindPanel} id={listId} popover="manual" className="selection-panel" role="listbox" aria-multiselectable={selection?.multiple ? true : undefined} aria-label={suggestionsLabel} onScroll={event => {
       if (!virtual) return;
       const list = event.currentTarget;
       const height = list.querySelector('[role="option"]')?.getBoundingClientRect().height;
@@ -187,10 +207,11 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
         const index = first + position;
         return <OptionRow key={index} id={`${listId}-${index}`}
           aria-posinset={virtual ? index + 1 : undefined} aria-setsize={virtual ? matches.length : undefined}
-          active={index === active} selected={selected === entry} onChoose={() => choose(entry)}>{entry.name}</OptionRow>;
+          aria-disabled={selection?.atLimit && !selection.multiple?.(entry) || undefined}
+          active={index === active} selected={selection?.multiple?.(entry) ?? selected === entry} onChoose={() => choose(entry)}>{entry.name}</OptionRow>;
       })}
       {last < matches.length && <li role="presentation" className="year-spacer" style={{ "--spacer-rows": matches.length - last } as CSSProperties} />}
     </ul>}
-    {selector && visible && matches.length === 0 && <p className="selector-empty" role="status">No matching options.</p>}
+    {selector && visible && !error && (selection?.loading || !matches.length) && <p className="selector-empty" role="status">{selection?.loading ? "Loading choices..." : "No matching options."}</p>}
   </div>;
 }

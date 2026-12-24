@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "./actions";
 import { calendarDate, dateCandidates, displayPatientDate, editPatientDate, pastedPatientDate } from "./patientRegistration";
+import { ControlInput } from "./ControlInput";
 import { Field, Modal } from "./ui";
 import { SearchableField } from "./SpecimenNameField";
 
@@ -128,8 +129,8 @@ function CalendarPicker({ selected, today, min, max, clear, close, choose, ancho
 }
 
 export function CalendarField({ label, pickerLabel = "Open calendar", name, value, today, min = "0001-01-01",
-  max = "9999-12-31", required, nativeRequired, error, onChange, onInvalid, validate }: {
-  label: string; pickerLabel?: string; name?: string; value: string; today: string; min?: string; max?: string;
+  max = "9999-12-31", required, nativeRequired, error, onChange, onInvalid, validate, compact, pickerRange }: {
+  pickerRange?: { min?: string; max?: string }; compact?: boolean; label: string; pickerLabel?: string; name?: string; value: string; today: string; min?: string; max?: string;
   required?: boolean; nativeRequired?: boolean; error?: string; onChange: (value: string) => void;
   onInvalid?: (message: string) => void; validate?: (date: string) => string | undefined;
 }) {
@@ -140,8 +141,17 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
   const inputRef = useRef<HTMLInputElement>(null);
   const rejectedSeparator = useRef<string | undefined>(undefined);
 
+  useLayoutEffect(() => {
+    if (!value) {
+      setLocalError("");
+      setCandidates([]);
+      rejectedSeparator.current = undefined;
+    }
+  }, [value]);
+
   function commit(date: string) {
     rejectedSeparator.current = undefined;
+    setComposition(undefined);
     setCandidates([]);
     setLocalError("");
     onChange(date ? displayPatientDate(date) : "");
@@ -171,6 +181,7 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
   }
   function edit(text: string) {
     rejectedSeparator.current = undefined;
+    setComposition(undefined);
     setCandidates([]);
     setLocalError(/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(text) ? check(text) : "");
     onChange(text);
@@ -192,9 +203,10 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
     }
   }
   return <div className="calendar-field">
-    <Field label={label} required={required} error={error || localError} help="DD.MM.YYYY"
+    <Field label={label} required={required} error={error || localError} help={compact ? <span className="visually-hidden">DD.MM.YYYY</span> : "DD.MM.YYYY"}
       action={<IconButton icon="calendar" size="compact" label={pickerLabel} onClick={() => setOpen(true)} />}>
-      <input ref={inputRef} name={name} inputMode="numeric" required={nativeRequired}
+      <ControlInput ref={inputRef} name={name} clearLabel={`Clear ${label} date`}
+        clear={compact && !required && !nativeRequired && (value || composition || localError) ? () => commit("") : undefined} inputMode="numeric" required={nativeRequired}
         placeholder="DD.MM.YYYY" value={composition ?? value}
         onChange={event => {
           const input = event.currentTarget;
@@ -242,7 +254,8 @@ export function CalendarField({ label, pickerLabel = "Open calendar", name, valu
         inputRef.current?.focus();
       }}>{displayPatientDate(date)}</Button>)}
     </div>}
-    {open && <CalendarPicker anchor={inputRef} selected={calendarDate(value)} today={today} min={min} max={max}
+    {open && <CalendarPicker anchor={inputRef} selected={calendarDate(value)} today={today}
+      min={pickerRange?.min ?? min} max={pickerRange?.max ?? max}
       clear={required || nativeRequired ? undefined : () => commit("")}
       close={() => setOpen(false)} choose={date => { if (!check(date)) { commit(date); setOpen(false); } }} />}
   </div>;

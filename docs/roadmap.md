@@ -135,7 +135,8 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
   - **13.3B — Forms, dates, dropdowns, validation and dialogs.** [Owner accepted at `44d17d4`](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
   - **13.3C — Semantic feedback, notifications and operation states.** [Implemented for owner review](PHASE_13_INTERACTION_COMPONENTS.md#phase-133c-feedback).
 - **13.4 - Application shell and navigation.** Owner accepted at `7b3bcd2`.
-- **13.5 - [Cases registry reference page](cases-registry.md).** Implemented, awaiting owner acceptance.
+- **13.5 - [Cases registry reference page](cases-registry.md).** The owner approved the presentation and interactions at `6478040`. Final acceptance remains open.
+  - **13.5A - Cases registry refinement.** Implemented, awaiting owner acceptance. Shared filter controls, inline statuses, date ranges, calendar placement and bounded result feedback.
 - **13.6 — Clinical workspace migration.**
 - **13.7 — Administrative workspace migration.**
 - **13.8 — Advanced interactions and workflow efficiency.**
