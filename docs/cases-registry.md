@@ -1,8 +1,8 @@
 # Cases registry · Phase 13.5
 
-Phase 13.5A implemented, awaiting owner acceptance. The owner approved the layout, density,
-striping, column distribution, navigation and interactions at `6478040`. Final registry acceptance
-remains open. Slides (FD13-01) and shared notes (FD13-03) remain unavailable.
+Phase 13.5 is complete. The owner accepted the full Cases registry, including Phase 13.5C
+and the final date-filter layout at `b04d67e530eb6ca4db318c99c4356749a4a31e38`.
+Slides (FD13-01) and shared notes (FD13-03) remain unavailable.
 
 ## Using Cases
 
@@ -190,7 +190,7 @@ restricted PostgreSQL role and Keycloak) verified totals for views, search and a
 filter. Sorting and continuation requested rows without requesting another total. Focused
 browser regressions cover missing-route guidance, recovery, pointer and keyboard selection,
 calendar anchoring, and control alignment across all four appearances and representative
-desktop and laptop widths. Phase 13.5C is implemented and awaiting owner acceptance.
+desktop and laptop widths.
 
 
 The owner verified the exact count correction and accepted date-filter behavior. The final
@@ -199,5 +199,5 @@ The label, mode selector, and date controls share a compact row when the workspa
 Each input wraps with its calendar trigger, and range labels stay beside their inputs.
 Clear all filters aligns to the right of its line. Browser checks covered both modes across
 400?1920 CSS px, expanded, compact, and hidden navigation, all four appearances and reading
-presets, keyboard selection, clearing, and viewport-bounded calendars. Phase 13.5C remains
-awaiting owner acceptance of the refined layout.
+presets, keyboard selection, clearing, and viewport-bounded calendars. The owner accepted
+the final layout and closed Phase 13.5C and Phase 13.5 in full.

@@ -135,10 +135,10 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
   - **13.3B — Forms, dates, dropdowns, validation and dialogs.** [Owner accepted at `44d17d4`](PHASE_13_INTERACTION_COMPONENTS.md#phase-133b-form-controls).
   - **13.3C — Semantic feedback, notifications and operation states.** [Implemented for owner review](PHASE_13_INTERACTION_COMPONENTS.md#phase-133c-feedback).
 - **13.4 - Application shell and navigation.** Owner accepted at `7b3bcd2`.
-- **13.5 - [Cases registry reference page](cases-registry.md).** The owner approved the presentation and interactions at `6478040`. Final acceptance remains open.
-  - **13.5A - Cases registry refinement.** Implemented, awaiting owner acceptance. Shared filter controls, inline statuses, date ranges and calendar placement.
-  - **13.5B - Final Cases registry corrections.** Owner review passed 16 of 22 checks. Date filtering (9/9), case-insensitive search (3/3), and appearance (4/4) passed. The six exact-count checks were blocked by the stale running backend. [Registry verification](cases-registry.md#phase-135b-corrections).
-  - **13.5C - Targeted final corrections.** Implemented, awaiting owner acceptance. Restored count retrieval in the regular runtime, added restart guidance for stale backends, and replaced the date-mode dropdown with accessible segments. [Live verification](cases-registry.md#phase-135c-targeted-corrections).
+- **13.5 - [Cases registry reference page](cases-registry.md).** Completed and owner accepted through Phase 13.5C at `b04d67e530eb6ca4db318c99c4356749a4a31e38`.
+  - **13.5A - Cases registry refinement.** Completed within the accepted Phase 13.5 scope. Shared filter controls, inline statuses, date ranges and calendar placement.
+  - **13.5B - Final Cases registry corrections.** Initial owner review passed 16 of 22 checks. Date filtering (9/9), case-insensitive search (3/3), and appearance (4/4) passed. The stale running backend blocked the six exact-count checks during that review. The owner verified the count correction in Phase 13.5C. [Registry verification](cases-registry.md#phase-135b-corrections).
+  - **13.5C - Targeted final corrections.** Completed and owner accepted, including the final compact date-filter layout. Restored count retrieval in the regular runtime, added restart guidance for stale backends, and replaced the date-mode dropdown with accessible segments. [Live verification](cases-registry.md#phase-135c-targeted-corrections).
 - **13.6 — Clinical workspace migration.**
 - **13.7 — Administrative workspace migration.**
 - **13.8 — Advanced interactions and workflow efficiency.**
