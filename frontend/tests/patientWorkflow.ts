@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 export function editorMetadataValue(page: Page, label: string) {
-  return page.locator(".editor-metadata-values > div").filter({
+  return page.locator(".report-context dl > div").filter({
     has: page.getByText(label, { exact: true }),
   }).locator("dd");
 }

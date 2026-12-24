@@ -442,3 +442,58 @@ use emerald, amended and appended use violet and cancelled uses error red. Withh
 unknown status carries no implied lifecycle state. Other workspaces retain their badges.
 Follow the [Cases interaction rules](cases-registry.md) for compact filters, bounds and
 window counts. Implementation awaits owner acceptance.
+
+
+## Phase 13.6A report editor workspace
+
+**Implemented, awaiting owner acceptance.** The owner accepted all of Phase 13.5, including
+the final date-filter layout at `b04d67e530eb6ca4db318c99c4356749a4a31e38`.
+The Phase 13.6A visual reference is the owner-supplied
+`docs/design/approved-references/ui-components/example-layout-report-editor.png`.
+Its illustrative dimensions and colors yield to the approved tokens and shared controls.
+
+- **Header.** The guarded Cases breadcrumb carries the accession once. Report editor is the page
+  heading. Inline lifecycle status, preview, history and applicable revision actions remain at
+  the top. The native overflow popover exposes Discard working draft when editing is available
+  and opens the existing confirmation. Patient & case remains labeled and keyboard accessible.
+  Case creation remains in the Cases workflow.
+- **Navigation.** Initial editor entry, direct report URLs and refresh hide the shell rail. The
+  existing toggle operates on an editor-session override. The saved preference resumes after
+  successful navigation away. Editor actions, report switching and canceled navigation preserve
+  the local choice.
+- **Writing and context.** The workspace allocates a right-hand panel to read-only patient and
+  case details and existing assignment actions when the available writing area can accommodate
+  it. The panel defaults closed in constrained workspaces and opens as a full-width disclosure
+  above writing. The header carries patient name, identifier and birth date while the panel is
+  closed. Patient navigation, case correction and assignment use existing guarded handlers.
+- **Footer and warnings.** Save, review transitions and finalization share a compact sticky footer
+  with the authoritative save state. The workspace reserves the measured footer height for
+  scrolling focused fields into view. The persistent editor displays a synthetic-data notice.
+  Storage risks, recovery, lease, concurrency and clinical warnings retain their existing paths.
+- **Clinical fields.** Existing section order, specimen context, template handoff and text
+  ownership are preserved. The editable field outlines and its label gains emphasis while focus
+  is within the field, including its template action. Native textarea growth and manually set
+  height remain in use. Changing available width triggers the existing resize measurement.
+
+### Integrated formatting toolbar
+
+The owner approved an integrated active-field toolbar for bold, italic, underline, lists,
+undo and redo. Functional formatting remains pending under [FD13-08](PHASE_13_FUNCTIONAL_DEPENDENCIES.md).
+The [editor model](../frontend/src/report.ts) and [draft serializer](../frontend/src/draftSerialization.ts)
+store plain strings. Template replacement and [backend draft validation](../pathodesk/drafts.py)
+use exact UTF-16 offsets and check the inserted text. A lossless design needs an approved
+representation and range semantics for drafts, history, immutable snapshots, browser and
+plain-text previews, print/export, and FHIR. It also needs selection, clipboard and undo rules
+across formatting, template insertion and autosave. The editor continues to use native textareas.
+
+
+### Verification
+
+Fifteen focused Playwright regressions passed with synthetic fixtures. They covered report entry
+and history, local sidebar state, read-only and assignment behavior, save confirmation and
+recovery, review and signing actions, amendment entry, template ownership, autosizing and manual
+resizing, responsive context and footer layout, and document preview and PDF output. The layout
+checks exercised all four appearances and reading presets across representative desktop, laptop
+and narrow workspaces. TypeScript, the production build and Git whitespace checks passed.
+Vite still reports the existing bundle-size and Lucide module-directive warnings. Backend,
+database and FHIR contracts were outside the application changes in this phase.

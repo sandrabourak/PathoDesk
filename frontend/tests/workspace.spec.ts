@@ -396,6 +396,7 @@ test("renders conditional elements and Escape leaves existing report text unchan
 test("warns before replacing an unsaved draft and exposes the read-only library", async ({ page }) => {
   await openExample(page);
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic unsaved change.");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("button", { name: "Templates", exact: true }).click();
   const library = page.getByRole("dialog", { name: "Template library" });
   await expect(library.getByText("General gastrointestinal mucosal biopsy - gross description", { exact: true })).toBeVisible();

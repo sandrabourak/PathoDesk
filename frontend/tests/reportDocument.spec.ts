@@ -43,6 +43,7 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await page.getByRole("button", { name: "Remove specimen" }).click();
   const removal = page.getByRole("dialog", { name: "Remove specimen" });
   await removal.getByRole("button", { name: "Remove specimen" }).click();
+  await page.getByRole("button", { name: "Patient & case" }).click();
   await page.getByRole("button", { name: "Open patient record" }).click();
   await page.getByRole("button", { name: "Edit patient details" }).click();
   const demographics = page.getByRole("dialog", { name: "Edit patient details" });
@@ -52,6 +53,7 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await expect(page.getByRole("heading", { name: "Synthetic Very Long Forename Example-Familyname-With-Several-Established-Components" })).toBeVisible();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
   await page.getByRole("region", { name: "Recently opened cases" }).getByRole("button", { name: /Open report/ }).click();
+  await page.getByRole("button", { name: "Patient & case" }).click();
   await editCaseDetails(page, { "Requesting service": "Synthetic consultation service" });
   await page.getByRole("combobox", { name: "Specimen name" }).fill(
     "Synthetic gastric specimen with a deliberately long descriptive name",
@@ -149,6 +151,7 @@ test("a delayed validation cannot make a replacement draft printable", async ({ 
   await expect(page.locator("#root")).toBeHidden();
   await page.emulateMedia({ media: "screen" });
   await dialog.getByRole("button", { name: "Back to report" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await registerPatient(page, "Synthetic", "Preview replacement");
   const creation = await newReportForm(page, "SYN-PREVIEW-NEW-CASE");
   await creation.getByRole("button", { name: "Create", exact: true }).click();

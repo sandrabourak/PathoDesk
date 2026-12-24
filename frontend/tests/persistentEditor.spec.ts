@@ -324,7 +324,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
     revision: 1, templates: {},
     draft: { id: report, patient: { id: patient, given_names: "Synthetic", family_name: "Persistence",
       birth_date: "1980-05-12", identifiers: person.identifiers, administrative_gender: null },
-    case: { ...registeredCase, specimens, requesting_service: null, requesting_physician: null },
+    case: { ...registeredCase, specimens, requesting_service: null, requesting_physician: "Synthetic " + "Referral".repeat(22) },
     reporting_pathologist: "", pathologist_title: null, report_date: null, signature: null, finalized_at: null,
     sections: { diagnosis: "Synthetic diagnosis for review.", clinical_information: "", comments: "" },
     diagnosis_review_required: true, template_contributions: [], is_example: false },
@@ -337,6 +337,10 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   let failRenewal = false;
   let caseTimestamp = registeredCase.modified_at;
   let released = 0;
+  let saveRequests = 0;
+  let holdManualSave = false;
+  let releaseSave!: () => void;
+  const firstSave = new Promise<void>(resolve => { releaseSave = resolve; });
   const temporary: string[] = [];
   page.on("request", request => {
     if (/\/api\/(patients|reports)/.test(request.url())) temporary.push(request.url());
@@ -397,6 +401,8 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
       const submitted = route.request().postDataJSON();
       expect(submitted.revision).toBe(saved.revision);
       expect(submitted.lease_id).toBe(leaseId);
+      saveRequests++;
+      if (holdManualSave) await firstSave;
       if (unavailable) return route.abort("connectionreset");
       if (stale) return route.fulfill({ status: 409, json: { detail: { code: "stale_draft_revision" } } });
       saved = { ...saved, draft: submitted.draft, revision: saved.revision + 1 };
@@ -410,6 +416,26 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Persistence" }).click();
   await page.getByRole("button", { name: "Open report SYN-2026-01" }).click();
+  await expect(page.getByText("Synthetic data only.", { exact: true })).toBeVisible();
+  await expect(page.getByText("PostgreSQL storage.")).toHaveCount(0);
+  const context = page.getByRole("button", { name: "Patient & case" });
+  await page.setViewportSize({ width: 420, height: 720 });
+  await expect(context).toHaveAttribute("aria-expanded", "false");
+  await context.click();
+  const panel = page.getByRole("complementary", { name: "Patient and case context" });
+  await expect(panel).toContainText("Referral".repeat(22));
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const overflow = page.getByRole("button", { name: "More report actions" });
+  await overflow.press("Enter");
+  const discard = page.getByRole("button", { name: "Discard working draft" });
+  await expect(discard).toBeFocused();
+  await discard.press("Escape");
+  await expect(overflow).toBeFocused();
+  await expect(discard).toBeHidden();
+  await overflow.click();
+  await page.getByRole("heading", { name: "Report editor" }).click();
+  await expect(discard).toBeHidden();
   await page.getByRole("button", { name: "Acknowledge Diagnosis review" }).click();
   await expect(page.getByText("Shared across the report", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Correct specimen details" }).click();
@@ -459,8 +485,17 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   expect(promotionAttempts).toBe(1);
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic saved content.");
-  await page.getByRole("button", { name: "Save draft" }).click();
+  const saveButton = page.getByRole("button", { name: "Save draft" });
+  const savesBeforeManual = saveRequests;
+  holdManualSave = true;
+  await saveButton.click();
+  await expect(saveButton).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByText("All changes saved")).toHaveCount(0);
+  await expect.poll(() => saveRequests).toBe(savesBeforeManual + 1);
+  holdManualSave = false;
+  releaseSave();
   await expect(page.getByText("All changes saved")).toBeVisible();
+  expect(saveRequests).toBe(savesBeforeManual + 1);
   expect(saved.draft.sections.comments).toBe("Synthetic saved content.");
   await page.getByRole("button", { name: "Open patient record" }).click();
   await expect.poll(() => released).toBe(1);
@@ -477,8 +512,9 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByText("Read-only. Editing access is unavailable.")).toBeVisible();
   await expect(comments).toHaveValue("Synthetic unsaved content.");
-  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await expect(page.locator("footer.report-action-footer")).toContainText("Save could not be confirmed");
   await expect(comments).toHaveAttribute("readonly", "");
+  await expect(overflow).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save draft" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Add specimen", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: /Synthetic specimen B/ }).click();

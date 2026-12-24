@@ -179,7 +179,7 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
 test("clinical headings align with ghost template buttons and every report field resizes independently", async ({ page }, testInfo) => {
   await openExample(page);
   const editor = page.getByRole("region", { name: "Report editor" });
-  await expect(editor.getByRole("heading", { name: "Report content" })).toHaveCSS("font-size", "16px");
+  await expect(page.getByRole("heading", { name: "Report editor", exact: true })).toHaveCSS("font-size", "22px");
   await expect(editor.getByRole("heading", { name: "Specimen findings" })).toHaveCSS("font-size", "16px");
   const gross = editor.getByRole("textbox", { name: "Gross description", exact: true });
   const heading = editor.getByRole("heading", { name: "Gross description" });

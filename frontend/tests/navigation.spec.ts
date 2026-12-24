@@ -28,6 +28,7 @@ test("browser history preserves search context and an unsaved working copy", asy
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page).toHaveURL(reportUrl);
+  await expect(page.locator(".application-shell")).toHaveAttribute("data-sidebar", "hidden");
   await expect(comments).toHaveValue("Synthetic navigation draft");
   await page.evaluate(() => history.back());
   await confirmation.getByRole("button", { name: "Keep working copy and continue" }).click();
@@ -40,6 +41,7 @@ test("browser history preserves search context and an unsaved working copy", asy
   await page.evaluate(() => history.forward());
   await expect(comments).toHaveValue("Synthetic navigation draft");
   await expect(page).toHaveURL(reportUrl);
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await nav.getByRole("link", { name: "Patients" }).click();
   const search = page.getByLabel("Search patients");
   await search.fill("Synthetic");
@@ -72,6 +74,7 @@ test("direct report routes refresh and invalid destinations are recoverable", as
   const url = page.url();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Report editor" })).toBeVisible();
+  await expect(page.locator(".application-shell")).toHaveAttribute("data-sidebar", "hidden");
   await expect(editorMetadataValue(page, "Accession number")).not.toHaveText("");
   expect(page.url()).toBe(url);
   await page.goto("/reports/not-a-report?storage=temporary");
@@ -97,7 +100,7 @@ test("replacing a dirty report saves before navigation and preserves it when sav
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic save before navigating");
   const secondUrl = page.url();
-  const reports = page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true });
+  const reports = page.getByRole("link", { name: "PathoDesk" });
   await reports.click();
   const overview = page.getByRole("region", { name: "Recently opened cases" });
   const firstReport = overview.getByRole("button", { name: "Open report NAV-SAVE-A" });

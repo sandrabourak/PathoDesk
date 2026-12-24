@@ -34,19 +34,24 @@ export function guardLink(event: MouseEvent<HTMLAnchorElement>, action?: () => v
   action();
 }
 
-export function ApplicationShell({ route, navigate, openSettings, openTemplates, homeUtilities, children }: {
+export function ApplicationShell({ route, navigate, openSettings, openTemplates, homeUtilities, editorNavigation = false, children }: {
   route: Destination;
   navigate?: Navigate;
   openSettings: () => void;
   openTemplates?: () => void;
   homeUtilities?: ReactNode;
+  editorNavigation?: boolean;
   children: ReactNode;
 }) {
   const session = useContext(WorkspaceSession);
   const settings = useWorkspaceSettings();
   const access = useAccess();
   const [fallbackEnabled, setFallbackEnabled] = useState(true);
-  const enabled = settings?.preference.sidebar_expanded ?? fallbackEnabled;
+  const [editorEnabled, setEditorEnabled] = useState(false);
+  const enabled = editorNavigation ? editorEnabled : settings?.preference.sidebar_expanded ?? fallbackEnabled;
+  useEffect(() => {
+    if (!editorNavigation) setEditorEnabled(false);
+  }, [editorNavigation]);
   const [wide, setWide] = useState(() => matchMedia(expandedSidebarQuery).matches);
   useEffect(() => {
     const query = matchMedia(expandedSidebarQuery);
@@ -68,7 +73,8 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
   const label = enabled ? "Hide sidebar" : "Show sidebar";
   const brand = canSeePatients ? home.route : canSeeReports ? reports.route : canAdminister ? administration.route : undefined;
   function setEnabled(value: boolean) {
-    if (settings) settings.change({ sidebar_expanded: value });
+    if (editorNavigation) setEditorEnabled(value);
+    else if (settings) settings.change({ sidebar_expanded: value });
     else setFallbackEnabled(value);
   }
   function renderLink(item: NavItem, compact: boolean) {

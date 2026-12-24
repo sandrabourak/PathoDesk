@@ -1,6 +1,6 @@
 import {
   ClipboardCheck, FilePen, FileCheck, FilePlus, CircleX, SlidersHorizontal, Folder, ArrowRight, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert, Clipboard, Ellipsis, Eye, FileText,
-  History, Info, LoaderCircle, Minus, PanelLeft, Pencil, Plus, Printer, Save, Search, UserRound,
+  History, Info, LoaderCircle, Minus, PanelLeft, PanelRightOpen, PanelRightClose, ArrowUpRight, Pencil, Plus, Printer, Save, Search, UserRound,
   X, House, Users, ClipboardList, Settings, ShieldCheck, LogOut,
   type LucideIcon,
 } from "lucide-react";
@@ -48,6 +48,9 @@ export const icons = {
   user: UserRound,
   loading: LoaderCircle,
   sidebar: PanelLeft,
+  openContext: PanelRightOpen,
+  closeContext: PanelRightClose,
+  openRecord: ArrowUpRight,
   edit: Pencil,
   home: House,
   patients: Users,

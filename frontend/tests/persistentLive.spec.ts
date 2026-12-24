@@ -129,7 +129,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect.poll(() => autosaveWrites.length).toBe(1);
   const specimen = page.getByLabel("Specimen identifier");
   const selectedSpecimen = await specimen.inputValue();
-  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(page.locator(".application-shell")).toHaveAttribute("data-sidebar", "hidden");
   await page.setViewportSize({ width: 1023, height: 768 });
   await page.getByRole("button", { name: "Show sidebar" }).click();
   await expect(page.locator(".application-shell")).toHaveAttribute("data-sidebar", "compact");
@@ -287,6 +287,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(tissue.locator("option:checked")).toHaveText("No tissue identified");
   await archived;
   await template.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "More report actions" }).click();
   await page.getByRole("button", { name: "Discard working draft", exact: true }).click();
   await page.getByRole("dialog", { name: "Discard working draft" })
     .getByRole("button", { name: "Discard working draft" }).click();
@@ -296,7 +297,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic restart verification 🧪.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("All changes saved")).toBeVisible();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home" }).click();
+  await page.getByRole("link", { name: "PathoDesk" }).click();
   const recent = page.getByRole("region", { name: "Recently opened cases" });
   await expect(recent.getByRole("button", { name: `Open report ${accession}` })).toBeVisible();
   await page.reload();

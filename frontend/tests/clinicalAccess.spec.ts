@@ -557,9 +557,15 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
       id: caseId, report_id: reportId, accession_number: "SYN-COLLAB", specimens: [], ...assignment,
     } });
     if (path.endsWith("/reports/" + reportId)) return route.fulfill({ json: {
-      case_id: caseId, status: "draft", can_edit: true, can_claim: false, can_finalize: true,
+      case_id: caseId, status: "draft", can_edit: true, can_claim: false, can_finalize: true, can_manage_review: true,
       authorizer_name: "Synthetic editor", ...assignment,
     } });
+    if (path.endsWith("/status")) {
+      const body = request.postDataJSON();
+      expect(body).toMatchObject({ revision: 1, lease_id: caseId });
+      expect(["draft", "ready_for_review"]).toContain(body.status);
+      return route.fulfill({ json: { report_status: body.status } });
+    }
     if (path.endsWith("/lease")) {
       if (request.method() === "POST") leases++;
       return route.fulfill({ json: { lease_id: caseId, expires_at: "2030-01-01T12:00:00Z" } });
@@ -609,6 +615,11 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await page.reload();
   await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
   await expect(prompt).toBeHidden();
+  const footer = page.locator("footer.report-action-footer");
+  await footer.getByRole("button", { name: "Mark ready for review" }).click();
+  await expect(page.locator(".report-editor-header")).toContainText("Ready for review");
+  await footer.getByRole("button", { name: "Return to Draft" }).click();
+  await expect(page.locator(".report-editor-header")).toContainText("Draft");
   await page.getByRole("button", { name: "Finalize & sign" }).click();
   const signing = page.getByRole("dialog", { name: "Finalize & sign" });
   await expect(signing).toContainText("Assigned pathologist: Synthetic Colleague");
@@ -623,6 +634,7 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
   const leasesBeforeHistory = leases;
   await page.getByLabel("Comments", { exact: true }).fill("Unsaved synthetic comment");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("button", { name: "History", exact: true }).click();
   const history = page.getByRole("dialog", { name: "Report history" });
   await expect(history).toContainText("Previous synthetic diagnosis");
@@ -653,6 +665,7 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await preview.getByRole("button", { name: "Back to report" }).click();
   await expect(history.getByRole("button", { name: "Open report" })).toBeVisible();
   await history.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.locator(".application-shell")).toHaveAttribute("data-sidebar", "compact");
   await expect(page.getByLabel("Comments", { exact: true })).toHaveValue("Unsaved synthetic comment");
   expect(leases).toBe(leasesBeforeHistory);
 });

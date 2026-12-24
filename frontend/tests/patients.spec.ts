@@ -197,10 +197,12 @@ test("saved incomplete reports reopen with their own template selections after p
   await expect(comments).toHaveValue("");
   await comments.fill("Synthetic second report only.");
   await save();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await registerPatient(page, "Synthetic", "Separate session patient");
   await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Synthetic Separate session patient");
   await create("SYN-NAV-C");
   await expect(comments).toHaveValue("");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Marie Claire Session reports" }).click();
   await page.getByRole("button", { name: "Open report SYN-NAV-A" }).click();
