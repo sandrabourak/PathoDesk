@@ -76,6 +76,7 @@ If you already maintain a libpq password file protected by your Windows user acc
 | Preflight or synthetic identity check fails | Verify Keycloak discovery, the mapped active user and role, the applied identity migration and the application-role password. The launcher leaves the database unchanged. |
 | The browser reports persistent storage unavailable | Use the launcher, open the exact URL it prints, and click **Retry connection**. Normal startup stays blocked until PostgreSQL is ready. |
 | The running backend did not confirm the laboratory filter | Save open edits, stop the launcher serving that browser tab, and restart it from the updated checkout. |
+| Cases displays the count restart message | Save open edits and restart the regular launcher from the updated checkout. Vite can serve updated frontend files while the already-running API workers still serve their startup revision. The standard updater restarts the pair. |
 | A local server fails to start | Read the matching backend or frontend error log under the ignored `local-data/` directory. |
 
 For a diagnostic check on the default port, run `Invoke-RestMethod http://127.0.0.1:8000/api/health/ready`. Ordinary startup requires `database: ready` and `persistent_api_storage: postgresql`. The separate `clinical_storage: temporary_session` field identifies the legacy API contract and does not determine the editor's active mode.

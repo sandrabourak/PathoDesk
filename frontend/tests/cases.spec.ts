@@ -222,8 +222,7 @@ test("multi-select, internal clears, range bounds and anchored calendar", async 
   await expect(status).toHaveValue("2 selected");
   await expect(material).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "Clear Report status" }).click();
-  await page.getByRole("combobox", { name: "Date mode" }).click();
-  await page.getByRole("option", { name: "Date range" }).click();
+  await page.getByRole("radiogroup", { name: "Date received" }).getByText("Date range", { exact: true }).click();
   await expect(page.locator(".case-filters input[autocomplete=off]")).toHaveCount(5);
   const from = page.getByLabel("From", { exact: true });
   const until = page.getByLabel("Until", { exact: true });
@@ -294,8 +293,7 @@ test("Cases heading geometry and inline status contrast across appearances", asy
     await page.mouse.move(0, 0);
   }
   await page.getByRole("button", { name: "Filters" }).click();
-  await page.getByRole("combobox", { name: "Date mode" }).click();
-  await page.getByRole("option", { name: "Date range" }).click();
+  await page.getByRole("radiogroup", { name: "Date received" }).getByText("Date range", { exact: true }).click();
   const controls = page.locator(".case-filters input[autocomplete=off]");
   const positions = await controls.evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().top));
   expect(positions[0]).toBe(positions[1]);
@@ -329,13 +327,19 @@ test("Cases heading geometry and inline status contrast across appearances", asy
       });
       node.style.backgroundColor = "";
       const filters = document.querySelector(".case-filters")!;
+      const dateLabel = rect(".registry-date-heading > span");
+      const dateMode = rect(".registry-date-mode");
+      const dates = rect(".registry-date-filters > .calendar-field");
       return { contrast: Math.min(...contrasts), filtersFit: filters.scrollWidth <= filters.clientWidth,
+        dateModeFits: dateLabel.right < dateMode.left && dateMode.bottom <= dates.top &&
+          Math.abs(dateLabel.y + dateLabel.height / 2 - dateMode.y - dateMode.height / 2) < 1,
         gap: view.top - heading.bottom,
         center: Math.abs(action.top + action.height / 2 - heading.top - heading.height / 2),
         searchGap: rect("form.case-controls").top - view.bottom };
     }, { theme, i });
     expect(metrics.contrast, theme).toBeGreaterThanOrEqual(4.5);
     expect(metrics.filtersFit, theme).toBe(true);
+    expect(metrics.dateModeFits, theme).toBe(true);
     expect(metrics.center).toBeLessThan(1);
     expect(metrics.gap).toBe(16);
     expect(metrics.searchGap).toBe(12);
@@ -358,15 +362,16 @@ test("received-date modes preserve only effective criteria and enforce laborator
   await page.goto("/cases");
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await page.getByRole("button", { name: "Filters", exact: true }).click();
-  const mode = page.getByRole("combobox", { name: "Date mode" });
+  const mode = page.getByRole("radiogroup", { name: "Date received" });
+  const exactMode = mode.getByRole("radio", { name: "Exact date" });
+  const rangeMode = mode.getByRole("radio", { name: "Date range" });
   const date = page.getByLabel("Date", { exact: true });
   const from = page.getByLabel("From", { exact: true });
   const until = page.getByLabel("Until", { exact: true });
   async function selectMode(name: string) {
-    await mode.click();
-    await page.getByRole("option", { name }).click();
+    await mode.getByText(name, { exact: true }).click();
   }
-  await expect(mode).toHaveText("Exact date");
+  await expect(exactMode).toBeChecked();
   await page.getByRole("button", { name: "Open Date calendar" }).click();
   const calendar = page.getByRole("dialog");
   await expect(calendar.getByLabel("21.03.2026")).toBeDisabled();
@@ -380,7 +385,13 @@ test("received-date modes preserve only effective criteria and enforce laborator
   await expect(page.locator(".registry-count")).toHaveText("1 matching case");
   await expect(page.getByRole("button", { name: "Remove Date received: 20.03.2026" })).toBeVisible();
 
-  await selectMode("Date range");
+  await expect(exactMode).toBeVisible();
+  await expect(rangeMode).toBeVisible();
+  // Native radio arrows update selection and keep focus within the group.
+  await exactMode.focus();
+  await exactMode.press("ArrowRight");
+  await expect(rangeMode).toBeFocused();
+  await expect(rangeMode).toBeChecked();
   await expect(from).toHaveValue("20.03.2026");
   await expect(until).toHaveValue("20.03.2026");
   await page.getByRole("button", { name: "Filters (2)" }).click();
@@ -388,7 +399,10 @@ test("received-date modes preserve only effective criteria and enforce laborator
   await expect(from).toHaveValue("20.03.2026");
   expect(counts).toHaveLength(2);
   expect(queries).toHaveLength(2);
-  await selectMode("Exact date");
+  await rangeMode.focus();
+  await rangeMode.press("ArrowLeft");
+  await expect(exactMode).toBeFocused();
+  await expect(exactMode).toBeChecked();
   await expect(date).toHaveValue("20.03.2026");
   await selectMode("Date range");
   await page.getByRole("button", { name: "Remove From 20.03.2026" }).click();
@@ -408,7 +422,7 @@ test("received-date modes preserve only effective criteria and enforce laborator
   await from.fill("10.03.2026");
   await expect.poll(() => queries.at(-1)).toMatchObject({ start: "2026-03-10", end: null });
   await page.getByRole("button", { name: "Clear all filters" }).click();
-  await expect(mode).toHaveText("Exact date");
+  await expect(exactMode).toBeChecked();
   await expect(date).toHaveValue("");
   await expect(page.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
 });

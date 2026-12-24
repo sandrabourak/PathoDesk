@@ -137,7 +137,8 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
 - **13.4 - Application shell and navigation.** Owner accepted at `7b3bcd2`.
 - **13.5 - [Cases registry reference page](cases-registry.md).** The owner approved the presentation and interactions at `6478040`. Final acceptance remains open.
   - **13.5A - Cases registry refinement.** Implemented, awaiting owner acceptance. Shared filter controls, inline statuses, date ranges and calendar placement.
-  - **13.5B - Final Cases registry corrections.** Implemented, awaiting owner acceptance. Exact authorized counts, Exact date and Date range modes, and laboratory-date validation. [Registry verification](cases-registry.md#phase-135b-corrections).
+  - **13.5B - Final Cases registry corrections.** Owner review passed 16 of 22 checks. Date filtering (9/9), case-insensitive search (3/3), and appearance (4/4) passed. The six exact-count checks were blocked by the stale running backend. [Registry verification](cases-registry.md#phase-135b-corrections).
+  - **13.5C - Targeted final corrections.** Implemented, awaiting owner acceptance. Restored count retrieval in the regular runtime, added restart guidance for stale backends, and replaced the date-mode dropdown with accessible segments. [Live verification](cases-registry.md#phase-135c-targeted-corrections).
 - **13.6 — Clinical workspace migration.**
 - **13.7 — Administrative workspace migration.**
 - **13.8 — Advanced interactions and workflow efficiency.**

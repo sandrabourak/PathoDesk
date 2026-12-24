@@ -74,6 +74,7 @@ test("rows remain usable during count failure and Enter refreshes the total once
       await blocked;
       return route.fulfill({ status: 503, json: {} });
     }
+    if (calls === 2) return route.fulfill({ status: 404, json: { detail: "Not Found" } });
     return route.fulfill({ json: { count: 1 } });
   });
   await page.goto("/cases");
@@ -84,6 +85,9 @@ test("rows remain usable during count failure and Enter refreshes the total once
   await expect(count).toHaveText("Case count unavailable.");
   await expect(page.getByRole("row").last()).toContainText("SYN-1");
   await page.getByPlaceholder("Search cases...").press("Enter");
+  await expect(count).toHaveText("Case count unavailable. Save your work and restart the PathoDesk launcher.");
+  await expect(page.getByRole("row").last()).toContainText("SYN-1");
+  await page.getByPlaceholder("Search cases...").press("Enter");
   await expect(count).toHaveText("1 case");
-  expect(calls).toBe(2);
+  expect(calls).toBe(3);
 });

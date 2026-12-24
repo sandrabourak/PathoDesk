@@ -4,7 +4,7 @@ import { Icon } from "./icons";
 import { ControlInput } from "./ControlInput";
 import { Button } from "./actions";
 import { CalendarField } from "./CalendarField";
-import { SearchSelect, StandardSelect, type SelectOption } from "./FormSelections";
+import { SearchSelect, type SelectOption } from "./FormSelections";
 import { InlineFeedback } from "./feedback";
 import { calendarDate, displayPatientDate, todayCalendar } from "./patientRegistration";
 import { destinationUrl } from "./navigation";
@@ -14,7 +14,7 @@ import { useRegistry, useRegistryCount, useChoices, type Criteria, type CaseRow 
 import "./registry.css";
 
 type DateMode = "exact" | "range";
-const dateModes = [{ id: "exact", name: "Exact date" }, { id: "range", name: "Date range" }];
+const dateModes = [{ id: "exact", name: "Exact date" }, { id: "range", name: "Date range" }] as const;
 const futureDateError = "Date received cannot be in the future.";
 const empty = { dateMode: "exact" as DateMode, materials: [] as string[], statuses: [] as string[], start: "", end: "", doctor: null as SelectOption | null };
 const unassigned = { id: "unassigned", name: "Unassigned" };
@@ -176,12 +176,16 @@ export function CasesRegistry({ active, navigation, restore }: {
         {clinical && <SearchSelect label="Report status" multiple selectOnly clearable placeholder="Select status"
           options={statusesList} value={statuses} onChange={values => change({ statuses: values })} />}
         <div className="registry-date-row">
-          <fieldset className="registry-date-filters">
-            <legend>Date received</legend>
-            <div className="field">
-              <label htmlFor={dateModeId}>Date mode</label>
-              <StandardSelect id={dateModeId} options={dateModes} value={dateMode}
-                onChange={mode => switchDateMode(mode === "range" ? "range" : "exact")} />
+          <div className="registry-date-filters">
+            <div className="registry-date-heading">
+              <span id={dateModeId}>Date received</span>
+              <div className="registry-date-mode" role="radiogroup" aria-labelledby={dateModeId}>
+                {dateModes.map(({ id, name }) => <label key={id}>
+                  <input className="visually-hidden" type="radio" name={dateModeId}
+                    checked={dateMode === id} onChange={() => switchDateMode(id)} />
+                  <span>{name}</span>
+                </label>)}
+              </div>
             </div>
             {dateFields.map(key => {
               const label = dateMode === "exact" ? "Date" : key === "start" ? "From" : "Until";
@@ -192,7 +196,7 @@ export function CasesRegistry({ active, navigation, restore }: {
                 max={today} today={today} validate={date => date > today ? futureDateError : undefined}
                 value={filters[key]} onChange={value => change({ [key]: value })} />;
             })}
-          </fieldset>
+          </div>
           {clearAll}
         </div>
       </div>}

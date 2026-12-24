@@ -54,8 +54,43 @@
   margin: 0;
   padding: 0;
 }
-.registry-date-filters > legend { padding: 0; margin-block-end: var(--space-1); font-weight: var(--weight-semibold); }
 .registry-date-filters > .field { min-inline-size: 0; max-inline-size: 18rem; }
+.registry-date-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  font-weight: var(--weight-semibold);
+}
+.registry-date-mode {
+  display: inline-flex;
+  margin-inline-start: auto;
+  background: var(--surface-secondary);
+  border: 1px solid var(--border-decorative);
+  border-radius: var(--radius-control);
+}
+.registry-date-mode label {
+  position: relative;
+  min-inline-size: 0;
+  cursor: pointer;
+}
+.registry-date-mode label span {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--action-compact-size);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-control);
+  font-size: var(--type-action);
+  line-height: 1.2;
+  text-align: center;
+}
+.registry-date-mode label:hover span { background: var(--surface-workspace); }
+.registry-date-mode :is(label:active, label:has(:checked)) span {
+  background: var(--selection-surface);
+  color: var(--contextual-action-foreground);
+}
+.registry-date-mode :focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .case-filters .field-help:has(.visually-hidden) { position: absolute; }
 @container (width < 50rem) { .case-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (width < 34rem) { .case-filters { grid-template-columns: minmax(0, 1fr); } }

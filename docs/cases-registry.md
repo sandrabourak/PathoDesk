@@ -164,3 +164,30 @@ search. Plans used the existing laboratory, patient-to-case and unique case-to-r
 The material search also scanned registered specimens and identifiers for literal matching.
 These are synthetic local samples. The count adds one query per effective search or refresh and
 needs no added index at this fixture size.
+
+
+## Phase 13.5C targeted corrections
+
+Owner review of Phase 13.5B passed 16 of 22 checks. Date filtering passed 9 of 9,
+case-insensitive search passed 3 of 3, and appearance passed 4 of 4. All six exact-count
+checks showed ?Case count unavailable.?
+
+The regular backend workers had started before the Phase 13.5B commit. Vite served the updated
+frontend, but the running API returned 404 for the new count route both directly and through
+the proxy. The existing row route returned the expected authentication challenge. Restarting
+the regular launcher from the updated checkout restored the count route under the normal
+PostgreSQL and Keycloak configuration. The count API, authorization and database queries
+required no changes. On a count-route 404, the registry now advises saving work and restarting
+the launcher. Other count failures retain the existing message. The standard updater already
+restarts the application servers together.
+
+The **Date received** heading now shares a row with an **Exact date** / **Date range** segment
+group. Native radio controls provide one tab stop and arrow-key selection. The date fields
+remain below the selector and keep the Phase 13.5B criteria, validation and calendar behavior.
+
+An authenticated read-only check on the regular Windows launcher (Vite 5173, API 8000,
+restricted PostgreSQL role and Keycloak) verified totals for views, search and a receipt-date
+filter. Sorting and continuation requested rows without requesting another total. Focused
+browser regressions cover missing-route guidance, recovery, pointer and keyboard selection,
+calendar anchoring, and control alignment across all four appearances and representative
+desktop and laptop widths. Phase 13.5C is implemented and awaiting owner acceptance.

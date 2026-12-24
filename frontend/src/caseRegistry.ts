@@ -38,6 +38,7 @@ export function useChoices(category: string, search: string) {
 }
 
 type MatchingCriteria = Omit<Criteria, "sort" | "descending">;
+const countUnavailable = "Case count unavailable.";
 
 export function useRegistryCount(criteria: MatchingCriteria, enabled: boolean, delay: boolean, refresh: number) {
   const { view, search, materials, statuses, start, end, assignee } = criteria;
@@ -45,7 +46,7 @@ export function useRegistryCount(criteria: MatchingCriteria, enabled: boolean, d
     materials: [...materials].sort(), statuses: [...statuses].sort(), start, end, assignee });
   const debounce = useRef(delay);
   useLayoutEffect(() => { debounce.current = delay; }, [delay]);
-  const [result, setResult] = useState<{ key: string; refresh: number; count?: number }>();
+  const [result, setResult] = useState<{ key: string; refresh: number; value: number | string }>();
   useEffect(() => {
     setResult(undefined);
     if (!enabled) return;
@@ -54,15 +55,19 @@ export function useRegistryCount(criteria: MatchingCriteria, enabled: boolean, d
     const timer = setTimeout(async () => {
       try {
         const { count } = await request<{ count: number }>("count", JSON.parse(key), signal);
-        if (!signal.aborted) setResult({ key, refresh, count });
-      } catch {
-        if (!signal.aborted) setResult({ key, refresh });
+        const value = Number.isSafeInteger(count) && count >= 0 ? count : countUnavailable;
+        if (!signal.aborted) setResult({ key, refresh, value });
+      } catch (cause) {
+        const value = cause instanceof ApiError && cause.status === 404
+          ? "Case count unavailable. Save your work and restart the PathoDesk launcher."
+          : countUnavailable;
+        if (!signal.aborted) setResult({ key, refresh, value });
       }
     }, debounce.current ? 300 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [key, enabled, refresh]);
   if (!enabled) return "";
-  return result?.key === key && result.refresh === refresh ? result.count ?? "Case count unavailable." : "Counting cases…";
+  return result?.key === key && result.refresh === refresh ? result.value : "Counting cases…";
 }
 
 export function useRegistry(criteria: Criteria, enabled: boolean, delay: boolean, refresh: number,
