@@ -8,26 +8,60 @@ import { ReportStatusBadge } from "./ReportStatus";
 import { Icon } from "./icons";
 import "./reportWorkspace.css";
 
-export function useReportContext(active: boolean, workspace: RefObject<HTMLElement | null>) {
+export function useReportContext(active: boolean, workspace: RefObject<HTMLElement | null>,
+  grid: RefObject<HTMLDivElement | null>, writing: RefObject<HTMLDivElement | null>) {
   const [wide, setWide] = useState(false);
   const [choice, setChoice] = useState<boolean>();
+  const scrollTransfer = useRef<{ wide: boolean; offset: number } | undefined>(undefined);
   useLayoutEffect(() => {
     const element = workspace.current;
     if (!active || !element) {
+      scrollTransfer.current = undefined;
       setChoice(undefined);
       return;
     }
     function measure() {
       if (!element) return;
-      const style = getComputedStyle(element);
-      const available = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      setWide(available >= 54 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+      const nextWide = element.clientWidth >= 54 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const content = grid.current;
+      const fields = writing.current;
+      if (content && fields && nextWide !== (content.dataset.contextWide === "true")) {
+        // Carry the writing position across the change of scroll container.
+        scrollTransfer.current = {
+          wide: nextWide,
+          offset: nextWide ? content.getBoundingClientRect().top - fields.getBoundingClientRect().top : fields.scrollTop,
+        };
+        if (!nextWide && choice === undefined && document.activeElement?.closest("#report-context")) {
+          document.getElementById("report-context-toggle")?.focus({ preventScroll: true });
+        }
+      }
+      setWide(nextWide);
     }
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [active, workspace]);
+  }, [active, workspace, grid, writing, choice]);
+
+  useLayoutEffect(() => {
+    const content = grid.current;
+    const fields = writing.current;
+    const transfer = scrollTransfer.current;
+    if (!content || !fields || transfer?.wide !== wide) return;
+    scrollTransfer.current = undefined;
+    const { offset } = transfer;
+    const focused = document.activeElement;
+    if (wide) {
+      content.scrollTop = 0;
+      fields.scrollTop = Math.max(0, offset);
+    } else if (offset > 0 || fields.contains(focused)) {
+      content.scrollTop += offset + fields.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    }
+    if (focused instanceof HTMLElement && fields.contains(focused)) {
+      focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [wide, grid, writing]);
+
   const open = choice ?? wide;
   return { wide, open, toggle: () => setChoice(!open) };
 }
@@ -69,7 +103,10 @@ export function ReportEditorHeader({ scope, draft, status, openCases, contextOpe
       {actions}
       {overflow && <ReportHeaderPopover label="More" more>{overflow}</ReportHeaderPopover>}
       <Button id="report-context-toggle" size="compact" variant="outlined" icon={contextOpen ? "closeContext" : "openContext"}
-        aria-expanded={contextOpen} aria-controls="report-context" onClick={toggleContext}>Patient &amp; case</Button>
+        aria-expanded={contextOpen} aria-controls="report-context" onClick={event => {
+          if (contextOpen && document.activeElement?.closest("#report-context")) event.currentTarget.focus();
+          toggleContext();
+        }}>Patient &amp; case</Button>
     </div>
   </div>;
 }
@@ -95,19 +132,10 @@ function ReportHeaderPopover({ label, more, children }: { label: string; more?: 
   </>;
 }
 
-export function ReportContext({ draft, open, wide, close, openPatient, correctCase, persistent, readOnly, assignment }: {
-  draft: Draft; open: boolean; wide: boolean; close: () => void; openPatient?: () => void; correctCase: () => void;
+export function ReportContext({ draft, open, close, openPatient, correctCase, persistent, readOnly, assignment }: {
+  draft: Draft; open: boolean; close: () => void; openPatient?: () => void; correctCase: () => void;
   persistent: boolean; readOnly: boolean; assignment: ReactNode;
 }) {
-  const panel = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    if (open && !wide) panel.current?.focus({ preventScroll: true });
-  }, [open, wide]);
-
-  function dismiss() {
-    document.getElementById("report-context-toggle")?.focus();
-    close();
-  }
   const groups = [
     { title: "Patient information", fields: [
       ["Full patient name", patientName(draft)],
@@ -124,15 +152,15 @@ export function ReportContext({ draft, open, wide, close, openPatient, correctCa
       {persistent ? "Correct case details" : "Edit case details"}
     </Button> },
   ];
-  return <aside id="report-context" ref={panel} className="report-context" aria-label="Patient and case context"
+  return <aside id="report-context" className="report-context" aria-label="Patient and case context"
     hidden={!open} tabIndex={open ? 0 : undefined} onKeyDown={event => {
-      if (!wide && event.key === "Escape" && !event.defaultPrevented) {
+      if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
-        dismiss();
+        document.getElementById("report-context-toggle")?.focus({ preventScroll: true });
+        close();
       }
     }}>
     {open && <>
-      {!wide && <Button size="compact" variant="contextual" icon="closeContext" onClick={dismiss}>Close context</Button>}
       {groups.map(group => <section key={group.title} aria-label={group.title}>
         <h2>{group.title}</h2>
         <dl>{group.fields.map(([label, value]) => <div key={label}>

@@ -431,9 +431,10 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const [savingManually, setSavingManually] = useState(false);
   const [manualSaveAcknowledgment, setManualSaveAcknowledgment] = useState<{ reportId: string; epoch: number }>();
   const shortcutScope = useRef<HTMLElement>(null);
+  const reportGrid = useRef<HTMLDivElement>(null);
   const writingScroll = useRef<HTMLDivElement>(null);
   const reportHeaderScope = useRef<HTMLDivElement>(null);
-  const editorContext = useReportContext(view === "report" && !!draft, shortcutScope);
+  const editorContext = useReportContext(view === "report" && !!draft, shortcutScope, reportGrid, writingScroll);
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<SpecimenName[]>([]);
   const activeRequest = useRef(false);
@@ -581,14 +582,18 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
     resolve?.(value);
   }
 
+  function workspaceScroller() {
+    return (editorContext.wide ? writingScroll.current : reportGrid.current) ?? shortcutScope.current?.parentElement;
+  }
+
   function showDestination(next: Destination, delta?: number) {
-    scrollPositions.current.set(destinationUrl(route), (writingScroll.current ?? shortcutScope.current?.parentElement)?.scrollTop ?? 0);
+    scrollPositions.current.set(destinationUrl(route), workspaceScroller()?.scrollTop ?? 0);
     if (next.page === "search") setVisitedSearch(true);
     commit(next, delta);
   }
 
   useEffect(() => {
-    (writingScroll.current ?? shortcutScope.current?.parentElement)?.scrollTo(0, scrollPositions.current.get(destinationUrl(route)) ?? 0);
+    workspaceScroller()?.scrollTo(0, scrollPositions.current.get(destinationUrl(route)) ?? 0);
   }, [route]);
 
   useEffect(() => {
@@ -1637,23 +1642,22 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
           </div>)}
       {view === "report" && draft && !access.can("report.authorize") && reportAccess?.urgent_warning &&
         <p role="status" className="session-notice revision-warning">Urgent correction outstanding.</p>}
-      {editorDraft && draft && <div className="report-writing-grid"
+      {editorDraft && draft && <div className="report-writing-grid" ref={reportGrid} data-context-wide={editorContext.wide}
+        tabIndex={editorContext.wide ? undefined : 0} role="region" aria-label="Report content"
         data-context-inline={editorContext.wide && editorContext.open} inert={editorBusy}>
-        <ReportContext key={draft.reportId} draft={draft} open={editorContext.open} wide={editorContext.wide}
-          close={editorContext.toggle} persistent={persistent} readOnly={!writable || !!revisionMetadata}
+        <ReportContext key={draft.reportId} draft={draft} open={editorContext.open} close={editorContext.toggle} persistent={persistent} readOnly={!writable || !!revisionMetadata}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
           openPatient={!access.can("patient.read") || (revision === undefined && !reportAccess?.has_authorized_snapshot)
             ? undefined : () => openPatient(draft.patientId)}
           assignment={<>
-            <p>{assignmentLabel}</p>
+            <p className="report-context-value">{assignmentLabel}</p>
             {claim}
             {persistent && canonicalCase && access.managed && reportAccess?.can_assign !== false &&
               (access.can("case.assign") || access.can("case.handover")) &&
               <Button size="compact" variant="outlined" disabled={dirty || busy}
                 onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</Button>}
           </>} />
-        <div className="report-writing" ref={writingScroll} tabIndex={0} role="region" aria-label="Clinical writing"
-          inert={!editorContext.wide && editorContext.open}>
+        <div className="report-writing" ref={writingScroll} tabIndex={editorContext.wide ? 0 : undefined} role="region" aria-label="Clinical writing">
           {revisionMetadata?.revision_type === "amendment" && !!draft.carriedFindings?.length &&
             <section className="panel form-stack"><h2>Supplementary findings</h2>{draft.carriedFindings.map(item => {
               const provenance = priorAddenda?.find(entry => entry.number === item.number);

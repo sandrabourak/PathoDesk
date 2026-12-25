@@ -425,7 +425,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   const storageAlert = page.getByRole("alert").filter({ hasText: "Database operation unavailable" });
   const warningBox = (await storageAlert.boundingBox())!;
   expect((await inlineContext.boundingBox())!.y - warningBox.y - warningBox.height).toBeLessThanOrEqual(4);
-  expect((await inlineContext.boundingBox())!.width).toBe(320);
+  expect((await inlineContext.boundingBox())!.width).toBe(240);
   const context = page.getByRole("button", { name: "Patient & case" });
   await page.setViewportSize({ width: 420, height: 720 });
   await expect(context).toHaveAttribute("aria-expanded", "false");

@@ -52,30 +52,39 @@
   margin: var(--space-1) var(--workspace-padding);
 }
 .report-writing-grid {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   flex: 1;
   /* Retain a scrollable writing slice even when warnings consume the viewport. */
   min-block-size: var(--control-size);
-}
-.report-writing-grid[data-context-inline="true"] { grid-template-columns: minmax(0, 1fr) min(37%, 20rem); }
-.report-writing { grid-area: 1 / 1; }
-.report-context {
-  grid-area: 1 / 1;
-  justify-self: end;
-  inline-size: min(100%, 20rem);
-  z-index: 1;
-  min-inline-size: 0;
   overflow: auto;
+}
+.report-writing-grid[data-context-wide="true"] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+}
+.report-writing-grid[data-context-inline="true"] { grid-template-columns: minmax(0, 1fr) min(27.75%, 15rem); }
+.report-context {
+  min-inline-size: 0;
   background: var(--surface-secondary);
-  border-inline-start: 1px solid var(--border-decorative);
   padding: var(--space-3);
   overflow-wrap: anywhere;
 }
-.report-writing-grid[data-context-inline="true"] > .report-context { grid-area: 1 / 2; inline-size: 100%; }
-.report-context > button { margin-block-end: var(--space-2); }
-
-.report-context section + section {
+.report-writing-grid[data-context-wide="false"] > .report-context:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  border-block-end: 1px solid var(--border-decorative);
+}
+.report-writing-grid[data-context-wide="false"] > .report-context > section {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+.report-writing-grid[data-context-inline="true"] > .report-context {
+  grid-area: 1 / 2;
+  overflow: auto;
+  border-inline-start: 1px solid var(--border-decorative);
+}
+.report-writing-grid[data-context-inline="true"] > .report-context section + section {
   border-block-start: 1px solid var(--border-decorative);
   margin-block-start: var(--space-2);
   padding-block-start: var(--space-2);
@@ -83,15 +92,15 @@
 .report-context h2 { font-size: var(--size-report-section); margin-block-end: var(--space-1); }
 .report-context dl { margin: 0; display: grid; gap: var(--space-1); }
 .report-context dt { color: var(--text-secondary); font-size: var(--type-secondary); }
-.report-context dd { margin: 0; font-size: var(--type-table); }
+.report-context :is(dd, .report-context-value) { margin: 0; font-size: var(--type-table); }
 .report-context .action-button { margin-block-start: var(--space-1); }
 .report-context .action-button[data-variant="contextual"] { padding-inline: var(--space-1); }
 .report-writing {
   min-inline-size: 0;
-  overflow: auto;
   padding: var(--space-2) var(--workspace-padding);
 }
-.report-writing:focus-visible, .report-context:focus-visible { outline-offset: -2px; }
+.report-writing-grid[data-context-wide="true"] > .report-writing { grid-area: 1 / 1; overflow: auto; }
+.report-writing-grid:focus-visible, .report-writing:focus-visible, .report-context:focus-visible { outline-offset: -2px; }
 .report-writing > .panel { margin-block-end: var(--space-2); }
 .report-writing-workspace .editor-group { gap: var(--space-2); }
 .report-writing-workspace .editor-group + .editor-group {

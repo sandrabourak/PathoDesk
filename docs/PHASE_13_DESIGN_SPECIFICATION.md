@@ -462,11 +462,14 @@ Its illustrative dimensions and colors yield to the approved tokens and shared c
   editor entry, direct report URLs and refresh hide the shell rail. The existing editor-session
   override remains local. The saved preference resumes after successful navigation away.
 - **Writing and context.** The writing area uses compact playground controls and spacing.
-  An independently scrollable context slice runs from the top of the writing grid to the action
-  footer and is bounded to 20 rem. The workspace allocates remaining width to clinical writing.
-  Constrained workspaces offer a keyboard-accessible drawer above the footer. When collapsed,
-  patient name, identifier and birth date remain available in the top bar or its identity
-  disclosure. Patient navigation, correction and assignment use existing guarded handlers.
+  Assignment values use the same semantic typography as patient and case values. The integrated
+  right sidebar scrolls independently and is bounded to 27.75% of the workspace and 15 rem, or
+  240 CSS px at the default root size. Below the existing 54 rem workspace threshold, the same
+  context groups wrap above the writing fields and share their scroll region. Clinical fields
+  remain available while context is open. The editor-session choice and writing focus carry
+  across layout changes. When collapsed, patient name, identifier and birth date remain available
+  in the top bar or its identity disclosure. Patient navigation, correction and assignment use
+  existing guarded handlers.
 - **Footer and warnings.** The existing sticky footer keeps its measured scroll clearance,
   authoritative save state and lifecycle actions. The bounded writing and context regions
   share the space between the rendered header and footer. Synthetic data only appears in
@@ -500,3 +503,11 @@ count, review, signing and authorized version history. TypeScript, the productio
 whitespace checks passed. The build retains the existing bundle-size and Lucide module-directive
 warnings. The correction affects frontend presentation and keyboard scope. API, storage,
 clinical serialization and FHIR contracts remain intact.
+
+The context-panel correction passed ten targeted Playwright checks, including a focused
+rerun after allowing for subpixel differences in browser width measurements. Coverage
+included assigned and unassigned values, all four reading sizes, the 240 CSS px width
+ceiling, independent desktop scrolling, horizontal group wrapping and shared narrow
+scrolling, focus and selection through resizing, guarded navigation, and clinical save,
+review and signing controls. TypeScript, the production build and Git whitespace checks
+passed with the existing Vite warnings.

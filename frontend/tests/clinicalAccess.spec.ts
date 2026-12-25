@@ -617,7 +617,9 @@ test("collaborating on an assigned report confirms only once per tab and keeps a
   await page.getByRole("button", { name: "Edit report", exact: true }).click();
   await prompt.getByRole("button", { name: "Edit report", exact: true }).click();
   await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
-  await expect(page.getByText("Assigned to Synthetic Colleague", { exact: true })).toBeVisible();
+  const assignedValue = page.getByRole("region", { name: "Assignment" }).getByText("Assigned to Synthetic Colleague", { exact: true });
+  await expect(assignedValue).toHaveCSS("font-size", "14px");
+  await expect(page.getByRole("region", { name: "Patient information" }).locator("dd").first()).toHaveCSS("font-size", "14px");
   expect(leases).toBe(1);
   await page.reload();
   await expect(page.getByLabel("Comments", { exact: true })).toBeEditable();
