@@ -418,6 +418,14 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: "Open report SYN-2026-01" }).click();
   await expect(page.getByText("Synthetic data only.", { exact: true })).toBeVisible();
   await expect(page.getByText("PostgreSQL storage.")).toHaveCount(0);
+  const topBar = page.locator(".shell-header");
+  await expect(topBar).toHaveCSS("height", "40px");
+  await expect(topBar).toContainText("SYN-2026-01");
+  const inlineContext = page.getByRole("complementary", { name: "Patient and case context" });
+  const storageAlert = page.getByRole("alert").filter({ hasText: "Database operation unavailable" });
+  const warningBox = (await storageAlert.boundingBox())!;
+  expect((await inlineContext.boundingBox())!.y - warningBox.y - warningBox.height).toBeLessThanOrEqual(4);
+  expect((await inlineContext.boundingBox())!.width).toBe(320);
   const context = page.getByRole("button", { name: "Patient & case" });
   await page.setViewportSize({ width: 420, height: 720 });
   await expect(context).toHaveAttribute("aria-expanded", "false");
@@ -488,7 +496,9 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   const saveButton = page.getByRole("button", { name: "Save draft" });
   const savesBeforeManual = saveRequests;
   holdManualSave = true;
-  await saveButton.click();
+  const previewControl = topBar.getByRole("button", { name: "Preview report" });
+  await previewControl.focus();
+  await page.keyboard.press("ControlOrMeta+s");
   await expect(saveButton).toHaveAttribute("aria-busy", "true");
   await expect(page.getByText("All changes saved")).toHaveCount(0);
   await expect.poll(() => saveRequests).toBe(savesBeforeManual + 1);

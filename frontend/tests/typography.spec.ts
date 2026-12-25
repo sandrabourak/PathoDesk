@@ -88,6 +88,12 @@ test("serves the approved monogram, outlined lockup, favicon and app icons", asy
   }
 });
 
+async function openEditorSettings(page: Page) {
+  const showSidebar = page.getByRole("button", { name: "Show sidebar" });
+  if (await showSidebar.isVisible()) await showSidebar.click();
+  await page.getByRole("button", { name: "Settings" }).click();
+}
+
 test("reading size updates and persists without changing report text or print typography", async ({ page }) => {
   await openExample(page);
   const gross = page.getByLabel("Gross description", { exact: true });
@@ -104,7 +110,7 @@ test("reading size updates and persists without changing report text or print ty
   await page.keyboard.press("Escape");
 
   for (const [size, pixels] of [["compact", 14], ["large", 19], ["extra-large", 22], ["comfortable", 16], ["extra-large", 22]] as const) {
-    await page.getByRole("button", { name: "Settings" }).click();
+    await openEditorSettings(page);
     await page.getByLabel("Report reading size").selectOption(size);
     await expect(page.locator(".reading-size-sample")).toHaveCSS("font-size", `${pixels}px`);
     await page.getByRole("button", { name: "Done" }).click();
@@ -113,6 +119,7 @@ test("reading size updates and persists without changing report text or print ty
   }
   await page.reload();
   await expect(gross).toHaveCSS("font-size", "22px");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   const search = page.getByLabel("Search patients");
   await search.fill(patientIdentifier);
@@ -134,7 +141,7 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
   for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [720, 450], [320, 640]]) {
     await page.setViewportSize({ width, height });
     await openExample(page);
-    await page.getByRole("button", { name: "Settings" }).click();
+    await openEditorSettings(page);
     await page.getByLabel("Report reading size").selectOption("compact");
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.getByLabel("Gross description", { exact: true })).toHaveCSS("font-size", "14px");
@@ -147,7 +154,7 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
     await expect(input).toHaveValue("Gastric antrum biopsy");
     if (width === 768) await page.screenshot({ path: testInfo.outputPath("tablet.png") });
     if (width === 320) {
-      await page.getByRole("button", { name: "Settings" }).click();
+      await openEditorSettings(page);
       await page.getByLabel("Report reading size").selectOption("extra-large");
       await page.getByRole("button", { name: "Done" }).click();
       await expect(page.getByLabel("Gross description", { exact: true })).toHaveCSS("font-size", "22px");

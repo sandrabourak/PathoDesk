@@ -452,24 +452,26 @@ The Phase 13.6A visual reference is the owner-supplied
 `docs/design/approved-references/ui-components/example-layout-report-editor.png`.
 Its illustrative dimensions and colors yield to the approved tokens and shared controls.
 
-- **Header.** The guarded Cases breadcrumb carries the accession once. Report editor is the page
-  heading. Inline lifecycle status, preview, history and applicable revision actions remain at
-  the top. The native overflow popover exposes Discard working draft when editing is available
-  and opens the existing confirmation. Patient & case remains labeled and keyboard accessible.
-  Case creation remains in the Cases workflow.
-- **Navigation.** Initial editor entry, direct report URLs and refresh hide the shell rail. The
-  existing toggle operates on an editor-session override. The saved preference resumes after
-  successful navigation away. Editor actions, report switching and canceled navigation preserve
-  the local choice.
-- **Writing and context.** The workspace allocates a right-hand panel to read-only patient and
-  case details and existing assignment actions when the available writing area can accommodate
-  it. The panel defaults closed in constrained workspaces and opens as a full-width disclosure
-  above writing. The header carries patient name, identifier and birth date while the panel is
-  closed. Patient navigation, case correction and assignment use existing guarded handlers.
-- **Footer and warnings.** Save, review transitions and finalization share a compact sticky footer
-  with the authoritative save state. The workspace reserves the measured footer height for
-  scrolling focused fields into view. The persistent editor displays a synthetic-data notice.
-  Storage risks, recovery, lease, concurrency and clinical warnings retain their existing paths.
+- **Header.** The owner-approved correction puts the guarded Cases breadcrumb, page-level
+  Report editor title, accession, lifecycle status and contextual controls in the application
+  top bar. The separate report heading and action region is removed. The bar uses the 40 CSS px
+  shell baseline at the default reading size and reflows when space is constrained. Conditional
+  report actions share the native More popover. Patient & case is a labeled toggle.
+- **Navigation.** The approved editor monogram is the navigation toggle. Hover and keyboard
+  focus reveal its sidebar icon in the same position. Touch shows the icon immediately. Initial
+  editor entry, direct report URLs and refresh hide the shell rail. The existing editor-session
+  override remains local. The saved preference resumes after successful navigation away.
+- **Writing and context.** The writing area uses compact playground controls and spacing.
+  An independently scrollable context slice runs from the top of the writing grid to the action
+  footer and is bounded to 20 rem. The workspace allocates remaining width to clinical writing.
+  Constrained workspaces offer a keyboard-accessible drawer above the footer. When collapsed,
+  patient name, identifier and birth date remain available in the top bar or its identity
+  disclosure. Patient navigation, correction and assignment use existing guarded handlers.
+- **Footer and warnings.** The existing sticky footer keeps its measured scroll clearance,
+  authoritative save state and lifecycle actions. The bounded writing and context regions
+  share the space between the rendered header and footer. Synthetic data only appears in
+  the editor header. Storage risks, recovery, lease, concurrency and clinical warnings keep
+  their existing paths.
 - **Clinical fields.** Existing section order, specimen context, template handoff and text
   ownership are preserved. The editable field outlines and its label gains emphasis while focus
   is within the field, including its template action. Native textarea growth and manually set
@@ -489,11 +491,12 @@ across formatting, template insertion and autosave. The editor continues to use 
 
 ### Verification
 
-Fifteen focused Playwright regressions passed with synthetic fixtures. They covered report entry
-and history, local sidebar state, read-only and assignment behavior, save confirmation and
-recovery, review and signing actions, amendment entry, template ownership, autosizing and manual
-resizing, responsive context and footer layout, and document preview and PDF output. The layout
-checks exercised all four appearances and reading presets across representative desktop, laptop
-and narrow workspaces. TypeScript, the production build and Git whitespace checks passed.
-Vite still reports the existing bundle-size and Lucide module-directive warnings. Backend,
-database and FHIR contracts were outside the application changes in this phase.
+The compact-layout correction passed 19 focused Playwright regressions with synthetic fixtures.
+They covered the single 40 CSS px top bar, navigation and guarded report transitions, mouse,
+keyboard and touch toggling, overflow focus and revision actions, context width and independent
+scrolling, the four appearances and reading presets, native textarea resizing, and footer
+clearance. Clinical checks covered read-only access, editing recovery, save shortcut and request
+count, review, signing and authorized version history. TypeScript, the production build and Git
+whitespace checks passed. The build retains the existing bundle-size and Lucide module-directive
+warnings. The correction affects frontend presentation and keyboard scope. API, storage,
+clinical serialization and FHIR contracts remain intact.

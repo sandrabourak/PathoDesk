@@ -100,8 +100,12 @@ test("replacing a dirty report saves before navigation and preserves it when sav
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic save before navigating");
   const secondUrl = page.url();
-  const reports = page.getByRole("link", { name: "PathoDesk" });
-  await reports.click();
+  async function openHome() {
+    const show = page.getByRole("button", { name: "Show sidebar" });
+    if (await show.isVisible()) await show.click();
+    await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home" }).click();
+  }
+  await openHome();
   const overview = page.getByRole("region", { name: "Recently opened cases" });
   const firstReport = overview.getByRole("button", { name: "Open report NAV-SAVE-A" });
   const secondReport = overview.getByRole("button", { name: "Open report NAV-SAVE-B" });
@@ -120,11 +124,11 @@ test("replacing a dirty report saves before navigation and preserves it when sav
   await expect(comments).toHaveValue("Synthetic save before navigating");
   await expect(page).toHaveURL(secondUrl);
   fail = false;
-  await reports.click();
+  await openHome();
   await firstReport.click();
   await save.click();
   await expect(page).toHaveURL(firstUrl);
-  await reports.click();
+  await openHome();
   await expect(overview.getByRole("button", { name: /Open report / }).first()).toHaveText("Open report NAV-SAVE-A");
   await secondReport.click();
   await expect(comments).toHaveValue("Synthetic save before navigating");

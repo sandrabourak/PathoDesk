@@ -34,12 +34,13 @@ export function guardLink(event: MouseEvent<HTMLAnchorElement>, action?: () => v
   action();
 }
 
-export function ApplicationShell({ route, navigate, openSettings, openTemplates, homeUtilities, editorNavigation = false, children }: {
+export function ApplicationShell({ route, navigate, openSettings, openTemplates, homeUtilities, reportHeader, editorNavigation = false, children }: {
   route: Destination;
   navigate?: Navigate;
   openSettings: () => void;
   openTemplates?: () => void;
   homeUtilities?: ReactNode;
+  reportHeader?: ReactNode;
   editorNavigation?: boolean;
   children: ReactNode;
 }) {
@@ -114,18 +115,19 @@ export function ApplicationShell({ route, navigate, openSettings, openTemplates,
       const workspace = document.getElementById("workspace");
       if (workspace) { event.preventDefault(); workspace.focus(); }
     }}>Skip to main content</a>
-    <header className="shell-header">
+    <header className="shell-header" data-report-editor={Boolean(reportHeader) || undefined}>
       <div className="shell-brand">
         <div className="shell-toggle-slot">
           <IconButton icon="sidebar" label={label} aria-expanded={enabled}
             className="shell-toggle" onClick={() => setEnabled(!enabled)} />
-          {state === "compact" && <div className="shell-compact-mark"><Logo variant="monogram" decorative /></div>}
+          {(reportHeader || state === "compact") && <div className="shell-compact-mark"><Logo variant="monogram" decorative /></div>}
         </div>
-        {state !== "compact" && (brand && (navigate || route.page !== brand.page)
+        {!reportHeader && state !== "compact" && (brand && (navigate || route.page !== brand.page)
           ? <a href={brand === reports.route ? "/reports" : destinationUrl(brand)} aria-label="PathoDesk"
             onClick={event => guardLink(event, navigate && brand.page !== "administration" ? () => navigate(brand) : undefined)}><Logo decorative /></a>
           : <Logo />)}
       </div>
+      {reportHeader}
       {route.page === "home" && homeUtilities}
     </header>
     {enabled && <aside className="shell-sidebar">{sidebar(state === "compact")}</aside>}

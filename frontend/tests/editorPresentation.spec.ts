@@ -6,7 +6,12 @@ test("editor metadata is read-only and the specimen accents follow selection", a
   await page.getByRole("button", { name: "Open synthetic example" }).click();
   const context = page.getByRole("button", { name: "Patient & case" });
   await expect(context).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator(".report-patient-summary")).toBeVisible();
+  const identity = page.getByRole("button", { name: "Patient identity" });
+  await identity.click();
+  const summary = page.locator(".report-overflow .report-patient-summary");
+  await expect(summary).toBeFocused();
+  await summary.press("Escape");
+  await expect(identity).toBeFocused();
   await context.press("Enter");
   await expect(context).toHaveAttribute("aria-expanded", "true");
   for (const name of ["Patient information", "Case information"]) {
@@ -14,7 +19,10 @@ test("editor metadata is read-only and the specimen accents follow selection", a
     await expect(metadata.locator("dl")).toBeVisible();
     await expect(metadata.locator("input, textarea, select")).toHaveCount(0);
   }
-  await context.click();
+  const drawer = page.getByRole("complementary", { name: "Patient and case context" });
+  await expect(drawer).toBeFocused();
+  await drawer.press("Escape");
+  await expect(context).toBeFocused();
   await expect(page.getByRole("complementary", { name: "Patient and case context" })).toBeHidden();
   const tabs = page.getByRole("list", { name: "Case specimens" });
   const first = tabs.getByRole("button", { name: /Specimen A/ });
@@ -56,12 +64,37 @@ test("the clinical workspace keeps navigation local and the action footer clear 
   const heading = page.getByRole("heading", { name: "Report editor" });
   const diagnosis = page.getByRole("textbox", { name: "Diagnosis", exact: true });
   const context = page.getByRole("button", { name: "Patient & case" });
-  await expect(heading).toBeInViewport();
+  const topBar = shell.locator(".shell-header");
+  await expect(topBar.getByRole("heading", { name: "Report editor" })).toBeVisible();
+  await expect(heading).toHaveCount(1);
+  await expect(page.locator("main .report-editor-header")).toHaveCount(0);
+  await expect(topBar).toHaveCSS("height", "40px");
+  await expect(topBar.getByRole("link", { name: "Cases" })).toBeVisible();
+  await expect(topBar).toContainText("Synthetic data only");
   await expect(diagnosis).toBeInViewport({ ratio: 1 });
   await expect(context).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("button", { name: "New case", exact: true })).toHaveCount(0);
   const footer = page.locator("footer.report-action-footer");
   await expect(footer).toBeInViewport({ ratio: 1 });
+  const panel = page.getByRole("complementary", { name: "Patient and case context" });
+  const writing = page.getByRole("region", { name: "Clinical writing" });
+  for (const width of [1366, 3440]) {
+    await page.setViewportSize({ width, height: 768 });
+    const panelBox = (await panel.boundingBox())!;
+    const notice = (await page.locator(".session-notice").boundingBox())!;
+    expect(panelBox.y - notice.y - notice.height).toBeLessThanOrEqual(4);
+    expect(panelBox.x + panelBox.width).toBe(width);
+    expect(panelBox.width).toBeLessThanOrEqual(320);
+    expect(panelBox.y + panelBox.height).toBe((await footer.boundingBox())!.y);
+    await writing.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect(await panel.boundingBox()).toEqual(panelBox);
+  }
+  await page.setViewportSize({ width: 1366, height: 415 });
+  await expect.poll(() => panel.evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  })).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1366, height: 768 });
 
   await diagnosis.fill("Synthetic unsaved diagnosis");
   await expect(diagnosis).toHaveCSS("outline-style", "solid");
@@ -71,7 +104,11 @@ test("the clinical workspace keeps navigation local and the action footer clear 
   await expect(shell).toHaveAttribute("data-sidebar", "expanded");
   const tabs = page.getByRole("list", { name: "Case specimens" });
   await tabs.getByRole("button", { name: /Specimen B/ }).click();
+  const inlineWidth = (await writing.boundingBox())!.width;
   await context.click();
+  await expect(panel).toBeHidden();
+  expect((await writing.boundingBox())!.width).toBeGreaterThan(inlineWidth);
+  await expect(page.locator(".report-patient-inline")).toBeVisible();
   await expect(diagnosis).toHaveValue("Synthetic unsaved diagnosis");
   await expect(diagnosis).toHaveCSS("outline-style", "none");
   await expect(shell).toHaveAttribute("data-sidebar", "expanded");
@@ -109,5 +146,6 @@ test("the clinical workspace keeps navigation local and the action footer clear 
   await page.evaluate(() => history.back());
   await decision.getByRole("button", { name: "Keep working copy and continue" }).click();
   await expect(shell).toHaveAttribute("data-sidebar", "expanded");
+  await expect(topBar.getByRole("heading", { name: "Report editor" })).toHaveCount(0);
   expect(writes).toEqual([]);
 });

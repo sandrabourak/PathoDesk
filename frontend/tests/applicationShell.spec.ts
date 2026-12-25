@@ -33,7 +33,8 @@ test("shell keeps clinical input while hiding, compacting and restoring navigati
   page.on("request", request => {
     if (/\/api\/(?:reports|patients|persistent)\b/.test(request.url())) clinicalRequests.push(request.method());
   });
-  const measure = () => workspace.evaluate(el => {
+  const writing = page.getByRole("region", { name: "Clinical writing" });
+  const measure = () => writing.evaluate(el => {
     const doc = document.scrollingElement!;
     return { documentHeight: doc.scrollHeight - doc.clientHeight, documentWidth: doc.scrollWidth - doc.clientWidth,
       workspaceHeight: el.scrollHeight - el.clientHeight, workspaceTop: el.scrollTop, documentTop: doc.scrollTop };
@@ -41,13 +42,15 @@ test("shell keeps clinical input while hiding, compacting and restoring navigati
   expect(await measure()).toMatchObject({ documentHeight: 0, documentWidth: 0, documentTop: 0 });
   expect((await measure()).workspaceHeight).toBeGreaterThan(0);
   const headerTop = (await header.boundingBox())!.y;
-  const sidebarTop = (await sidebar.boundingBox())!.y;
-  await workspace.hover();
-  await workspace.evaluate(el => { el.scrollTop = 0; });
+  const context = page.getByRole("complementary", { name: "Patient and case context" });
+  const contextTop = (await context.boundingBox())!.y;
+  await writing.hover();
+  await writing.evaluate(el => { el.scrollTop = 0; });
   await page.mouse.wheel(0, 1000);
   await expect.poll(async () => (await measure()).workspaceTop).toBeGreaterThan(0);
   expect((await header.boundingBox())!.y).toBe(headerTop);
-  expect((await sidebar.boundingBox())!.y).toBe(sidebarTop);
+  expect((await context.boundingBox())!.y).toBe(contextTop);
+  await header.getByRole("button", { name: "Show sidebar" }).click();
   await editor.scrollIntoViewIfNeeded();
   await expect(editor).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath("long-report.png") });
@@ -72,15 +75,18 @@ test("shell keeps clinical input while hiding, compacting and restoring navigati
   const compactPosition = await compact.boundingBox();
   await page.mouse.move(300, 10);
   await expect(header.locator(".shell-compact-mark")).toBeVisible();
-  await mainNavigation.getByRole("link", { name: "Patients" }).hover();
+  await compact.hover();
   await expect(header.locator(".shell-compact-mark")).toBeHidden();
-  await expect(page.getByRole("tooltip").filter({ hasText: "Patients" })).toBeVisible();
   expect(await compact.boundingBox()).toEqual(compactPosition);
   await page.mouse.move(300, 10);
   await expect(header.locator(".shell-compact-mark")).toBeVisible();
   await expect(page.getByRole("tooltip").filter({ hasText: "Patients" })).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath("compact.png") });
   await compact.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(compact).toBeFocused();
+  await expect(header.locator(".shell-compact-mark")).toBeHidden();
   await page.keyboard.press("Enter");
   const restore = header.getByRole("button", { name: "Show sidebar" });
   await expect(restore).toBeFocused();
@@ -120,6 +126,12 @@ test.describe("touch navigation", () => {
     await page.getByRole("button", { name: "Show sidebar" }).tap();
     const footer = shell.locator(".shell-sidebar .shell-footer");
     await expect(footer.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await page.getByRole("button", { name: "Open synthetic example" }).tap();
+    const editorToggle = shell.locator(".shell-header").getByRole("button", { name: "Show sidebar" });
+    await expect(shell.locator(".shell-compact-mark")).toBeHidden();
+    await editorToggle.tap();
+    await expect(shell).toHaveAttribute("data-sidebar", "compact");
+    await expect(page.locator("footer.report-action-footer")).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   });
 });

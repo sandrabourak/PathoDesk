@@ -166,7 +166,13 @@ test("the authorized preview pins its version and asks for review when it become
     return route.fulfill({ status: 404 });
   });
   await page.goto("/reports/" + reportId);
+  const more = page.getByRole("button", { name: "More report actions" });
+  await more.click();
   await expect(page.getByRole("button", { name: "Amend report" })).toBeVisible();
+  await expect(page.locator(".report-overflow:popover-open").locator("button:enabled, select:enabled").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await more.click();
   await page.getByRole("button", { name: "Add addendum" }).click();
   await expect(page.getByLabel("Reason for addendum")).toBeVisible();
   await page.getByLabel("Suggested reason").selectOption("Additional immunohistochemical findings.");
@@ -196,6 +202,7 @@ test("the authorized preview pins its version and asks for review when it become
   expect(communications[0].notification_kind).toBe("issued_revision");
   await followup.getByRole("button", { name: "Close", exact: true }).last().click();
   await expect(page.getByText("Clinician notification outstanding — Version 1.")).toHaveCount(0);
+  await more.click();
   await page.getByRole("button", { name: "Amend report" }).click();
   await page.getByLabel("Reason category").selectOption("documentation");
   await page.getByLabel("Suggested reason").selectOption("Transcription error corrected.");

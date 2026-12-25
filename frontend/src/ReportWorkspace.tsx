@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "./actions";
-import { PageHeader } from "./ApplicationShell";
+import { guardLink } from "./ApplicationShell";
 import { destinationUrl } from "./navigation";
 import { displayPatientDate } from "./patientRegistration";
 import { administrativeSexLabels, primaryPatientIdentifier, type Draft } from "./report";
 import { ReportStatusBadge } from "./ReportStatus";
+import { Icon } from "./icons";
 import "./reportWorkspace.css";
 
 export function useReportContext(active: boolean, workspace: RefObject<HTMLElement | null>) {
@@ -35,48 +36,78 @@ function patientName(draft: Draft) {
   return [draft.givenNames, draft.familyName].filter(Boolean).join(" ");
 }
 
-export function ReportEditorHeader({ draft, status, openCases, contextOpen, toggleContext, actions }: {
-  draft: Draft; status?: string | null; openCases: () => void; contextOpen: boolean; toggleContext: () => void; actions: ReactNode;
+export function ReportEditorHeader({ scope, draft, status, openCases, contextOpen, toggleContext, disabled, actions, overflow }: {
+  scope: RefObject<HTMLDivElement | null>; draft: Draft; status?: string | null;
+  openCases: () => void; contextOpen: boolean; toggleContext: () => void; disabled: boolean;
+  actions: ReactNode; overflow: ReactNode;
 }) {
-  return <div className="report-editor-header">
-    <PageHeader title="Report editor" icon="file" current={draft.accession}
-      parent={{ label: "Cases", href: destinationUrl({ page: "reports" }), open: openCases }}
-      actions={<div className="report-header-actions">
-        <ReportStatusBadge inline status={status ?? "draft"} />
-        {actions}
-        <Button size="compact" variant="outlined" icon={contextOpen ? "closeContext" : "openContext"}
-          aria-expanded={contextOpen} aria-controls="report-context" onClick={toggleContext}>Patient &amp; case</Button>
-      </div>}>
-      {!contextOpen && <p className="report-patient-summary">
-        <strong>{patientName(draft) || "Patient"}</strong>
-        <span>{primaryPatientIdentifier(draft)?.value}</span>
-        {draft.birthDate && <span>{displayPatientDate(draft.birthDate)}</span>}
-      </p>}
-    </PageHeader>
+  const identity = <>
+    <strong>{patientName(draft) || "Patient"}</strong>
+    <span>{primaryPatientIdentifier(draft)?.value}</span>
+    {draft.birthDate && <span>{displayPatientDate(draft.birthDate)}</span>}
+  </>;
+  return <div ref={scope} className="report-editor-header">
+    <div className="report-header-identity">
+      <nav aria-label="Breadcrumb" className="shell-breadcrumb">
+        <a href={destinationUrl({ page: "reports" })} onClick={event => guardLink(event, openCases)}>Cases</a>
+        <Icon name="chevron" size="small" />
+        <h1 aria-current="page">Report editor</h1>
+      </nav>
+      <span>{draft.accession}</span>
+      <ReportStatusBadge inline status={status ?? "draft"} />
+      <strong className="report-synthetic-notice">Synthetic data only.</strong>
+    </div>
+    {!contextOpen && <>
+      <div className="report-patient-summary report-patient-inline">{identity}</div>
+      <div className="report-patient-disclosure">
+        <ReportHeaderPopover label="Patient identity">
+          <div className="report-patient-summary" tabIndex={0}>{identity}</div>
+        </ReportHeaderPopover>
+      </div>
+    </>}
+    <div className="report-header-actions" inert={disabled}>
+      {actions}
+      {overflow && <ReportHeaderPopover label="More" more>{overflow}</ReportHeaderPopover>}
+      <Button id="report-context-toggle" size="compact" variant="outlined" icon={contextOpen ? "closeContext" : "openContext"}
+        aria-expanded={contextOpen} aria-controls="report-context" onClick={toggleContext}>Patient &amp; case</Button>
+    </div>
   </div>;
 }
 
-export function ReportOverflow({ discard, disabled }: { discard: () => void; disabled: boolean }) {
+function ReportHeaderPopover({ label, more, children }: { label: string; more?: boolean; children: ReactNode }) {
   const id = useId();
-  const panel = useRef<HTMLDivElement>(null);
   return <>
-    <Button size="compact" variant="ghost" icon="more" aria-label="More report actions" popoverTarget={id}>More</Button>
-    <div id={id} ref={panel} popover="auto" className="report-overflow"
+    <Button size="compact" variant="ghost" icon={more ? "more" : undefined}
+      aria-label={more ? "More report actions" : undefined} popoverTarget={id}>{label}</Button>
+    <div id={id} popover="auto" className="report-overflow"
       onToggle={event => {
-        if (event.newState === "open") event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+        if (event.newState === "open") event.currentTarget
+          .querySelector<HTMLElement>("button:not(:disabled), select, [tabindex='0']")?.focus({ preventScroll: true });
+      }}
+      onClick={event => {
+        if (event.target instanceof Element && event.target.closest("button")) event.currentTarget.hidePopover();
+      }}
+      onChange={event => {
+        if (event.target instanceof HTMLSelectElement && event.target.value) event.currentTarget.hidePopover();
       }}>
-      <Button size="compact" variant="contextual" disabled={disabled} onClick={() => {
-        panel.current?.hidePopover();
-        discard();
-      }}>Discard working draft</Button>
+      {children}
     </div>
   </>;
 }
 
-export function ReportContext({ draft, open, openPatient, correctCase, persistent, readOnly, assignment }: {
-  draft: Draft; open: boolean; openPatient?: () => void; correctCase: () => void;
+export function ReportContext({ draft, open, wide, close, openPatient, correctCase, persistent, readOnly, assignment }: {
+  draft: Draft; open: boolean; wide: boolean; close: () => void; openPatient?: () => void; correctCase: () => void;
   persistent: boolean; readOnly: boolean; assignment: ReactNode;
 }) {
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (open && !wide) panel.current?.focus({ preventScroll: true });
+  }, [open, wide]);
+
+  function dismiss() {
+    document.getElementById("report-context-toggle")?.focus();
+    close();
+  }
   const groups = [
     { title: "Patient information", fields: [
       ["Full patient name", patientName(draft)],
@@ -93,8 +124,15 @@ export function ReportContext({ draft, open, openPatient, correctCase, persisten
       {persistent ? "Correct case details" : "Edit case details"}
     </Button> },
   ];
-  return <aside id="report-context" className="report-context" aria-label="Patient and case context" hidden={!open}>
+  return <aside id="report-context" ref={panel} className="report-context" aria-label="Patient and case context"
+    hidden={!open} tabIndex={open ? 0 : undefined} onKeyDown={event => {
+      if (!wide && event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        dismiss();
+      }
+    }}>
     {open && <>
+      {!wide && <Button size="compact" variant="contextual" icon="closeContext" onClick={dismiss}>Close context</Button>}
       {groups.map(group => <section key={group.title} aria-label={group.title}>
         <h2>{group.title}</h2>
         <dl>{group.fields.map(([label, value]) => <div key={label}>

@@ -131,3 +131,13 @@
   .shell-nav-row[aria-current="page"] { outline: 1px solid Highlight; outline-offset: -2px; }
   .shell-nav-row:focus-visible, .shell-identity:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+.shell-header[data-report-editor] {
+  container-type: inline-size;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .application-shell:has(.shell-sidebar:hover) .shell-header[data-report-editor]
+    .shell-toggle-slot:not(:hover, :has(:focus-visible)) .shell-compact-mark { visibility: visible; }
+}

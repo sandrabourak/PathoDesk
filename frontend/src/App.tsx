@@ -26,7 +26,7 @@ import { CasesRegistry } from "./CasesRegistry";
 import { RecentReports, type RecentAccess } from "./RecentReports";
 import { ApplicationShell, PageHeader } from "./ApplicationShell";
 import { ReportPreview } from "./ReportPreview";
-import { ReportActionFooter, ReportContext, ReportEditorHeader, ReportOverflow, useReportContext } from "./ReportWorkspace";
+import { ReportActionFooter, ReportContext, ReportEditorHeader, useReportContext } from "./ReportWorkspace";
 import { ReportStatusBadge } from "./ReportStatus";
 import { SensitiveActionError } from "./FreshAuthentication";
 import { ReportRevisionFollowup, StartReportRevision, revisionDocuments, type CanonicalRevisionReview, type FollowupMode, type RevisionFollowup } from "./ReportRevision";
@@ -219,13 +219,13 @@ function SpecimenWorkspace({ draft, selected, select, update, add, catalog, onSp
   }
   return <section className="specimen-workspace" aria-label="Specimens">
       <header className="panel-heading split-heading"><div><span className="section-icon"><Icon name="specimen" /></span>
-        <h2>Specimens</h2></div><button id="add-specimen" className="button secondary compact" onClick={add} disabled={readOnly}><Icon name="plus" size={14} /> Add specimen</button></header>
+        <h2>Specimens</h2></div><Button id="add-specimen" variant="contextual" icon="plus" size="compact" onClick={add} disabled={readOnly}>Add specimen</Button></header>
       {draft.specimens.length > 0
         ? <SpecimenList specimens={draft.specimens} selectedId={selected?.id} select={select} onAction={readOnly ? undefined : onSpecimenAction} />
         : <p className="empty-note">No specimens in this draft.</p>}
       {selected && <div className="specimen-canvas" id="active-specimen-canvas"
         data-specimen-accent={specimenAccent(draft.specimens.findIndex(item => item.id === selected.id))}>
-        <div className="specimen-details form-stack">
+        <div className="specimen-details form-stack" data-field-density="compact">
         <div className="field-pair">
           <Field label="Specimen identifier"><input value={selected.identifier} readOnly={persistent}
             onChange={event => updateSpecimen({ identifier: event.target.value })} /></Field>
@@ -431,6 +431,8 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const [savingManually, setSavingManually] = useState(false);
   const [manualSaveAcknowledgment, setManualSaveAcknowledgment] = useState<{ reportId: string; epoch: number }>();
   const shortcutScope = useRef<HTMLElement>(null);
+  const writingScroll = useRef<HTMLDivElement>(null);
+  const reportHeaderScope = useRef<HTMLDivElement>(null);
   const editorContext = useReportContext(view === "report" && !!draft, shortcutScope);
   const [error, setError] = useState("");
   const [catalog, setCatalog] = useState<SpecimenName[]>([]);
@@ -580,13 +582,13 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   }
 
   function showDestination(next: Destination, delta?: number) {
-    scrollPositions.current.set(destinationUrl(route), shortcutScope.current?.parentElement?.scrollTop ?? 0);
+    scrollPositions.current.set(destinationUrl(route), (writingScroll.current ?? shortcutScope.current?.parentElement)?.scrollTop ?? 0);
     if (next.page === "search") setVisitedSearch(true);
     commit(next, delta);
   }
 
   useEffect(() => {
-    shortcutScope.current?.parentElement?.scrollTo(0, scrollPositions.current.get(destinationUrl(route)) ?? 0);
+    (writingScroll.current ?? shortcutScope.current?.parentElement)?.scrollTo(0, scrollPositions.current.get(destinationUrl(route)) ?? 0);
   }, [route]);
 
   useEffect(() => {
@@ -1128,7 +1130,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const canSaveNow = () => saveAvailable && !activeRequest.current && !backgroundSave.current &&
     !navigationPending.current && !decisionResolver.current && !document.querySelector("dialog:modal");
   useShortcut(shortcuts.saveDraft, shortcutScope, canSaveNow, save,
-    view === "report" && canReadReports && Boolean(draft));
+    view === "report" && canReadReports && Boolean(draft), reportHeaderScope);
   const showManualSaveAcknowledgment = Boolean(savedNotice && !dirty && draft && manualSaveAcknowledgment &&
     manualSaveAcknowledgment.reportId === draft.reportId && manualSaveAcknowledgment.epoch === editEpoch.current);
   useEffect(() => {
@@ -1471,41 +1473,56 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
 
   const canFinalize = persistent && reportAccess?.can_finalize && writable && lease && revision !== undefined;
 
-  return <DecisionContext.Provider value={decide}>
-    <ApplicationShell route={route} navigate={next => void navigate(next)} openSettings={() => openShellModal("settings")}
-      openTemplates={() => openShellModal("library")} editorNavigation={view === "report"}>
-    <main className={view === "report" && draft ? "workspace report-writing-workspace" : "workspace"} id="workspace" tabIndex={-1} ref={shortcutScope}>
-      {view === "report" && draft ? <ReportEditorHeader draft={draft} status={reportAccess?.status}
+  const editorDraft = route.page === "report" && draft?.reportId === route.id && access.available ? draft : null;
+  const editorBusy = busy && !backgroundSave.current && !savingManually;
+  const currentAuthorizedVersion = revisionMetadata ? reportAccess?.current_issued_version_id : undefined;
+  const selectableVersions = !canReadHistory && issuedVersions.length > 0;
+  const startRevision = reportAccess?.can_start_revision && reportAccess.current_issued_version_id;
+  const revisionFollowup = followup.length > 0;
+  const discardRevisionAvailable = revisionMetadata && writable;
+  const discardDraftAvailable = persistent && writable && !reportAccess?.has_authorized_snapshot;
+  const hasReportOverflow = Boolean(currentAuthorizedVersion || selectableVersions || startRevision ||
+    revisionFollowup || discardRevisionAvailable || discardDraftAvailable);
+
+  const reportHeader = editorDraft && draft &&
+      <ReportEditorHeader key={draft.reportId} scope={reportHeaderScope} draft={draft} status={reportAccess?.status}
         openCases={() => void navigate({ page: "reports" })} contextOpen={editorContext.open}
-        toggleContext={editorContext.toggle} actions={<>
-          <Button size="compact" variant="contextual" icon="eye" onClick={() => {
+        toggleContext={editorContext.toggle} disabled={editorBusy} actions={<>
+          <Button size="compact" variant="contextual" icon="eye" aria-label={revisionMetadata ? "Preview working revision" : "Preview report"} onClick={() => {
             setPreviewVersion(!revisionMetadata ? reportAccess?.current_issued_version_id ?? undefined : undefined);
             setModal("preview");
-          }}>{revisionMetadata ? "Preview working revision" : "Preview report"}</Button>
-          {reportAccess?.current_issued_version_id && revisionMetadata && <Button size="compact" variant="contextual" onClick={() => {
-            setPreviewVersion(reportAccess.current_issued_version_id ?? undefined); setModal("preview");
-          }}>Current authorized report</Button>}
+          }}>Preview</Button>
           {persistent && canReadHistory && <Button size="compact" variant="contextual" icon="history" onClick={() => setHistoryOpen(true)}>History</Button>}
-          {!canReadHistory && issuedVersions.length > 0 && <Field label="Issued version"><select value="" onChange={event => {
+        </>} overflow={hasReportOverflow && <>
+          {currentAuthorizedVersion && <Button size="compact" variant="contextual" onClick={() => {
+            setPreviewVersion(currentAuthorizedVersion); setModal("preview");
+          }}>Current authorized report</Button>}
+          {selectableVersions && <Field label="Issued version"><select value="" onChange={event => {
             if (event.target.value) { setPreviewVersion(event.target.value); setModal("preview"); }
           }}><option value="">Select a version</option>{issuedVersions.map(item =>
             <option key={item.id} value={item.id}>Version {item.version_number}</option>)}</select></Field>}
-          {reportAccess?.can_start_revision && reportAccess.current_issued_version_id && <>
+          {startRevision && <>
             <Button size="compact" variant="contextual" onClick={() => setStartingRevision("amendment")}>Amend report</Button>
             <Button size="compact" variant="contextual" onClick={() => setStartingRevision("addendum")}>Add addendum</Button>
           </>}
-          {!!followup.length && <Button size="compact" variant="contextual" onClick={() => {
+          {revisionFollowup && <Button size="compact" variant="contextual" onClick={() => {
             setFollowupTarget(undefined); setFollowupMode("history"); setShowFollowup(true);
           }}>Revision follow-up</Button>}
-          {revisionMetadata && writable && <Button size="compact" variant="outlined" onClick={() => setDiscardRevision(true)}>
+          {discardRevisionAvailable && <Button size="compact" variant="outlined" onClick={() => setDiscardRevision(true)}>
             Discard {revisionMetadata.revision_type}</Button>}
           {revisionMetadata?.revision_type === "amendment" && writable && <Button size="compact" variant="contextual" disabled={dirty || busy}
             onClick={() => void perform(async () => setCanonicalReview(
               await api<CanonicalRevisionReview>(`${reportPath(draft.reportId)}/revisions/canonical-review`)
             ))}>Review current record details</Button>}
-          {persistent && writable && !reportAccess?.has_authorized_snapshot && <ReportOverflow disabled={busy}
-            discard={() => setModal("discardDraft")} />}
-        </>} /> :
+          {discardDraftAvailable &&
+            <Button size="compact" variant="destructive" disabled={busy} onClick={() => setModal("discardDraft")}>Discard working draft</Button>}
+        </>} />;
+
+  return <DecisionContext.Provider value={decide}>
+    <ApplicationShell route={route} navigate={next => void navigate(next)} openSettings={() => openShellModal("settings")}
+      openTemplates={() => openShellModal("library")} editorNavigation={view === "report"} reportHeader={reportHeader}>
+    <main className={editorDraft ? "workspace report-writing-workspace" : "workspace"} id="workspace" tabIndex={-1} ref={shortcutScope}>
+      {!editorDraft &&
       <div className={view === "report" ? "workspace-heading report-workspace-heading" :
         view === "reports" ? "workspace-heading cases-heading" : "workspace-heading"}>
         <PageHeader icon={view === "reports" ? "cases" : view === "home" ? "home" : view === "search" || view === "patient" ? "patients" : "file"}
@@ -1522,9 +1539,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         {view === "search" && access.can("case.register") && <button className="button primary"
           type="button" onClick={openNew} disabled={busy}><Icon name="plus" size={17} /> New case</button>}
       </div>}
-      {persistent && view === "report" && draft ? <div className="report-synthetic-notice">
-        <Icon name="info" size="small" /><p><strong>Synthetic data only.</strong></p>
-      </div> : (view !== "reports" || !persistent) && <div className="session-notice"><Icon name="info" size={17} />
+      {!(persistent && editorDraft) && (view !== "reports" || !persistent) && <div className="session-notice"><Icon name="info" size={17} />
         {persistent ? <p><strong>PostgreSQL storage.</strong> Confirmed saves persist across restarts. Use synthetic data only.</p>
           : storage === "temporary" ? <p><strong>Temporary session.</strong> Use synthetic data only. Patients and saved reports are lost when the backend restarts.</p>
           : <p>{storage === "checking" ? "Checking storage readiness…" : new URLSearchParams(location.search).get("storage") === "temporary"
@@ -1622,9 +1637,10 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
           </div>)}
       {view === "report" && draft && !access.can("report.authorize") && reportAccess?.urgent_warning &&
         <p role="status" className="session-notice revision-warning">Urgent correction outstanding.</p>}
-      {view === "report" && draft && <div className="report-writing-grid"
-        data-context-inline={editorContext.wide && editorContext.open} inert={busy && !backgroundSave.current && !savingManually}>
-        <ReportContext draft={draft} open={editorContext.open} persistent={persistent} readOnly={!writable || !!revisionMetadata}
+      {editorDraft && draft && <div className="report-writing-grid"
+        data-context-inline={editorContext.wide && editorContext.open} inert={editorBusy}>
+        <ReportContext key={draft.reportId} draft={draft} open={editorContext.open} wide={editorContext.wide}
+          close={editorContext.toggle} persistent={persistent} readOnly={!writable || !!revisionMetadata}
           correctCase={() => { caseFormBase.current = canonicalCase; setModal("correctCase"); }}
           openPatient={!access.can("patient.read") || (revision === undefined && !reportAccess?.has_authorized_snapshot)
             ? undefined : () => openPatient(draft.patientId)}
@@ -1636,7 +1652,8 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
               <Button size="compact" variant="outlined" disabled={dirty || busy}
                 onClick={() => setAssignmentCase(canonicalCase)}>Case assignment</Button>}
           </>} />
-        <div className="report-writing">
+        <div className="report-writing" ref={writingScroll} tabIndex={0} role="region" aria-label="Clinical writing"
+          inert={!editorContext.wide && editorContext.open}>
           {revisionMetadata?.revision_type === "amendment" && !!draft.carriedFindings?.length &&
             <section className="panel form-stack"><h2>Supplementary findings</h2>{draft.carriedFindings.map(item => {
               const provenance = priorAddenda?.find(entry => entry.number === item.number);
@@ -1681,7 +1698,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
             setTarget({ specimenId: selected?.id ?? "", section })} />
         </div>
       </div>}
-      {view === "report" && draft && <ReportActionFooter status={<OperationStatus meaning={savingManually || backgroundSave.current ? "pending" : saveFailed ? (unconfirmedSave.current ? "warning" : "error") :
+      {editorDraft && draft && <ReportActionFooter status={<OperationStatus meaning={savingManually || backgroundSave.current ? "pending" : saveFailed ? (unconfirmedSave.current ? "warning" : "error") :
           !writable ? "neutral" : dirty || !savedNotice ? "neutral" : "success"} announce={!saveFailed || savingManually || backgroundSave.current}>
           {savingManually || backgroundSave.current ? "Saving…" : saveFailed ? unconfirmedSave.current ? "Save could not be confirmed" : "Save failed" :
             !writable ? "Editing unavailable" : dirty ? "Unsaved changes" : savedNotice ? persistent ? "All changes saved" : "Saved for this session." : "No unsaved changes"}
