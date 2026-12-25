@@ -6,6 +6,7 @@ test("four appearances and system mode preserve the active draft and white docum
   const gross = page.getByLabel("Gross description", { exact: true });
   await gross.fill("Synthetic gross text kept across appearance changes.");
   const originalField = await gross.elementHandle();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   for (const [label, value, background, scheme] of [
@@ -44,6 +45,7 @@ test("four appearances and system mode preserve the active draft and white docum
   expect(await originalField?.evaluate(el => el.isConnected)).toBe(true);
   expect(clinicalRequests).toBe(0);
   await expect(gross).toHaveCSS("font-size", "22px");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(page.getByRole("combobox", { name: "Specimen name" })).toHaveCSS("font-size", "19px");
   await page.screenshot({ path: testInfo.outputPath("eosin-dark-extra-large-editor.png"), animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });

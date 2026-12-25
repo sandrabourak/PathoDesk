@@ -21,7 +21,9 @@ test("case and specimen fields stay independent and only populated findings prin
   const remove = (section: string) => page.getByRole("button", { name: `Remove ${section.toLowerCase()} section` });
   const field = (section: string) => page.getByRole("textbox", { name: section, exact: true });
 
+  await page.getByRole("button", { name: "Patient & case" }).click();
   await expect(physician).toHaveText("—");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(received).toHaveText("—");
   await expect(preservation).toHaveValue("");
   await name.fill("Synthetic specimen A");
@@ -52,12 +54,14 @@ test("case and specimen fields stay independent and only populated findings prin
   const add = page.getByRole("dialog", { name: "Add specimen" });
   await add.getByLabel("New specimen identifier").fill("B");
   await add.getByRole("button", { name: "Add specimen", exact: true }).click();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await name.fill("Synthetic specimen B");
   await preservation.fill("Synthetic custom medium");
   await activate("Molecular studies");
   await field("Molecular studies").fill("Synthetic molecular result B.");
   await expect(field("Special stains")).toHaveCount(0);
   await switchSpecimen("A");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(preservation).toHaveValue("10% neutral buffered formalin");
   await expect(field("Immunohistochemistry")).toHaveValue("");
   await expect(field("Special stains")).toHaveValue("Synthetic stain result A.");
@@ -66,6 +70,7 @@ test("case and specimen fields stay independent and only populated findings prin
   await expect(field("Special stains")).toHaveValue("Synthetic stain result A.");
 
   await switchSpecimen("B");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(preservation).toHaveValue("Synthetic custom medium");
   await expect(received).toHaveText("19.01.2026");
   await previewButton.click();

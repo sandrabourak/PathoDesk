@@ -145,6 +145,7 @@ test("controls and dialogs reflow at mobile and zoom-equivalent widths", async (
     await page.getByLabel("Report reading size").selectOption("compact");
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.getByLabel("Gross description", { exact: true })).toHaveCSS("font-size", "14px");
+    await page.getByRole("button", { name: "Show specimen details" }).click();
     const input = page.getByRole("combobox", { name: "Specimen name" });
     await expect(input).toHaveCSS("font-size", "13px");
     await input.fill("gastric antrum biopsy");
@@ -242,9 +243,13 @@ test("clinical headings align with ghost template buttons and every report field
 });
 
 test("interface color pairs meet their text and control contrast thresholds", async ({ page }) => {
-  await openExample(page);
+  await page.goto("/?storage=temporary");
+  const brand = await page.locator(".shell-brand .pathodesk-logo").getAttribute("src");
+  await page.getByRole("button", { name: "Open synthetic example" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(page.locator(".shell-sidebar nav [aria-current]")).toHaveCSS("background-color", "rgb(226, 232, 247)");
-    const ratios = await page.evaluate(async () => {
+  const ratios = await page.evaluate(async brand => {
     function luminance(color: string) {
       const channels = color.match(/\d+/g)!.slice(0, 3).map(value => {
         const channel = Number(value) / 255;
@@ -259,7 +264,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
     function styles(selector: string, pseudo?: string) {
       return getComputedStyle(document.querySelector(selector)!, pseudo);
     }
-    const white = styles(".metadata-panel").backgroundColor;
+    const white = styles("html").backgroundColor;
     const field = styles(".specimen-details input");
     const sample = document.createElement("button");
     sample.className = "button primary";
@@ -269,11 +274,10 @@ test("interface color pairs meet their text and control contrast thresholds", as
     sample.remove();
     const tab = styles(".shell-sidebar nav [aria-current]");
     const trigger = styles(".template-trigger");
-    const diagnosisSurface = styles('.report-field[data-section="diagnosis"]').backgroundColor;
-    const iconSurface = styles(".section-icon");
+    const diagnosisSurface = styles("html").backgroundColor;
+    const iconSurface = styles(".specimen-identity button");
     const notice = styles(".session-notice");
-    const logo = document.querySelector<HTMLImageElement>(".shell-brand .pathodesk-logo")!;
-    const logoSvg = new DOMParser().parseFromString(await (await fetch(logo.src)).text(), "image/svg+xml");
+    const logoSvg = new DOMParser().parseFromString(await (await fetch(brand!)).text(), "image/svg+xml");
     const logoColors = Array.from(logoSvg.querySelectorAll("svg > g[fill]"), group => {
       const hex = group.getAttribute("fill")!.slice(1);
       return "rgb(" + [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16)).join(", ") + ")";
@@ -282,7 +286,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
       wordmark: logoColors.map(color => contrast(color, styles(".shell-header").backgroundColor)),
       normal: {
         heading: contrast(styles("h1").color, styles("html").backgroundColor),
-        subtitle: contrast(styles(".workspace-subtitle").color, styles("html").backgroundColor),
+        subtitle: contrast(styles(".specimen-tab-name").color, styles("html").backgroundColor),
         primary: primaryContrast,
         selectedNavigation: contrast(tab.color, tab.backgroundColor),
         field: contrast(field.color, field.backgroundColor),
@@ -297,7 +301,7 @@ test("interface color pairs meet their text and control contrast thresholds", as
         contrast(iconSurface.color, white),
       ],
     };
-  });
+  }, brand);
   for (const [element, ratio] of Object.entries(ratios.normal)) expect(ratio, element).toBeGreaterThanOrEqual(4.5);
   expect(Math.min(...ratios.largeAndControls)).toBeGreaterThanOrEqual(3);
   expect(ratios.wordmark).toHaveLength(2);

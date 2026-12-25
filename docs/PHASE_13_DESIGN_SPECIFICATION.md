@@ -315,10 +315,8 @@ section hierarchy **Diagnosis → Clinical information → specimen-specific fin
 Comments**, including specimen-specific optional Immunohistochemistry, Special stains
 and Molecular studies.
 
-Notebook tabs use canonical short labels including beyond Z, accessible full names,
-non-color selected cues and an attached contextual header showing full specimen identity,
-material, site and preservation where recorded. Restrained contextual color aids
-orientation. Writing fields stay neutral. Use UUIDs for routing and operations. Selecting
+Content-sized horizontal tabs use recorded identifiers and accessible full names.
+A selected underline and a compact identity heading orient the writer. Writing fields stay neutral. Use UUIDs for routing and operations. Selecting
 another specimen preserves unsaved text, form contributions and clinical ownership.
 
 Narrative controls preserve a small native bottom-right vertical resize affordance,
@@ -446,7 +444,7 @@ window counts. Implementation awaits owner acceptance.
 
 ## Phase 13.6A report editor workspace
 
-**Implemented, awaiting owner acceptance.** The owner accepted all of Phase 13.5, including
+**Owner accepted at `99230e2`.** The owner accepted all of Phase 13.5, including
 the final date-filter layout at `b04d67e530eb6ca4db318c99c4356749a4a31e38`.
 The Phase 13.6A visual reference is the owner-supplied
 `docs/design/approved-references/ui-components/example-layout-report-editor.png`.
@@ -511,3 +509,47 @@ ceiling, independent desktop scrolling, horizontal group wrapping and shared nar
 scrolling, focus and selection through resizing, guarded navigation, and clinical save,
 review and signing controls. TypeScript, the production build and Git whitespace checks
 passed with the existing Vite warnings.
+
+## Phase 13.6B specimen navigation and workspace identity
+
+**Implemented, awaiting owner acceptance.** The report editor uses a single horizontal
+list of pressed-state buttons. Each shows the recorded identifier before the name.
+Left and Right cycle through specimens. Home and End select the first and last. Tab,
+Enter and Space retain native button behavior. A selected underline complements the
+semantic foreground and selection surface. Add specimen follows the list and stays
+reachable independently of strip scrolling.
+
+The available writing width sets the tab limit at 20rem or 13rem below 54rem.
+Below 32rem, identifiers remain and names move to accessible labels and shared
+tooltips. Very long identifiers can ellipsize in the strip and wrap in full above the
+writing fields. Selection and resizing adjust horizontal scroll within the strip only.
+The heading uses the specimen name, type and preservation when available. Individual
+specimen colors, sticky navigation and a continuous colored boundary remain deferred.
+
+The chevron shows or hides metadata inline. Switching specimens closes details.
+Registration and correction use their existing dialogs. Review warnings and
+acknowledgment remain outside the disclosure. Structured validation can reveal the
+affected details when returning to the editor. The contextual actions beside the
+heading target the selected UUID and retain confirmation and removal undo.
+Read-only users can inspect details. No disclosure state enters saved records.
+
+Diagnosis, Clinical information and Comments stay report-wide. Gross, microscopic
+and optional findings remain specimen-owned. Template triggers stay in the individual
+field headings. Textareas, optional controls, save operations and document output
+retain their existing contracts.
+
+### Phase 13.6B verification
+
+All 116 targeted Playwright tests passed, including insertion from all 52 templates.
+A synthetic 20-specimen draft exercised widths of 400, 768, 1024, 1440 and 1920 CSS px,
+all four appearances and reading sizes, sidebar and context changes, keyboard navigation,
+overflow containment and stable selection geometry. Browser fixtures checked reordering,
+two-specimen autosave and reopening, read-only inspection, validation focus, review,
+reset, removal, undo and template isolation. Field-specific validation focus depends
+on an identifiable specimen and structured metadata error. Unmapped errors retain
+the normal error presentation.
+
+Three disposable PostgreSQL tests passed, including restricted-login browser persistence,
+editing access and handover, and account scoping. No disposable test schemas remained.
+TypeScript, Vite and Git whitespace checks passed. The existing bundle-size and Lucide
+directive warnings remain. Owner visual acceptance is pending.

@@ -147,12 +147,12 @@ function printString(value: string) {
 }
 
 export function ReportPreview({ draft, close, persistent = false, finalized = false, versionId }: {
-  draft: Draft; close: () => void; persistent?: boolean; finalized?: boolean; versionId?: string;
+  draft: Draft; close: (failure?: unknown) => void; persistent?: boolean; finalized?: boolean; versionId?: string;
 }) {
   const { available } = useAccess();
   const [result, setResult] = useState<{ source: Draft; report: ReportSnapshot; authorized?: AuthorizedReportDocument; supplementary?: string;
     carried?: { number: number; text: string }[] } |
-    { source: Draft; error: string } | null>(null);
+    { source: Draft; error: string; cause?: unknown } | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const [generated] = useState(() => new Intl.DateTimeFormat("en-GB").format(new Date()));
@@ -173,7 +173,7 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
           if (!controller.signal.aborted)
             setResult({ source: draft, report: reportSnapshot(restoreDraft(document.draft)), authorized: document });
         })
-        .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, error: errorMessage(cause) }); });
+        .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, cause, error: errorMessage(cause) }); });
       return () => controller.abort();
     }
     const path = persistent ? `/persistent/reports/${draft.reportId}/preview` : "/reports/validate";
@@ -183,7 +183,7 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
         if (valid !== true || !report) throw new Error("The local API did not return a validated report.");
         setResult({ source: draft, report, supplementary: supplementary_findings, carried: carried_findings });
       })
-      .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, error: errorMessage(cause) }); });
+      .catch(cause => { if (!controller.signal.aborted) setResult({ source: draft, cause, error: errorMessage(cause) }); });
     return () => controller.abort();
   }, [draft, persistent, finalized, versionId]);
   useEffect(() => {
@@ -193,14 +193,15 @@ export function ReportPreview({ draft, close, persistent = false, finalized = fa
   }, []);
 
   const accession = report?.patient.cases.find(item => item.id === report.case_id)?.accession_number ?? draft.accession;
-  return <Modal title="Report preview" subtitle={accession} close={close} size="report-preview-modal">
+  const dismiss = () => close(current && "error" in current ? current.cause : undefined);
+  return <Modal title="Report preview" subtitle={accession} close={dismiss} size="report-preview-modal">
     <div className="modal-scroll document-viewport">
       {report ? <ReportDocument report={report} generated={generated} authorized={authorized} supplementary={supplementary} carried={carried}>
         <footer className="document-footer"><span>{institution}</span><span>{identifier}</span></footer>
       </ReportDocument> : error ? <ErrorText message={error} /> : <p role="status">Validating draft and preparing preview…</p>}
     </div>
     <footer className="modal-footer">
-      <button className="button secondary" onClick={close}>Back to report</button>
+      <button className="button secondary" onClick={dismiss}>Back to report</button>
       <ErrorText message={exportError} />
       <button className="button primary" disabled={!report || !available || exporting} onClick={() => {
         if (!report) return;

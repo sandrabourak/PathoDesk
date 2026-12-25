@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("editor metadata is read-only and the specimen accents follow selection", async ({ page }) => {
+test("editor metadata is read-only and the specimen identity follows selection", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
@@ -67,13 +67,13 @@ test("editor metadata is read-only and the specimen accents follow selection", a
   const second = tabs.getByRole("button", { name: /Specimen B/ });
   const canvas = page.locator("#active-specimen-canvas");
   await expect(first).toHaveAttribute("aria-pressed", "true");
-  await expect(canvas).toHaveAttribute("data-specimen-accent", "powder");
-  await expect(canvas).toHaveCSS("border-top-color", "rgb(217, 232, 245)");
+  await expect(canvas).not.toHaveAttribute("data-specimen-accent");
+  await expect(canvas.locator("#specimen-heading strong")).toHaveText("A");
   await first.press("ArrowRight");
   await expect(second).toBeFocused();
   await expect(second).toHaveAttribute("aria-pressed", "true");
-  await expect(canvas).toHaveAttribute("data-specimen-accent", "blush");
-  await expect(canvas).toHaveCSS("border-top-color", "rgb(243, 220, 230)");
+  await expect(canvas.locator("#specimen-heading strong")).toHaveText("B");
+  await expect(canvas).toHaveCSS("border-top-width", "0px");
   const gross = page.getByLabel("Gross description", { exact: true });
   await gross.fill("Synthetic specimen B only.");
   await first.click();

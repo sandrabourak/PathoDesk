@@ -14,6 +14,7 @@ test("gross template stays bounded and a one-element template uses natural heigh
   const gross = dialog.locator(".available-elements-list");
   expect(await gross.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(280);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Colonic EMR");
   await page.getByRole("option", { name: "Colonic EMR", exact: true }).click();
   await page.getByRole("dialog", { name: "Change specimen identity" })

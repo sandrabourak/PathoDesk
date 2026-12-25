@@ -362,6 +362,15 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
       }
       return route.fulfill({ json: { ...registeredCase, modified_at: caseTimestamp } });
     }
+    if (path === `/cases/${caseId}/specimen-order` && method === "PUT") {
+      const { specimen_ids, revision, lease_id } = route.request().postDataJSON();
+      expect(lease_id).toBe(leaseId);
+      expect(revision).toBe(saved.revision);
+      const ordered = specimen_ids.map((id: string) => saved.draft.case.specimens.find(item => item.id === id)!);
+      registeredCase.specimens = ordered;
+      saved = { ...saved, revision: revision + 1, draft: { ...saved.draft, case: { ...saved.draft.case, specimens: ordered } } };
+      return route.fulfill({ json: saved });
+    }
     if (path === `/cases/${caseId}/specimens` && method === "POST") {
       specimenAttempts++;
       return route.abort("connectionreset");
@@ -446,6 +455,14 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await expect(discard).toBeHidden();
   await page.getByRole("button", { name: "Acknowledge Diagnosis review" }).click();
   await expect(page.getByText("Shared across the report", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
+  const selectedTab = page.locator(".specimen-select[aria-pressed=true]");
+  for (const [action, position] of [["Move later", 1], ["Move earlier", 0]] as const) {
+    await page.getByRole("button", { name: action }).click();
+    await expect(page.locator(".specimen-select").nth(position)).toHaveAttribute("aria-pressed", "true");
+    await expect(selectedTab).toHaveAttribute("id", "select-specimen-" + specimens[0].id);
+    await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue("Gross findings A");
+  }
   await page.getByRole("button", { name: "Correct specimen details" }).click();
   let specimenCorrection = page.getByRole("dialog");
   await specimenCorrection.getByLabel("Fixative / preservation").fill("Pending specimen correction");
@@ -476,6 +493,7 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   expect(specimenAttempts).toBe(1);
   await page.getByRole("button", { name: "Add specimen", exact: true }).click();
   await page.getByRole("button", { name: "Add provisional specimen" }).click();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   await name.fill("Synthetic promotion recovery");
   await name.press("Tab");
@@ -491,6 +509,19 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await expect(page.getByLabel("Specimen identifier")).toHaveValue("C");
   await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue("Synthetic findings before promotion.");
   expect(promotionAttempts).toBe(1);
+  const tabA = page.locator("#select-specimen-" + specimens[0].id);
+  const tabB = page.locator("#select-specimen-" + specimens[1].id);
+  const microscopy = page.getByLabel("Microscopic description", { exact: true });
+  await tabA.click();
+  await microscopy.fill("Synthetic microscopy A");
+  await tabB.click();
+  await microscopy.fill("Synthetic microscopy B");
+  await tabA.press("Enter");
+  await expect(microscopy).toHaveValue("Synthetic microscopy A");
+  await page.clock.fastForward(1600);
+  await expect.poll(() => saved.draft.case.specimens.slice(0, 2).map(item =>
+    Reflect.get(item.sections, "microscopic_description"))).toEqual(["Synthetic microscopy A", "Synthetic microscopy B"]);
+  await expect(page.getByText("All changes saved")).toBeVisible();
   const comments = page.getByLabel("Comments", { exact: true });
   await comments.fill("Synthetic saved content.");
   const saveButton = page.getByRole("button", { name: "Save draft" });
@@ -511,6 +542,10 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await expect.poll(() => released).toBe(1);
   await page.getByRole("button", { name: "Open report SYN-2026-01" }).click();
   await expect(comments).toHaveValue("Synthetic saved content.");
+  await tabB.click();
+  await expect(microscopy).toHaveValue("Synthetic microscopy B");
+  await tabA.click();
+  await expect(microscopy).toHaveValue("Synthetic microscopy A");
   await comments.fill("Synthetic unsaved content.");
   unavailable = true;
   await page.getByRole("button", { name: "Save draft" }).click();
@@ -530,6 +565,10 @@ test("persistent draft save, stale revision, read-only recovery, and lease relea
   await page.getByRole("button", { name: /Synthetic specimen B/ }).click();
   const gross = page.getByLabel("Gross description", { exact: true });
   await expect(gross).toHaveValue("Gross findings B");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
+  await expect(page.getByLabel("Specimen identifier")).toHaveValue("B");
+  await expect(page.getByLabel("Specimen identifier")).toHaveAttribute("readonly", "");
+  await expect(page.getByRole("button", { name: /Actions for specimen/ })).toHaveCount(0);
   await gross.selectText();
   expect(await gross.evaluate(element => (element as HTMLTextAreaElement).selectionEnd)).toBe("Gross findings B".length);
   await expect(page.getByRole("button", { name: "Open templates for Gross description" })).toBeDisabled();

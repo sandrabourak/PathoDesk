@@ -107,9 +107,80 @@
   margin-block-start: var(--space-2);
   padding-block-start: var(--space-2);
 }
-.report-writing-workspace .specimen-workspace { margin-block: var(--space-2); }
-.report-writing-workspace .specimen-workspace .panel-heading { margin-block-end: var(--space-2); }
-.report-writing-workspace .specimen-canvas { padding: var(--space-3); }
+.report-writing-workspace .specimen-workspace {
+  container: specimens / inline-size;
+  min-inline-size: 0;
+  margin-block: var(--space-2);
+}
+.specimen-navigation, .specimen-identity, .specimen-identity h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.specimen-navigation { border-bottom: 1px solid var(--border-decorative); }
+.specimen-navigation #add-specimen { flex: none; white-space: nowrap; }
+.specimen-list {
+  position: relative;
+  display: flex;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  overflow-x: auto;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.specimen-list li { flex: none; }
+.specimen-list .specimen-select {
+  min-inline-size: var(--action-standard-size);
+  max-inline-size: 20rem;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+.specimen-list .specimen-select > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.specimen-select strong, .specimen-tab-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.specimen-select strong { flex: 0 0 auto; max-width: 100%; font-size: var(--type-reading); }
+.specimen-list .specimen-select[aria-pressed=true] {
+  background: var(--selection-surface);
+  color: var(--contextual-action-foreground);
+  box-shadow: inset 0 -3px currentColor;
+}
+.specimen-list .specimen-select:focus-visible { outline-offset: -3px; }
+.specimen-identity { margin-block: var(--space-2); }
+.specimen-identity h3 { margin: 0; flex: 1; min-width: 0; font-size: var(--type-reading); overflow-wrap: anywhere; }
+.specimen-identity strong { max-width: 36%; font-weight: var(--weight-bold); color: var(--contextual-action-foreground); }
+.specimen-identity small { display: block; font-size: var(--type-secondary); color: var(--text-secondary); font-weight: var(--weight-regular); }
+.specimen-identity > button[aria-expanded=true] svg { transform: rotate(180deg); }
+.specimen-identity:has(.specimen-actions-options) { flex-wrap: wrap; }
+.specimen-actions { display: contents; }
+.specimen-actions-options {
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.specimen-actions-options .specimen-remove { color: var(--feedback-error); }
+.specimen-details[hidden] { display: none; }
+@container specimens (width < 54rem) {
+  .specimen-list .specimen-select { max-inline-size: 13rem; }
+}
+@container specimens (width < 32rem) {
+  .specimen-navigation #add-specimen > span:not(.action-icon) { display: none; }
+  .specimen-list .specimen-select { padding-inline: var(--space-2); max-inline-size: min(13rem, 65cqi); }
+  .specimen-select .specimen-tab-name { display: none; }
+}
+@media (forced-colors: active) {
+  .specimen-list .specimen-select[aria-pressed=true] { text-decoration: underline; }
+}
 .report-writing-workspace .specimen-details { gap: var(--space-2); margin-block-end: var(--space-2); }
 .report-writing-workspace .report-field[data-section="diagnosis"] {
   padding: 0;

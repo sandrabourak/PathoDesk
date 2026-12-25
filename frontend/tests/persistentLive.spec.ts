@@ -63,6 +63,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   })]);
   await page.getByRole("button", { name: "Add specimen", exact: true }).click();
   await page.getByRole("button", { name: "Add provisional specimen" }).click();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastric antrum biopsy");
   await page.getByRole("option", { name: "Gastric antrum biopsy", exact: true }).click();
   await page.getByLabel("Microscopic description", { exact: true }).fill("Synthetic fragment 🧪.");
@@ -205,15 +206,15 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(referralCorrection.getByLabel("Referring organization")).toHaveValue("Synthetic Clinic on the case");
   await referralCorrection.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Mark ready for review" }).click();
-  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
+  await expect(page.locator(".report-header-identity .inline-report-status")).toHaveText("Ready for review");
   await page.setViewportSize({ width: 390, height: 900 });
-  const statusGroup = page.locator(".editor-status-actions");
+  const statusGroup = page.locator(".report-header-identity");
   await expect(statusGroup.getByText("Ready for review", { exact: true })).toBeVisible();
-  await expect(statusGroup.getByRole("button", { name: "Return to Draft" })).toBeVisible();
+  await expect(page.locator(".report-action-footer").getByRole("button", { name: "Return to Draft" })).toBeVisible();
   expect(await statusGroup.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
-  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
+  await expect(page.locator(".report-header-identity .inline-report-status")).toHaveText("Ready for review");
   await page.getByRole("button", { name: "Preview report" }).click();
   const preview = page.getByRole("dialog", { name: "Report preview" });
   await expect(preview.getByText(laboratoryNumber, { exact: true })).toBeVisible();
@@ -222,7 +223,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await expect(preview.getByText("Prof. Synthetic Referrer", { exact: true })).toBeVisible();
   await expect(preview.getByText("NON-FINAL", { exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "Back to report" }).click();
-  await expect(page.locator(".draft-label")).toHaveText("Ready for review");
+  await expect(page.locator(".report-header-identity .inline-report-status")).toHaveText("Ready for review");
   await page.getByRole("button", { name: "Correct case details" }).click();
   await referralCorrection.getByLabel("Referring organization").fill("Synthetic Referral Clinic");
   await referralCorrection.getByRole("button", { name: "Synthetic Referral Clinic", exact: true }).click();
@@ -232,7 +233,7 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await referralCorrection.getByRole("button", { name: "Save correction" }).click();
   await expect(referralCorrection).toBeHidden();
   await expect(editorMetadataValue(page, "Requesting physician")).toHaveText("Dr. New Synthetic Physician");
-  await expect(page.locator(".draft-label")).toHaveText("Draft");
+  await expect(page.locator(".report-header-identity .inline-report-status")).toHaveText("Draft");
   await page.getByRole("button", { name: "Correct case details" }).click();
   await referralCorrection.getByLabel("Requesting physician").fill("Dr. Synthetic Referrer");
   await referralCorrection.getByRole("button", { name: /^(Dr\. Synthetic Referrer) · Synthetic Referral Clinic$/ }).click();
@@ -297,7 +298,8 @@ test("register, save, reopen, preview, and discard using the restricted PostgreS
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic restart verification 🧪.");
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("All changes saved")).toBeVisible();
-  await page.getByRole("link", { name: "PathoDesk" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await page.getByRole("link", { name: "Home", exact: true }).click();
   const recent = page.getByRole("region", { name: "Recently opened cases" });
   await expect(recent.getByRole("button", { name: `Open report ${accession}` })).toBeVisible();
   await page.reload();

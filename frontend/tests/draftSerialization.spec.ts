@@ -279,3 +279,55 @@ test("A4 and plain text use the same validated clinical data while the working d
   await page.getByRole("button", { name: "Open templates for Gross description" }).click();
   await expect(page.getByRole("button", { name: "Update template" })).toBeEnabled();
 });
+
+test("many specimen tabs track the selected UUID across writing widths", async ({ page }) => {
+  const saved = structuredClone(fixture);
+  const last = saved.case.specimens.at(-1)!;
+  const longName = "Synthetic tissue ".repeat(9).trim();
+  for (let i = 0; i < 17; i++) {
+    saved.case.specimens.push({ ...last, id: crypto.randomUUID(), identifier: "T-" + i,
+      specimen_name: i === 16 ? longName : "Sample " + i });
+  }
+  await mountDraft(page, saved);
+  const strip = page.locator(".specimen-list");
+  const tabs = strip.getByRole("button");
+  const heading = page.locator("#specimen-heading");
+  await tabs.first().press("End");
+  await expect(tabs.last()).toBeFocused();
+  await expect(heading).toContainText(longName);
+  await expect(heading.locator("strong")).toHaveText("T-16");
+  const add = page.locator("#add-specimen");
+  for (const [i, width] of [1920, 1440, 1024, 768, 400].entries()) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(i => {
+      document.documentElement.dataset.appearance = ["hematoxylin-light", "eosin-light", "hematoxylin-dark", "eosin-dark"][i % 4];
+      document.documentElement.dataset.reportReadingSize = ["compact", "comfortable", "large", "extra-large"][i % 4];
+    }, i);
+    if (width === 1440) await page.getByRole("button", { name: "Show sidebar" }).click();
+    if (width === 1024) await page.locator("#report-context-toggle").click();
+    await expect.poll(() => strip.evaluate(list => {
+      const current = list.querySelector('[aria-pressed=true]')!.getBoundingClientRect();
+      const bounds = list.getBoundingClientRect();
+      return current.left >= bounds.left - 1 && current.right <= bounds.right + 1;
+    })).toBe(true);
+    const layout = await strip.evaluate(list => ({
+      overflow: list.scrollWidth > list.clientWidth,
+      lines: new Set(Array.from(list.querySelectorAll("button"), button => button.offsetTop)).size,
+      fits: [document.documentElement, list.closest(".report-writing")!].every(el => el.scrollWidth <= el.clientWidth),
+    }));
+    expect(layout).toEqual({ overflow: true, lines: 1, fits: true });
+    const text = tabs.last().locator(".specimen-tab-name");
+    if (width === 400) await expect(text).toBeHidden();
+    else expect(await text.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(add).toBeVisible();
+    const before = (await tabs.last().boundingBox())!.width;
+    await tabs.last().press("ArrowLeft");
+    expect((await tabs.last().boundingBox())!.width).toBe(before);
+    await tabs.nth((await tabs.count()) - 2).press("ArrowRight");
+  }
+  await tabs.last().press("Tab");
+  await expect(add).toBeFocused();
+  await tabs.last().press("Home");
+  await expect(tabs.first()).toBeFocused();
+  await expect(strip).toHaveJSProperty("scrollLeft", 0);
+});

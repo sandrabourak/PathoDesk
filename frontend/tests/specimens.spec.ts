@@ -12,6 +12,7 @@ function specimen(page: Page, id: string) {
 }
 
 async function ask(page: Page, id: string, action: "Reset specimen" | "Remove specimen") {
+  await specimen(page, id).click();
   await page.getByRole("button", { name: `Actions for specimen ${id}`, exact: true }).click();
   await page.getByRole("group", { name: `Actions for specimen ${id}`, exact: true })
     .getByRole("button", { name: action }).click();
@@ -39,45 +40,55 @@ test("specimen rows follow live names, predictive selection and keyboard actions
   await page.setViewportSize({ width: 360, height: 800 });
   await openExample(page);
   const a = specimen(page, "A");
-  await expect(a.locator("strong")).toHaveText("Gastric antrum biopsy");
-  await expect(a.locator("small")).toHaveText("Specimen A");
-  await expect(a.locator(".specimen-id")).toHaveCSS("width", "32px");
-  await expect(a.locator(".specimen-selected-mark")).toBeVisible();
+  await expect(a.locator(".specimen-tab-name")).toHaveText("Gastric antrum biopsy");
+  await expect(a.locator("strong")).toHaveText("A");
+  await expect(a).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   const longName = "Synthetic gastrointestinal specimen with an unusually long descriptive label";
   await name.fill(longName);
-  await expect(a.locator("strong")).toHaveText("Gastric antrum biopsy");
+  await expect(a.locator(".specimen-tab-name")).toHaveText("Gastric antrum biopsy");
   await name.press("Enter");
   await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
-  await expect(a.locator("strong")).toHaveText(longName);
-  await expect(a.locator("strong")).toHaveAttribute("title", longName);
+  await expect(a.locator(".specimen-tab-name")).toHaveText(longName);
+  await expect(a).toHaveAccessibleName(longName + " Specimen A");
   await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue("Two tan tissue fragments.");
   await name.fill("gastric antrum biopsy");
   await name.press("ArrowDown");
   await name.press("Enter");
   await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();
-  await expect(a.locator("strong")).toHaveText("Gastric antrum biopsy");
+  await expect(a.locator(".specimen-tab-name")).toHaveText("Gastric antrum biopsy");
 
+  await specimen(page, "B").click();
   const bActions = page.getByRole("button", { name: "Actions for specimen B" });
   await bActions.focus();
   await bActions.press("Enter");
-  await expect(a).toHaveAttribute("aria-pressed", "true");
+  await expect(specimen(page, "B")).toHaveAttribute("aria-pressed", "true");
   await bActions.press("Tab");
   await expect(page.getByRole("button", { name: "Reset specimen" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(bActions).toBeFocused();
   await expect(bActions).toHaveAttribute("aria-expanded", "false");
   await bActions.click();
-  await page.getByRole("heading", { name: "Specimens" }).click();
+  await page.locator("#specimen-heading").click();
   await expect(bActions).toHaveAttribute("aria-expanded", "false");
 
   await addSpecimen(page, "C-2026-03");
   await expect(specimen(page, "C-2026-03")).toHaveAttribute("aria-pressed", "true");
-  await expect(specimen(page, "C-2026-03").locator("small")).toHaveText("Details pending");
+  await expect(page.locator("#specimen-heading")).toContainText("Specimen name pending");
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("Report reading size").selectOption("extra-large");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(specimen(page, "C-2026-03")).toBeVisible();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
+  const identifier = page.getByLabel("Specimen identifier");
+  await identifier.fill("");
+  await expect(page.locator("#specimen-heading")).toContainText("(unlabelled)");
+  const unusual = "SYN-12345-".repeat(12);
+  await identifier.fill(unusual);
+  await expect(page.locator("#specimen-heading strong")).toHaveText(unusual);
+  await expect(page.locator(".specimen-select[aria-pressed=true]")).toHaveAccessibleName("Specimen " + unusual);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
@@ -108,7 +119,8 @@ test("reset clears only the targeted specimen and its forms", async ({ page }) =
   await specimen(page, "B").click();
   await ask(page, "A", "Reset specimen");
   await dialog.getByRole("button", { name: "Reset specimen" }).click();
-  await expect(specimen(page, "B")).toHaveAttribute("aria-pressed", "true");
+  await expect(specimen(page, "A")).toHaveAttribute("aria-pressed", "true");
+  await specimen(page, "B").click();
   await expect(gross).toHaveValue(bBefore);
   await expect(clinical).toHaveValue(clinicalBefore);
   await expect(comments).toHaveValue(commentsBefore);
@@ -122,6 +134,7 @@ test("reset clears only the targeted specimen and its forms", async ({ page }) =
   await expect(gross).toHaveValue("");
   await expect(page.getByLabel("Diagnosis", { exact: true })).toHaveValue(/Mild chronic gastritis/);
   await expect(page.getByRole("button", { name: "Acknowledge Diagnosis review" })).toBeVisible();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(page.getByLabel("Microscopic description", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Collection date")).toHaveValue("2026-01-15");
   await expect(page.getByRole("combobox", { name: "Specimen name" })).toHaveValue("Gastric antrum biopsy");
@@ -158,7 +171,7 @@ test("removal, final-specimen empty state and undo preserve complete draft state
   await expect(specimen(page, "B")).toHaveAttribute("aria-pressed", "true");
   await expect(specimen(page, "A")).toHaveCount(0);
   await page.getByRole("button", { name: "Undo removal" }).click();
-  await expect(specimen(page, "B")).toHaveAttribute("aria-pressed", "true");
+  await expect(specimen(page, "A")).toHaveAttribute("aria-pressed", "true");
   await specimen(page, "A").click();
   await expect(page.getByLabel("Gross description", { exact: true })).toHaveValue(/Two tissue fragments/);
   await page.getByRole("button", { name: "Open templates for Gross description" }).click();
@@ -193,6 +206,7 @@ test("removal, final-specimen empty state and undo preserve complete draft state
 test("specimen identity changes are confirmed once and block incompatible saved forms", async ({ page }) => {
   await openExample(page);
   await insertGrossTemplate(page, "2");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   const gross = page.getByLabel("Gross description", { exact: true });
   const grossBefore = await gross.inputValue();
@@ -265,6 +279,7 @@ test("specimen identity changes are confirmed once and block incompatible saved 
   const reset = await ask(page, "A-01", "Reset specimen");
   await reset.getByRole("button", { name: "Reset specimen" }).click();
   await expect(review).toHaveCount(0);
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await expect(gross).toHaveValue("");
   await expect(page.getByLabel("Collection date")).toHaveValue("2026-03-10");
   await expect(page.getByRole("combobox", { name: "Fixative / preservation" })).toHaveValue("Synthetic medium");
@@ -273,6 +288,7 @@ test("specimen identity changes are confirmed once and block incompatible saved 
     await expect(page.getByRole("button", { name: `Add ${section.toLowerCase()}` })).toBeVisible();
   }
   await addSpecimen(page, "C");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await name.fill("Duodenal biopsy");
   await page.getByRole("option", { name: "Duodenal biopsy", exact: true }).click();
   await expect(confirmation).toHaveCount(0);
@@ -289,4 +305,33 @@ test("an intervening edit invalidates specimen removal undo", async ({ page }) =
   await expect(undo).toHaveCount(0);
   await expect(specimen(page, "A")).toHaveCount(0);
   await expect(specimen(page, "B")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("details disclose by keyboard and validation returns to the affected specimen", async ({ page }) => {
+  await openExample(page);
+  const show = page.getByRole("button", { name: "Show specimen details" });
+  const hide = page.getByRole("button", { name: "Hide specimen details" });
+  const details = page.locator(".specimen-details");
+  await expect(details).toBeHidden();
+  await show.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Show specimen details");
+  await show.press("Enter");
+  await expect(hide).toHaveAttribute("aria-expanded", "true");
+  await expect(hide).toHaveAttribute("aria-controls", (await details.getAttribute("id"))!);
+  await page.mouse.move(0, 0);
+  await hide.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Hide specimen details");
+  await expect(hide.locator("svg")).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
+  await hide.press("Space");
+  await expect(details).toBeHidden();
+  await page.route("**/api/reports/validate", route => route.fulfill({ status: 422, json: {
+    detail: { code: "invalid_clinical_data", issues: [{ code: "future_collection", path: ["case", "specimens", 1, "collection_date"] }] },
+  } }));
+  await page.getByRole("button", { name: "Preview report" }).click();
+  await expect(page.getByText(/collection date cannot be in the future/)).toBeVisible();
+  await page.getByRole("button", { name: "Back to report" }).click();
+  await expect(specimen(page, "B")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Collection date")).toBeFocused();
+  await specimen(page, "A").click();
+  await expect(details).toBeHidden();
 });

@@ -7,6 +7,7 @@ for (const service of ["Synthetic referral clinic", ""]) {
     await registerPatient(page, "Synthetic", service ? "Custom referral" : "Empty referral");
     const creation = await newReportForm(page, "SYN-SERVICE-CASE", "S1");
     await creation.getByRole("button", { name: "Create", exact: true }).click();
+    await page.getByRole("button", { name: "Show specimen details" }).click();
     await page.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic specimen");
     await page.getByLabel("Reporting pathologist").fill("Dr. Example");
     await editCaseDetails(page, { "Requesting service": service });
@@ -39,6 +40,7 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/?storage=temporary");
   await page.getByRole("button", { name: "Open synthetic example" }).click();
+  await page.getByRole("button", { name: /Specimen B$/ }).click();
   await page.getByRole("button", { name: "Actions for specimen B" }).click();
   await page.getByRole("button", { name: "Remove specimen" }).click();
   const removal = page.getByRole("dialog", { name: "Remove specimen" });
@@ -55,6 +57,7 @@ test("A4 preview and PDF share document typography and paginate long findings", 
   await page.getByRole("region", { name: "Recently opened cases" }).getByRole("button", { name: /Open report/ }).click();
   await page.getByRole("button", { name: "Patient & case" }).click();
   await editCaseDetails(page, { "Requesting service": "Synthetic consultation service" });
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill(
     "Synthetic gastric specimen with a deliberately long descriptive name",
   );
@@ -157,6 +160,7 @@ test("a delayed validation cannot make a replacement draft printable", async ({ 
   await creation.getByRole("button", { name: "Create", exact: true }).click();
   await page.getByRole("dialog", { name: "Unsaved report changes", exact: true }).getByRole("button", { name: "Discard unsaved changes and continue", exact: true }).click();
   await expect(creation).toHaveCount(0);
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Synthetic replacement specimen");
   await page.getByLabel("Reporting pathologist").fill("Dr. Example");
   await page.getByLabel("Comments", { exact: true }).fill("Synthetic current draft.");

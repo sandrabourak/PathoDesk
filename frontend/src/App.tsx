@@ -1,4 +1,5 @@
 import { InlineFeedback, NotificationProvider, OperationStatus, useSuccessNotification } from "./feedback";
+import { focusFieldForValidation } from "./fieldFocus";
 import { useAccess } from "./access";
 import { ResizableTextarea } from "./ResizableTextarea";
 import { Button, IconButton } from "./actions";
@@ -7,7 +8,7 @@ import { PersonalSettings } from "./WorkspaceAppearance";
 import { ReferralFields, caseFormValues } from "./ReferralFields";
 import { CaseAssignment } from "./ClinicalAccess";
 import { ReportHistory } from "./ReportHistory";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, errorMessage, isBrowserUser, post, put } from "./api";
 import { acquireLease, casePageSize, patientCases, persistentPatient, persistentPath, readDraft, releaseLease, renewLease, reportPath, uncertainWrite,
   storageMode, type Assignment, type AuthorizedReportDocument, type Lease, type PersistentCase, type PersistentDraft, type ReportAccess, type StorageMode } from "./persistence";
@@ -19,7 +20,7 @@ import {
 } from "./report";
 import { TemplateDialog, type TemplateSummary } from "./TemplateDialog";
 import { SearchableField, SpecimenNameField } from "./SpecimenNameField";
-import { SpecimenList, specimenAccent, specimenLabel, type SpecimenAction } from "./SpecimenList";
+import { SpecimenList, SpecimenActions, specimenLabel, type SpecimenAction } from "./SpecimenList";
 import { DecisionContext, DecisionDialog, ErrorText, Field, Icon, Modal, useDecision, type Decision } from "./ui";
 import { destination, destinationUrl, useNavigation, type Destination } from "./navigation";
 import { CasesRegistry } from "./CasesRegistry";
@@ -183,8 +184,11 @@ function TemplateLibrary({ close }: { close: () => void }) {
   </Modal>;
 }
 
-function SpecimenWorkspace({ draft, selected, select, update, add, catalog, onSpecimenAction, children,
+type SpecimenFocus = { id: string; field: string };
+
+function SpecimenWorkspace({ draft, selected, focusRequest, select, update, add, catalog, onSpecimenAction, children,
   persistent, registered, registerSpecimen, correctSpecimen, reorder, readOnly }: {
+  focusRequest?: SpecimenFocus;
   draft: Draft; selected?: Specimen; select: (id: string) => void; update: DraftEditor; add: () => void;
   onSpecimenAction: (id: string, action: SpecimenAction) => void;
   catalog: SpecimenName[]; children: ReactNode;
@@ -217,22 +221,63 @@ function SpecimenWorkspace({ draft, selected, select, update, add, catalog, onSp
       };
     });
   }
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    if (!focusRequest || focusRequest.id !== selected?.id) {
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
+    const frame = requestAnimationFrame(() => {
+      const details = document.getElementById(detailsId);
+      const field = details?.querySelector<HTMLInputElement>(`[name="${focusRequest.field}"]`) ??
+        (focusRequest.field === "specimen_name" ? details?.querySelector<HTMLInputElement>(".specimen-name-field input") : null);
+      const correction = details?.querySelector<HTMLButtonElement>("button[data-correction]:enabled");
+      focusFieldForValidation((registered ? correction : field) ??
+        details?.querySelector<HTMLElement>("button[data-registration]:enabled") ?? field ?? undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected?.id, draft.reportId, focusRequest, detailsId]);
+  const name = selected?.specimen_name.trim();
+  const summary = [selected?.specimen_type?.trim(), selected?.fixative_preservation?.trim()]
+    .filter(value => value && value !== name).join(" \u00b7 ");
   return <section className="specimen-workspace" aria-label="Specimens">
-      <header className="panel-heading split-heading"><div><span className="section-icon"><Icon name="specimen" /></span>
-        <h2>Specimens</h2></div><Button id="add-specimen" variant="contextual" icon="plus" size="compact" onClick={add} disabled={readOnly}>Add specimen</Button></header>
-      {draft.specimens.length > 0
-        ? <SpecimenList specimens={draft.specimens} selectedId={selected?.id} select={select} onAction={readOnly ? undefined : onSpecimenAction} />
-        : <p className="empty-note">No specimens in this draft.</p>}
-      {selected && <div className="specimen-canvas" id="active-specimen-canvas"
-        data-specimen-accent={specimenAccent(draft.specimens.findIndex(item => item.id === selected.id))}>
-        <div className="specimen-details form-stack" data-field-density="compact">
+      <h2 className="visually-hidden">Specimens</h2>
+      <SpecimenList specimens={draft.specimens} selectedId={selected?.id} select={select} add={add} readOnly={readOnly} />
+      {selected && <div className="specimen-canvas" id="active-specimen-canvas" role="group" aria-labelledby="specimen-heading">
+        <div className="specimen-identity">
+          <h3 id="specimen-heading">
+            <strong>{selected.identifier.trim() || "(unlabelled)"}</strong>
+            <span>{name || "Specimen name pending"}{summary && <small>{summary}</small>}</span>
+          </h3>
+          <IconButton icon="dropdown" size="compact" label={expanded ? "Hide specimen details" : "Show specimen details"}
+            aria-controls={detailsId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} />
+          {!readOnly && <SpecimenActions key={draft.reportId + selected.id} specimen={selected}
+            onAction={action => onSpecimenAction(selected.id, action)} />}
+        </div>
+        {selected.findingsReviewRequired && <div>
+          <p className="fine-print" role="status">Review retained findings for {specimenLabel(selected)}.</p>
+          <button type="button" className="button secondary compact"
+            disabled={readOnly} onClick={() => updateSpecimen({ findingsReviewRequired: false })}>Acknowledge review</button>
+        </div>}
+        {!expanded && !readOnly && (registerSpecimen || !name || !selected.identifier.trim()) &&
+          <Button size="compact" variant="contextual" onClick={() => setExpanded(true)}>
+            {registerSpecimen ? "Review details to register specimen" : "Review incomplete specimen details"}
+          </Button>}
+        <div id={detailsId} hidden={!expanded} className="specimen-details form-stack" data-field-density="compact"
+          onInvalidCapture={event => {
+            const field = event.target as HTMLElement;
+            setExpanded(true);
+            requestAnimationFrame(() => field.focus());
+          }}>
         <div className="field-pair">
-          <Field label="Specimen identifier"><input value={selected.identifier} readOnly={persistent}
+          <Field label="Specimen identifier"><input name="identifier" value={selected.identifier} readOnly={persistent || readOnly}
             onChange={event => updateSpecimen({ identifier: event.target.value })} /></Field>
-          <Field label="Collection date"><input type="date" value={selected.collection_date} readOnly={registered || readOnly}
+          <Field label="Collection date"><input type="date" name="collection_date" value={selected.collection_date} readOnly={registered || readOnly}
             onChange={event => updateSpecimen({ collection_date: event.target.value })} /></Field>
         </div>
-        {registered || readOnly ? <Field label="Specimen name"><input readOnly value={selected.specimen_name} /></Field>
+        {registered || readOnly ? <Field label="Specimen name"><input name="specimen_name" readOnly value={selected.specimen_name} /></Field>
           : <SpecimenNameField key={selected.id} value={selected.specimen_name} catalog={catalog}
           onEdit={name => {
             const sameName = normalizedSpecimenName(name) === normalizedSpecimenName(selected.specimen_name);
@@ -242,18 +287,13 @@ function SpecimenWorkspace({ draft, selected, select, update, add, catalog, onSp
           }}
           onSelect={entry => changeIdentity({ specimen_name: entry.name, template_specimen_name: entry.name,
             specimen_type: entry.specimen_type, anatomical_source: entry.anatomical_source })} />}
-        {selected.findingsReviewRequired && <div>
-          <p className="fine-print" role="status">Review retained findings for {specimenLabel(selected)}.</p>
-          <button type="button" className="button secondary compact"
-            disabled={readOnly} onClick={() => updateSpecimen({ findingsReviewRequired: false })}>Acknowledge review</button>
-        </div>}
-        {registered || readOnly ? <Field label="Fixative / preservation"><input readOnly value={selected.fixative_preservation ?? ""} /></Field>
+        {registered || readOnly ? <Field label="Fixative / preservation"><input name="fixative_preservation" readOnly value={selected.fixative_preservation ?? ""} /></Field>
           : <SearchableField key={`preservation-${selected.id}`} label="Fixative / preservation"
-          suggestionsLabel="Preservation suggestions" value={selected.fixative_preservation ?? ""} catalog={preservationOptions}
+          inputName="fixative_preservation" suggestionsLabel="Preservation suggestions" value={selected.fixative_preservation ?? ""} catalog={preservationOptions}
           onEdit={name => updateSpecimen({ fixative_preservation: name })}
           onSelect={entry => updateSpecimen({ fixative_preservation: entry.name })} />}
-        {registerSpecimen && <button className="button secondary" disabled={readOnly} onClick={registerSpecimen}>Register this specimen</button>}
-        {correctSpecimen && <button className="button secondary" disabled={readOnly} onClick={correctSpecimen}>Correct specimen details</button>}
+        {registerSpecimen && <button className="button secondary" data-registration disabled={readOnly} onClick={registerSpecimen}>Register this specimen</button>}
+        {correctSpecimen && <button className="button secondary" disabled={readOnly} data-correction onClick={correctSpecimen}>Correct specimen details</button>}
         {reorder && <div className="workspace-actions"><button className="button secondary" disabled={readOnly} onClick={() => reorder(-1)}>Move earlier</button>
           <button className="button secondary" disabled={readOnly} onClick={() => reorder(1)}>Move later</button></div>}
         </div>
@@ -469,11 +509,13 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const [canonicalReview, setCanonicalReview] = useState<CanonicalRevisionReview>();
   const [choseReadOnly, setChoseReadOnly] = useState(false);
   const collaborativeChoices = useRef(new Map<string, string>());
+  const [specimenFocus, setSpecimenFocus] = useState<SpecimenFocus>();
   const [specimenAction, setSpecimenAction] = useState<{ id: string; action: SpecimenAction } | null>(null);
   const [removal, setRemoval] = useState<{ draft: Draft; selectedId: string; dirty: boolean } | null>(null);
   const cancelSpecimenAction = useRef<HTMLButtonElement>(null);
   const selected = draft?.specimens.find(item => item.id === selectedId);
   useEffect(() => {
+    if (specimenFocus && specimenFocus.id !== selected?.id) setSpecimenFocus(undefined);
     if (draft && selected) specimenPositions.current.set(draft.reportId, selected.id);
   }, [draft?.reportId, selected?.id]);
   const actionSpecimen = specimenAction && draft?.specimens.find(item => item.id === specimenAction.id);
@@ -482,6 +524,12 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   const writable = access.available && (!persistent
     ? access.can("temporary.use")
     : Boolean(access.can("draft.edit") && reportAccess?.can_edit !== false && lease && !needsReload));
+
+  useEffect(() => {
+    if (specimenAction && (!writable || revisionMetadata || actionSpecimen?.id !== selectedId)) {
+      setSpecimenAction(null);
+    }
+  }, [specimenAction, writable, revisionMetadata, actionSpecimen, selectedId]);
 
   useEffect(() => {
     if (storage !== "checking") return;
@@ -565,6 +613,37 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
     setFormRecovery(undefined);
     setReviewedReport(undefined);
     setError("");
+  }
+
+  function returnToEditor(cause?: unknown) {
+    close();
+    if (!(cause instanceof ApiError) || cause.status !== 422 || !draft) return;
+    const detail = cause.detail as { code?: string; specimen_id?: string; issues?: { path?: unknown[] }[] };
+    const specimens = draft.specimens;
+    let item: Specimen | undefined;
+    let field = "specimen_name";
+    if (detail?.code === "finalization_registered_specimens_required") {
+      field = "registration";
+      item = specimens.find(s => !canonicalCase?.specimens.some(record => record.id === s.id));
+    } else if (detail?.code === "finalization_specimen_name_required") {
+      item = specimens.find(s => s.id === detail.specimen_id);
+    } else {
+      const paths = Array.isArray(detail) ? detail.map(issue => issue.loc) :
+        Array.isArray(detail?.issues) ? detail.issues.map(issue => issue.path) : [];
+      for (const path of paths) {
+        if (!Array.isArray(path)) continue;
+        const index = path.indexOf("specimens");
+        const key = path[index + 1];
+        const name = path[index + 2];
+        if (index < 0 || !["identifier", "collection_date", "specimen_name", "fixative_preservation"].includes(name)) continue;
+        item = typeof key === "number" ? specimens[key] : specimens.find(s => s.id === key);
+        if (item) { field = name; break; }
+      }
+    }
+    if (item) {
+      setSelectedId(item.id);
+      setSpecimenFocus({ id: item.id, field });
+    }
   }
 
   function decide(options: Decision): Promise<string | undefined> {
@@ -1372,7 +1451,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
   }
 
   function confirmSpecimenAction() {
-    if (!draft || !specimenAction || !actionSpecimen || !writable || activeRequest.current) return;
+    if (!draft || !specimenAction || !actionSpecimen || actionSpecimen.id !== selectedId || !writable || revisionMetadata || activeRequest.current) return;
     const { id, action } = specimenAction;
     if (persistent && canonicalCase?.specimens.some(item => item.id === id)) {
       setSpecimenAction(null);
@@ -1682,7 +1761,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
               onChange={event => { const value = event.target.value; update(current => ({ ...current, supplementaryFindings: value })); }} /></Field>
           </section>}
           <ReportEditor readOnly={!writable || revisionMetadata?.revision_type === "addendum"} managedIdentity={persistent && access.managed} draft={draft} selected={selected} update={update}
-            specimenWorkspace={findings => <SpecimenWorkspace draft={draft} selected={selected} select={setSelectedId} update={update} catalog={catalog}
+            specimenWorkspace={findings => <SpecimenWorkspace draft={draft} selected={selected} focusRequest={specimenFocus} select={setSelectedId} update={update} catalog={catalog}
             persistent={persistent} registered={registered} readOnly={!writable || !!revisionMetadata}
             registerSpecimen={persistent && !registered && selected ? () => setModal("registerSpecimen") : undefined}
             correctSpecimen={registered ? () => { specimenFormBase.current = selected; setModal("correctSpecimen"); } : undefined}
@@ -1990,7 +2069,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
       </footer>
     </Modal>}
     {modal === "finalize" && draft && finalization && <Modal title={revisionMetadata ? `Authorize ${revisionMetadata.revision_type}` : "Finalize & sign"} subtitle={draft.accession}
-      close={() => { if (!busy) close(); }}>
+      close={() => { if (!busy) returnToEditor(finalizationError); }}>
       <div className="modal-scroll form-stack">
         <p>Assigned pathologist: {assignee ? assigneeName ?? "Assigned pathologist" : "Unassigned"}</p>
         <p>Authorizing pathologist: {reportAccess?.authorizer_name}</p>
@@ -2006,7 +2085,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         <SensitiveActionError cause={finalizationError} />
       </div>
       <footer className="modal-footer">
-        <button className="button secondary" disabled={busy} onClick={close}>Cancel</button>
+        <button className="button secondary" disabled={busy} onClick={() => returnToEditor(finalizationError)}>Cancel</button>
         <button className="button primary" disabled={busy || !writable || dirty ||
           (revisionMetadata?.revision_type === "amendment" && !!draft.carriedFindings?.length && !priorAddendaReviewed)} onClick={() => void perform(async () => {
           setFinalizationError(undefined);
@@ -2038,7 +2117,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
       openVersion={id => setHistoryPreview({ id, draft })} />}
     {historyPreview && canReadHistory && <ReportPreview draft={historyPreview.draft} persistent finalized
       versionId={historyPreview.id} close={() => setHistoryPreview(undefined)} />}
-    {modal === "preview" && draft && <ReportPreview draft={draft} close={close} persistent={persistent}
+    {modal === "preview" && draft && <ReportPreview draft={draft} close={returnToEditor} persistent={persistent}
       finalized={!!previewVersion || (reportAccess?.has_authorized_snapshot === true && !revisionMetadata)}
       versionId={previewVersion} />}
     {modal === "savedPreview" && savedPreview && <ReportPreview draft={savedPreview} close={close} persistent />}
@@ -2063,7 +2142,7 @@ function Workspace({ initialDraft }: { initialDraft: Draft | null }) {
         })}>Discard working draft</button></footer>
     </Modal>}
     {modal === "library" && <TemplateLibrary close={close} />}
-    {specimenAction && actionSpecimen && <Modal
+    {specimenAction && actionSpecimen && actionSpecimen.id === selectedId && writable && !revisionMetadata && <Modal
       title={specimenAction.action === "reset" ? "Reset specimen" : "Remove specimen"}
       subtitle={[specimenLabel(actionSpecimen), actionSpecimen.specimen_name.trim()].filter(Boolean).join(" · ")}
       close={() => setSpecimenAction(null)} size="small-modal" initialFocus={cancelSpecimenAction}>

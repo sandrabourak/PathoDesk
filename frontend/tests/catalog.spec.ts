@@ -44,6 +44,7 @@ for (const [index, template] of catalog.entries()) {
     const creation = await newReportForm(page, "SYN-G085-01");
     await creation.getByRole("button", { name: "Create", exact: true }).click();
     const specimenName = template.applicability.specimen_names[0].name;
+    await page.getByRole("button", { name: "Show specimen details" }).click();
     await page.getByRole("combobox", { name: "Specimen name" }).fill(specimenName);
     await page.getByRole("option", { name: specimenName, exact: true }).click();
     const label = labels[template.section];

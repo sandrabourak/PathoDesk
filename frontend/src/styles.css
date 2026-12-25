@@ -298,34 +298,6 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 
 .compact { padding: 4px 8px; }
 .icon-button { padding: 0; width: var(--touch-size); flex-shrink: 0; }
-.specimen-list { list-style: none; padding: 0; margin: 0 0 var(--space-3); display: grid; gap: var(--space-1);
-  max-height: 225px; overflow-y: auto; }
-.specimen-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-  border: 1px solid var(--border-decorative); border-radius: var(--radius-control); background: var(--surface-workspace); }
-.specimen-row:has(.specimen-select[aria-pressed="true"]) {
-  border-color: var(--text-secondary); box-shadow: inset 4px 0 var(--text-secondary); background: var(--selection-surface); }
-.specimen-select { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; text-align: left;
-  align-items: center; gap: var(--space-2); min-height: var(--touch-size); border: none;
-  border-radius: var(--radius-control); padding: var(--space-2) var(--space-1) var(--space-2) var(--space-2);
-  color: var(--text-primary); background: transparent; }
-.specimen-select:hover { background: var(--hover-neutral); }
-.specimen-select[aria-pressed="true"]:hover { background: transparent; }
-.specimen-list button:focus-visible { outline-offset: -3px; }
-.specimen-select[aria-pressed="true"] .specimen-id { background: var(--selection-surface); }
-.specimen-id { display: grid; place-items: center; min-width: 2rem; min-height: 2rem; max-width: 4.5rem;
-  padding: var(--space-1); text-align: center; overflow-wrap: anywhere; background: var(--surface-secondary);
-  border-radius: 5px; color: var(--text-primary); font-size: var(--size-help); font-weight: var(--weight-bold); }
-.specimen-list strong, .specimen-list small { display: block; overflow-wrap: anywhere; }
-.specimen-list strong { font-size: var(--size-ui); font-weight: var(--weight-semibold); }
-.specimen-select[aria-pressed="true"] strong { font-weight: var(--weight-bold); }
-.specimen-list small { font-size: var(--size-help); color: var(--text-secondary); }
-.specimen-selected-mark { display: grid; place-items: center; width: 1.25rem; height: 1.25rem;
-  border-radius: 50%; color: var(--action-foreground); background: var(--action-fill); }
-.specimen-actions { display: contents; }
-.specimen-actions-trigger { color: var(--text-secondary); border-color: transparent; background: transparent; }
-.specimen-actions-options { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1);
-  padding: var(--space-1) var(--space-2) var(--space-2); }
-.specimen-actions-options .specimen-remove { color: var(--feedback-error); }
 .specimen-undo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
   margin-bottom: var(--space-4); }
 .editor-group { display: grid; gap: var(--space-card); }
@@ -605,40 +577,11 @@ h1 { font-size: var(--size-title); font-weight: var(--weight-semibold); }
 }
 .laboratory-search-input:has([aria-invalid="true"]) { --field-focus-color: var(--feedback-error); border-color: var(--feedback-error); }
 
-.specimen-workspace .split-heading .button {
-  max-width: 100%; white-space: normal; overflow-wrap: anywhere;
-}
-.specimen-workspace .split-heading > div { min-width: 0; overflow-wrap: anywhere; }
-[data-specimen-accent="powder"] { --specimen-accent: #d9e8f5; }
-[data-specimen-accent="blush"] { --specimen-accent: #f3dce6; }
-[data-specimen-accent="mint"] { --specimen-accent: #ddf1ea; }
-[data-specimen-accent="apricot"] { --specimen-accent: #f8e2d2; }
-[data-specimen-accent="lilac"] { --specimen-accent: #e6def5; }
-.specimen-workspace { margin-block: var(--space-6); }
-.specimen-workspace .specimen-list { display: flex; flex-wrap: wrap; align-items: flex-start; max-height: none; overflow: visible; margin-bottom: 0; }
-.specimen-workspace .specimen-row {
-  flex: 0 1 17rem; min-width: 0; max-width: 100%; background: var(--surface-workspace);
-  border-radius: var(--radius-control) var(--radius-control) 0 0;
-}
-.specimen-workspace .specimen-row:has(.specimen-select[aria-pressed="true"]) {
-  background: color-mix(in srgb, var(--specimen-accent) 20%, var(--selection-surface)); border-color: var(--text-secondary); box-shadow: none;
-}
-.specimen-workspace .specimen-select[aria-pressed="true"] .specimen-id { background: var(--surface-workspace); }
-.specimen-canvas {
-  min-width: 0; padding: var(--space-card); border: 1px solid var(--border-decorative);
-  border-top: 4px solid var(--specimen-accent); border-radius: 0 0 var(--radius-control) var(--radius-control);
-  background: color-mix(in srgb, var(--specimen-accent) 8%, var(--specimen-context)); color: var(--text-primary);
-}
-.specimen-details { margin-bottom: var(--space-4); }
 .admin-account-list { margin-block-start: var(--space-4); }
 .admin-account-list > li { padding-block: var(--space-4); }
 .admin-account-list h3, .admin-account-list p { margin: 0; overflow-wrap: anywhere; }
 .account-status { background: var(--hover-neutral); color: var(--text-primary); border-radius: .5rem; padding: .25rem .5rem; }
 .account-session-warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-@media (max-width: 720px) {
-  .specimen-workspace .specimen-row { flex-basis: min(100%, 16rem); }
-  .specimen-canvas { padding: var(--space-3); }
-}
 
 .auth-page {
   display: grid;

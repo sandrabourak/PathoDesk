@@ -140,7 +140,8 @@ The [Phase 12.4 corrective hardening](fhir-r4-api.md#phase-124-corrective-harden
   - **13.5B - Final Cases registry corrections.** Initial owner review passed 16 of 22 checks. Date filtering (9/9), case-insensitive search (3/3), and appearance (4/4) passed. The stale running backend blocked the six exact-count checks during that review. The owner verified the count correction in Phase 13.5C. [Registry verification](cases-registry.md#phase-135b-corrections).
   - **13.5C - Targeted final corrections.** Completed and owner accepted, including the final compact date-filter layout. Restored count retrieval in the regular runtime, added restart guidance for stale backends, and replaced the date-mode dropdown with accessible segments. [Live verification](cases-registry.md#phase-135c-targeted-corrections).
 - **13.6 — Clinical workspace migration.**
-  - **13.6A - Report editor workspace architecture.** Implemented, awaiting owner acceptance. [Workspace and verification](PHASE_13_DESIGN_SPECIFICATION.md#phase-136a-report-editor-workspace). The integrated formatting toolbar is approved in principle and pending a separate representation and output contract.
+  - **13.6A - Report editor workspace architecture.** Owner accepted at `99230e2`. [Workspace and verification](PHASE_13_DESIGN_SPECIFICATION.md#phase-136a-report-editor-workspace). The integrated formatting toolbar is approved in principle and pending a separate representation and output contract.
+  - **13.6B - [Specimen navigation and workspace identity](PHASE_13_DESIGN_SPECIFICATION.md#phase-136b-specimen-navigation-and-workspace-identity).** Implemented, awaiting owner acceptance. Individual specimen colors, sticky navigation and a continuous colored boundary remain deferred.
 - **13.7 — Administrative workspace migration.**
 - **13.8 — Advanced interactions and workflow efficiency.**
 - **13.9 — Exported document design.**

@@ -87,6 +87,7 @@ test("shared Diagnosis review survives save and remains separate from the report
   const diagnosis = page.getByLabel("Diagnosis", { exact: true });
   const review = page.getByRole("button", { name: "Acknowledge Diagnosis review" });
   const original = await diagnosis.inputValue();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const identifier = page.getByLabel("Specimen identifier");
   await identifier.fill(" A ");
   await expect(review).toHaveCount(0);
@@ -96,6 +97,7 @@ test("shared Diagnosis review survives save and remains separate from the report
   await expect(page.getByText("Saved for this session.", { exact: true })).toBeVisible();
   const patientIdentifier = await editorMetadataValue(page, "Patient identifier").innerText();
   await page.reload();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await page.getByRole("link", { name: "Patients", exact: true }).click();
   const search = page.getByLabel("Search patients");
   await search.fill(patientIdentifier);
@@ -112,6 +114,7 @@ test("shared Diagnosis review survives save and remains separate from the report
   await review.click();
   await expect(review).toHaveCount(0);
   await expect(diagnosis).toHaveValue(original);
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await identifier.fill("A-2");
   await expect(review).toBeVisible();
   await diagnosis.fill("");

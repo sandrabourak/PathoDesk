@@ -176,6 +176,7 @@ test("saved incomplete reports reopen with their own template selections after p
   await expect(editorMetadataValue(page, "Full patient name")).toHaveText("Synthetic Marie Session reports");
   await expect(page.getByRole("region", { name: "Patient information" }).locator("input")).toHaveCount(0);
   await comments.fill("Synthetic first report only.");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   await name.fill("Gastric antrum biopsy");
   await page.getByRole("option", { name: "Gastric antrum biopsy", exact: true }).click();
@@ -206,7 +207,7 @@ test("saved incomplete reports reopen with their own template selections after p
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Patients" }).click();
   await page.getByRole("button", { name: "Synthetic Marie Claire Session reports" }).click();
   await page.getByRole("button", { name: "Open report SYN-NAV-A" }).click();
-  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("SYN-NAV-A");
+  await expect(page.locator(".report-header-identity")).toContainText("SYN-NAV-A");
   await expect(comments).toHaveValue("Synthetic first report only.");
   await expect(editorMetadataValue(page, "Full patient name")).toHaveText("Synthetic Marie Claire Session reports");
   await gross.click();

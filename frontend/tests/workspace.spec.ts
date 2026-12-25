@@ -62,6 +62,7 @@ test("template headers reflect the section and current specimen", async ({ page 
     await dialog.getByRole("button", { name: "Close dialog" }).click();
   }
   await page.getByRole("button", { name: /Specimen B/ }).click();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   const gross = page.getByRole("button", { name: "Open templates for Gross description" });
   const dialog = page.getByRole("dialog", { name: "Gross description template", exact: true });
@@ -87,6 +88,7 @@ test("creates a report, edits two specimens for a registered patient, and previe
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Back to report" }).click();
   await expect(page.getByRole("region", { name: "Patient information" }).locator("input")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastric antrum biopsy");
   await page.getByRole("option", { name: "Gastric antrum biopsy", exact: true }).click();
   await page.getByLabel("Collection date").fill("2026-01-15");
@@ -113,6 +115,7 @@ test("creates a report, edits two specimens for a registered patient, and previe
   await add.getByLabel("New specimen identifier").fill("B");
   await add.getByRole("button", { name: "Add specimen" }).click();
   await expect(page.getByRole("button", { name: /Specimen B/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Duodenal biopsy");
   await page.getByRole("option", { name: "Duodenal biopsy", exact: true }).click();
   await page.getByLabel("Collection date").fill("2026-02-20");
@@ -155,6 +158,7 @@ test("creates a report, edits two specimens for a registered patient, and previe
 
 test("specimen name suggestions require selection and custom names preserve report content", async ({ page }) => {
   await openExample(page);
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   const gross = page.getByLabel("Gross description", { exact: true });
   const micro = page.getByLabel("Microscopic description", { exact: true });
@@ -348,6 +352,7 @@ test("isolates reported templates by specimen, section and template ID", async (
   await dialog.getByRole("button", { name: "Insert into report" }).click();
   await dialog.getByRole("button", { name: "Append" }).click();
   const text = await micro.inputValue();
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   const name = page.getByRole("combobox", { name: "Specimen name" });
   await name.fill("Synthetic custom specimen");
   await name.press("Enter");
@@ -458,6 +463,7 @@ test("combines selected gastric observations in the template dialog", async ({ p
 
 test("combines selected polyp architecture and grade without generating a diagnosis", async ({ page }) => {
   await openExample(page);
+  await page.getByRole("button", { name: "Show specimen details" }).click();
   await page.getByRole("combobox", { name: "Specimen name" }).fill("Gastrointestinal polyp");
   await page.getByRole("option", { name: "Gastrointestinal polyp", exact: true }).click();
   await page.getByRole("dialog", { name: "Change specimen identity", exact: true }).getByRole("button", { name: "Keep findings for review", exact: true }).click();

@@ -59,9 +59,9 @@ export function SpecimenNameField({ value, catalog, onEdit, onSelect }: {
     onCancel={() => setPending(null)} />;
 }
 
-export function SearchableField<T extends { name: string }>({ label, suggestionsLabel, value, catalog, onEdit, onSelect, onFinish, onCancel,
+export function SearchableField<T extends { name: string }>({ label, suggestionsLabel, inputName, value, catalog, onEdit, onSelect, onFinish, onCancel,
   selector, error, required, disabled, clear, selected, period, selection }: {
-  label: string; suggestionsLabel: string; value: string; catalog: readonly T[];
+  label: string; suggestionsLabel: string; inputName?: string; value: string; catalog: readonly T[];
   onEdit: (name: string) => void; onSelect: (entry: T) => void;
   onFinish?: () => void; onCancel?: () => void;
   selector?: boolean; error?: string; required?: boolean; disabled?: boolean;
@@ -148,7 +148,7 @@ export function SearchableField<T extends { name: string }>({ label, suggestions
     if (selection && !event.currentTarget.contains(event.relatedTarget)) onFinish?.();
   }} className={`specimen-name-field${selector ? " strict-selector" : ""}${period?.numeric ? " period-year" : ""}`}>
     <Field label={label} hiddenLabel={Boolean(period)} error={error} required={required}>
-      <Control {...(period ? { periodIcon: true } : selector ? {
+      <Control name={inputName} {...(period ? { periodIcon: true } : selector ? {
         ref: selectorRef, searchIcon: !selection?.selectOnly, clear, clearLabel: selection?.clearLabel ?? `Clear ${label}`,
         readOnly: selection?.selectOnly, maxLength: selection?.remote ? 160 : undefined,
       } : {})} role="combobox" aria-autocomplete={selection?.selectOnly ? "none" : "list"} aria-expanded={visible} disabled={disabled}
